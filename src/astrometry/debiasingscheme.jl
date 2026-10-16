@@ -153,6 +153,9 @@ end
 # Store the catalogue codes, truth catalogue, resolution and bias matrix for each
 # (number type, scheme ID), so repeated fits do not read the same file again.
 # Entries are added on first use and kept for the lifetime of the Julia process.
+# In findorbit.jl, preliminary orbit determination, linkage and refinement can
+# construct many ODProblems, each with its own debiasing scheme. These schemes
+# reuse the stored table instead of reading it again for each problem.
 const DEBIASING_TABLES = Dict{Tuple{DataType, String}, Any}()
 # Protect all access to the dictionary, including the first read of a table, so
 # simultaneous requests reuse the same completed entry rather than loading it twice.
