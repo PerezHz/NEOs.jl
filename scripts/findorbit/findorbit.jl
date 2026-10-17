@@ -3,7 +3,7 @@ using NEOs, PlanetaryEphemeris, JLD2, Dates, LinearAlgebra, Statistics, Printf
 using NEOs: AbstractOpticalAstrometry, AbstractOpticalVector, AbstractApparitionVector,
             OpticalADES, OpticalMPC80, AbstractOrbit, log10chi, opticalindices
 
-function parse_commandline()
+function parse_commandline(args = ARGS)
     s = ArgParseSettings()
 
     # Program name (for usage & help screen)
@@ -86,7 +86,7 @@ function parse_commandline()
             default = "500"
     end
 
-    return parse_args(s)
+    return parse_args(args, s)
 end
 
 const SingleApparitionOrbit{O <: AbstractOpticalVector{Float64}} =
@@ -1615,9 +1615,29 @@ function orbitapptype(::Val{3}, apps::AbstractApparitionVector, params::Paramete
     return isnothing(best) ? first(seeds) : best
 end
 
-function main()
-    # Parse arguments from commandline
-    parsed_args = parse_commandline()
+"""
+    findorbit(input; format="auto", obs_sigma=String[], epoch=nothing,
+              gap_days=15, nongravs=false, srp_nongravs=false,
+              cometary_nongravs=false, exclude_fit="", force_all_fit=false,
+              max_rms_jump_factor=1.5, max_rms_jump_arcsec=0.5)
+
+Fit optical astrometry from a file or designation and return the orbit, parameters,
+elements, absolute magnitude and exclusion information. `exclude_fit` specifies
+input file lines, as with the command-line `-x` option; `obs_sigma` accepts strings
+such as `["X05=0.1"]`. `epoch` is a Julian Date in TDB.
+
+Progress and warnings are printed, but the final report and file saving are separate:
+use `printreport(result)` and `saveorbit(filename, result)`. Repeated calls in the
+same Julia session reuse compiled code and loaded debiasing tables. A new dynamical
+model or argument type can still require compilation. Fits should be run sequentially.
+"""
+function findorbit(input::AbstractString; format::String = "auto",
+        obs_sigma::Vector{String} = String[], epoch::Union{Nothing, Real} = nothing,
+        gap_days::Int = 15, nongravs::Bool = false, srp_nongravs::Bool = false,
+        cometary_nongravs::Bool = false, exclude_fit::String = "",
+        force_all_fit::Bool = false, max_rms_jump_factor::Real = 1.5,
+        max_rms_jump_arcsec::Real = 0.5)
+    input = String(input)
 
     # Print header
     printitle("Find an orbit from a set of optical astrometry", "=")
@@ -1626,19 +1646,13 @@ function main()
     println("• Detected 1 worker with ", Threads.nthreads(), " thread(s)")
 
     # Input designation/astrometry file
-    input::String = parsed_args["input"]
     println("• Input designation/astrometry file: ", input)
 
-    # Output .jld2 file
-    output::Union{Nothing, String} = parsed_args["output"]
-    println("• Output .jld2 file: ", output)
-
     # Input astrometry format
-    format::String = parsed_args["format"]
     println("• Requested input astrometry format: ", format)
 
     # Observatory-specific astrometric uncertainties
-    obs_sigmas = parseobssigmas(parsed_args["obs-sigma"])
+    obs_sigmas = parseobssigmas(obs_sigma)
     if isempty(obs_sigmas)
         println("• Observatory sigma overrides: none")
     else
@@ -1648,7 +1662,7 @@ function main()
     end
 
     # Solution epoch
-    solution_epoch = parsed_args["epoch"]
+    solution_epoch = isnothing(epoch) ? nothing : Float64(epoch)
     if isnothing(solution_epoch)
         println("• Requested solution epoch: weighted mean epoch of observations")
     else
@@ -1657,14 +1671,13 @@ function main()
     end
 
     # Apparition split gap
-    gap_days::Int = parsed_args["gap-days"]
     gap_days > 0 || throw(ArgumentError("Apparition split gap must be positive"))
     println("• Apparition split gap: ", gap_days, " days")
 
     # Final refinement dynamical model
-    use_nongravs::Bool = parsed_args["nongravs"]
-    use_srp_nongravs::Bool = parsed_args["srp-nongravs"]
-    use_cometary_nongravs::Bool = parsed_args["cometary-nongravs"]
+    use_nongravs = nongravs
+    use_srp_nongravs = srp_nongravs
+    use_cometary_nongravs = cometary_nongravs
     if count(identity, (use_nongravs, use_srp_nongravs, use_cometary_nongravs)) > 1
         throw(ArgumentError(
             "--nongravs, --srp-nongravs and --cometary-nongravs are mutually exclusive"
@@ -1682,43 +1695,22 @@ function main()
             " (nongravs: ", nongrav_label, ")")
 
     # Observations excluded from fit
-    exclude_fit_spec::String = parsed_args["exclude-fit"]
+    exclude_fit_spec = exclude_fit
     if isempty(strip(exclude_fit_spec))
         println("• Observations excluded from fit: none")
     else
         println("• Requested observations excluded from fit: ", exclude_fit_spec)
     end
 
-    # Residual table options
-    print_mag_residuals::Bool = !parsed_args["no-mags-res"]
-    print_track_residuals::Bool = !parsed_args["no-track-res"]
-    force_all_fit::Bool = parsed_args["force-all-fit"]
     force_all_fit && println("• Final refinement will keep all fitted observations if it converges")
-    max_rms_jump_factor::Float64 = parsed_args["max-rms-jump-factor"]
-    max_rms_jump_arcsec::Float64 = parsed_args["max-rms-jump-arcsec"]
+    max_rms_jump_factor = Float64(max_rms_jump_factor)
+    max_rms_jump_arcsec = Float64(max_rms_jump_arcsec)
     max_rms_jump_factor >= 1 ||
         throw(ArgumentError("--max-rms-jump-factor must be at least 1"))
     max_rms_jump_arcsec >= 0 ||
         throw(ArgumentError("--max-rms-jump-arcsec must be non-negative"))
     println("• RMS jump guard: factor ", max_rms_jump_factor,
             ", active above ", max_rms_jump_arcsec, " arcsec")
-
-    # Post-fit ephemeris options
-    ephem_days::Float64 = parsed_args["ephem-days"]
-    ephem_step::Float64 = parsed_args["ephem-step"]
-    ephem_obscode::String = parsed_args["ephem-obscode"]
-    ephem_days >= 0 || throw(ArgumentError("--ephem-days must be non-negative"))
-    ephem_step > 0 || throw(ArgumentError("--ephem-step must be positive"))
-    ephem_observatory = ephem_days > 0 ? search_observatory_code(ephem_obscode) : nothing
-    if ephem_days > 0
-        NEOs.isunknown(ephem_observatory) && throw(ArgumentError(
-            "Unknown MPC observatory code for --ephem-obscode: $ephem_obscode"
-        ))
-        println("• Post-fit ephemeris: ", ephem_days, " days at ", ephem_step,
-                "-day steps from observatory ", ephem_obscode)
-    else
-        println("• Post-fit ephemeris: disabled")
-    end
 
     # Global initial time
     global_initial_time = now()
@@ -1805,6 +1797,33 @@ function main()
             @warn "Could not compute residuals for held-out observations; saving fit-only orbit" exception = (err, catch_backtrace())
         end
     end
+    ele220_name = ele220inputname(input, format, designation(orbit))
+    return (; orbit, params, kep, attr, H, dH, optical, fit_excluded,
+              residual_excluded, full_residuals_attached, ele220_name, gap_days,
+              input, format, started_at = global_initial_time, finished_at = now())
+end
+
+"""
+    printreport(result; ephem_days=0.0, ephem_step=1.0, ephem_obscode="500",
+                include_mags=true, include_track=true)
+
+Print the final orbit, derived quantities, tracklet motion and residuals without
+repeating the fit. A positive `ephem_days` also computes a post-fit ephemeris with
+sky-plane uncertainties. Ephemeris steps are in days and `ephem_obscode` is an MPC
+observatory code. Reporting can be timed separately from `findorbit`.
+"""
+function printreport(result; ephem_days::Real = 0.0, ephem_step::Real = 1.0,
+        ephem_obscode::String = "500", include_mags::Bool = true,
+        include_track::Bool = true)
+    (; orbit, params, kep, attr, H, dH, ele220_name, gap_days) = result
+    ephem_days = Float64(ephem_days)
+    ephem_step = Float64(ephem_step)
+    ephem_days >= 0 || throw(ArgumentError("--ephem-days must be non-negative"))
+    ephem_step > 0 || throw(ArgumentError("--ephem-step must be positive"))
+    ephem_observatory = ephem_days > 0 ? search_observatory_code(ephem_obscode) : nothing
+    if ephem_days > 0 && NEOs.isunknown(ephem_observatory)
+        throw(ArgumentError("Unknown MPC observatory code for --ephem-obscode: $ephem_obscode"))
+    end
     printitle("Final orbit", "*")
     println(summary(orbit))
 
@@ -1822,7 +1841,6 @@ function main()
     println("H  = ", @sprintf("%.3f", H), " +/- ", @sprintf("%.3f", dH), " mag")
     println("")
     printkepleriansnrs(kep)
-    ele220_name = ele220inputname(input, format, designation(orbit))
     printele220arguments(ele220_name, orbit, kep, H, params, gap_days)
     try
         printpostfitephemeris(orbit, params, H, ephem_days, ephem_step,
@@ -1833,26 +1851,59 @@ function main()
         println("")
     end
     printmotionbytracklet(orbit, params)
-    printmpeclikeresiduals(orbit, H, params; include_mags = print_mag_residuals,
-                           include_track = print_track_residuals)
+    printmpeclikeresiduals(orbit, H, params; include_mags, include_track)
+    return nothing
+end
 
-    # Save orbit
-    if !isnothing(output)
-        if isempty(residual_excluded)
-            jldsave(output; orbit)
-        elseif full_residuals_attached
-            heldout_optical = orbit.optical[residual_excluded]
-            heldout_ores = orbit.ores[residual_excluded]
-            jldsave(output; orbit, fit_excluded = residual_excluded,
-                    heldout_optical, heldout_ores)
-        else
-            heldout_optical = optical[residual_excluded]
-            heldout_ores = typeof(orbit.ores)()
-            jldsave(output; orbit, fit_excluded = residual_excluded,
-                    heldout_optical, heldout_ores)
-        end
-        println("Final orbit saved to: ", output)
+"""
+    saveorbit(filename, result)
+
+Save a `findorbit` result using the existing command-line JLD2 format. The `orbit`
+entry is always written; held-out observations and residuals are also saved when
+present. The fitting parameters and other report quantities remain in `result`.
+"""
+function saveorbit(output::AbstractString, result)
+    (; orbit, optical, residual_excluded, full_residuals_attached) = result
+    if isempty(residual_excluded)
+        jldsave(output; orbit)
+    elseif full_residuals_attached
+        heldout_optical = orbit.optical[residual_excluded]
+        heldout_ores = orbit.ores[residual_excluded]
+        jldsave(output; orbit, fit_excluded = residual_excluded,
+                heldout_optical, heldout_ores)
+    else
+        heldout_optical = optical[residual_excluded]
+        heldout_ores = typeof(orbit.ores)()
+        jldsave(output; orbit, fit_excluded = residual_excluded,
+                heldout_optical, heldout_ores)
     end
+    println("Final orbit saved to: ", output)
+    return nothing
+end
+
+"""
+    main(args=ARGS)
+
+Run the command-line workflow, including the final report and optional file saving.
+For repeated fits in a Julia session, call `findorbit` directly instead.
+"""
+function main(args = ARGS)
+    options = parse_commandline(args)
+    isnothing(options["input"]) && throw(ArgumentError("An --input file or designation is required"))
+    global_initial_time = now()
+    println("• Output .jld2 file: ", options["output"])
+    result = findorbit(options["input"]; format = options["format"],
+        obs_sigma = options["obs-sigma"], epoch = options["epoch"],
+        gap_days = options["gap-days"], nongravs = options["nongravs"],
+        srp_nongravs = options["srp-nongravs"],
+        cometary_nongravs = options["cometary-nongravs"],
+        exclude_fit = options["exclude-fit"], force_all_fit = options["force-all-fit"],
+        max_rms_jump_factor = options["max-rms-jump-factor"],
+        max_rms_jump_arcsec = options["max-rms-jump-arcsec"])
+    printreport(result; ephem_days = options["ephem-days"],
+        ephem_step = options["ephem-step"], ephem_obscode = options["ephem-obscode"],
+        include_mags = !options["no-mags-res"], include_track = !options["no-track-res"])
+    isnothing(options["output"]) || saveorbit(options["output"], result)
 
     # Final time
     global_final_time = now()
@@ -1863,4 +1914,6 @@ function main()
     return nothing
 end
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end
