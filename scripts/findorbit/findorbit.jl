@@ -290,6 +290,18 @@ isodvalid(od::ODProblem, orbit::LeastSquaresOrbit, params::Parameters) =
         noptical(od) == noptical(orbit) && critical_value(orbit) < params.significance &&
         all(!isnan, sigmas(orbit))
 
+"""
+    hasvalidcovariance(orbit)
+
+Check that an orbit has a finite, positive-definite covariance matrix. Finite
+individual uncertainties alone do not ensure valid uncertainties after propagation.
+"""
+function hasvalidcovariance(orbit::LeastSquaresOrbit)
+    covariance = NEOs.covariance(orbit)
+    return !isempty(covariance) && all(isfinite, covariance) &&
+           isposdef(Symmetric(covariance))
+end
+
 function isrmsregression(previous::LeastSquaresOrbit, candidate::LeastSquaresOrbit;
                          max_factor::Real = MAX_RMS_REGRESSION_FACTOR,
                          max_arcsec::Real = MAX_RMS_REGRESSION_ARCSEC)
@@ -550,26 +562,25 @@ function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
     od = overriddenod(newtonian!, NEOs.optical(view(apps, idxs)), obs_sigmas)
     orbitMID = linkage(od, orbitSA, params)
     iszero(orbitMID) && return orbitSA
-    if isrmsregression(orbitSA, orbitMID; max_factor = max_rms_jump_factor,
-                       max_arcsec = max_rms_jump_arcsec)
-        printrmsregression("Initial apparition linkage", orbitSA, orbitMID)
-        return orbitSA
-    elseif isfitloss(orbitSA, orbitMID)
+    if isfitloss(orbitSA, orbitMID)
         printfitloss("Initial apparition linkage", orbitSA, orbitMID)
         return orbitSA
     end
     # Step #2: JTLS with gravityonly!
+    # Judge the linkage against the seed only after the full dynamics have been
+    # tried: a Newtonian fit across years can have much larger residuals.
     updateoverriddenod!(OD, od.optical, obs_sigmas)
     orbitMA = jtls(OD, orbitMID, params)
-    iszero(orbitMA) && return orbitMID
-    if isrmsregression(orbitMID, orbitMA; max_factor = max_rms_jump_factor,
+    candidate = iszero(orbitMA) ? orbitMID : orbitMA
+    if isrmsregression(orbitSA, candidate; max_factor = max_rms_jump_factor,
                        max_arcsec = max_rms_jump_arcsec)
-        printrmsregression("Initial gravity-only refinement", orbitMID, orbitMA)
-        return orbitMID
-    elseif isfitloss(orbitMID, orbitMA)
-        printfitloss("Initial gravity-only refinement", orbitMID, orbitMA)
-        return orbitMID
+        printrmsregression("Initial gravity-only refinement", orbitSA, candidate)
+        return orbitSA
+    elseif isfitloss(orbitMID, candidate)
+        printfitloss("Initial gravity-only refinement", orbitMID, candidate)
+        return orbitSA
     end
+    iszero(orbitMA) && return orbitMID
     # Step #3: Outlier rejection
     params = Parameters(params; outrej = true, χ2_rec = 8.21, χ2_rej = 9.21,
                         fudge = 100.0, max_per = 33.3)
@@ -743,8 +754,10 @@ function finalrefinement(dynamics, orbit::LeastSquaresOrbit,
                           jtlsproject = false, outrej = params.outrej && !force_all_fit)
     od = overriddenod(dynamics, optical, obs_sigmas)
     seed = force_all_fit ? withoutoutliers(orbit) : orbit
+    # Keep the seed's exclusions, but delay new rejections while linkage scales
+    # the added observations' weights. Refine with rejection at full weight below.
     orbitFR = noptical(seed) < length(optical) ?
-              linkage(od, seed, paramsFR; maxiter = 20) :
+              linkage(od, seed, Parameters(paramsFR; outrej = false); maxiter = 20) :
               jtls(od, seed, paramsFR)
     if iszero(orbitFR)
         println("• $label final refinement failed; keeping previous orbit")
@@ -757,11 +770,15 @@ function finalrefinement(dynamics, orbit::LeastSquaresOrbit,
     paramsFR = Parameters(paramsFR; outrej = params.outrej)
     orbitFR = jtls(od, orbitFR, paramsFR)
     if !iszero(orbitFR) && isfinite(nrms(orbitFR)) &&
-       (noptical(orbitFR) > noptical(candidate) ||
+       hasvalidcovariance(orbitFR) && noptical(orbitFR) >= noptical(orbit) &&
+       (!hasvalidcovariance(candidate) || noptical(orbitFR) > noptical(candidate) ||
         (noptical(orbitFR) == noptical(candidate) && nrms(orbitFR) < nrms(candidate)))
         candidate = orbitFR
     end
-    if !isfinite(nrms(candidate)) || nrms(candidate) >= MAX_ACCEPTABLE_NRMS
+    if !hasvalidcovariance(candidate)
+        println("• $label final refinement has invalid covariance; keeping previous orbit")
+        return orbit
+    elseif !isfinite(nrms(candidate)) || nrms(candidate) >= MAX_ACCEPTABLE_NRMS
         println("• $label final refinement failed fit-quality check; keeping previous orbit")
         return orbit
     end
