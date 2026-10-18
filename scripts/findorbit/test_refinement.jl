@@ -32,8 +32,7 @@ testresidual(rms, outlier=false) =
     NEOs.OpticalResidual{Float64,Float64}(rms, rms, 1.0, 1.0, 0.0, 0.0, 0.0, outlier)
 
 function testorbit(n, rms; dynamics=gravityonly!, covariance=Matrix{Float64}(I,6,6),
-                   excluded=[1])
-    optical = observations[1:n]
+                   excluded=[1], optical=observations[1:n])
     q0 = [2.0,0.0,0.0,0.0,0.01,0.0]
     polynomials = reshape([NEOs.Taylor1([q]) for q in q0], 1, 6)
     propagation = NEOs.TaylorSolution([0.0,1.0], polynomials)
@@ -128,6 +127,54 @@ end
         finalrefinement(gravityonly!,refined,observations,params,overrides)
         @test [c.method for c in calls] == [:jtls,:jtls]
         @test all(c -> c.params.outrej, calls)
+    end
+
+    @testset "Two-apparition retries remain candidates" begin
+        apps = [NEOs.Apparition(view(observations,1:4)),
+                NEOs.Apparition(view(observations,5:8))]
+        prepare!()
+        trial = multipleapparition(copy(apps),refined,params,overrides;
+                                   reference=seed,fallback=false)
+        @test trial.orbit === refined
+        @test trial.reference === seed
+        @test !trial.screened
+        @test isempty(calls)
+        trial = multipleapparition(copy(apps),bad,params,overrides;
+                                   reference=seed,fallback=false)
+        @test isnothing(trial.reference)
+    end
+
+    @testset "Additional nights and nights-first selection" begin
+        # Two observations on each of six nights, grouped into three apparitions.
+        days = [1,1,2,2,10,10,11,11,20,20,21,21]
+        text = join(map(eachindex(days)) do i
+            line = chomp(observations[mod1(i,length(observations))].source)
+            string(line[1:15],@sprintf("2000 01 %09.6f",days[i]+i/1000),line[33:end],"\n")
+        end)
+        obs = NEOs.parse_optical_mpc80(text)
+        reference = testorbit(4,0.1;optical=obs[1:4],excluded=Int[],dynamics=newtonian!)
+        candidate = testorbit(8,0.1;optical=obs[1:8],excluded=Int[])
+        for ranges in ((1:4,5:8),(1:4,5:6,7:8))
+            apps = [NEOs.Apparition(view(obs,r)) for r in ranges]
+            prepare!(candidate,candidate)
+            multipleapparition(apps,candidate,params,overrides;reference,fallback=false)
+            @test [c.method for c in calls] == [:jtls,:jtls]
+        end
+        # Rejecting a whole night must remove it from the readiness count.
+        short = testorbit(8,0.1;optical=obs[1:8],excluded=[7,8])
+        apps = [NEOs.Apparition(view(obs,r)) for r in (1:4,5:8)]
+        prepare!()
+        multipleapparition(apps,short,params,overrides;reference,fallback=false)
+        @test isempty(calls)
+        rejected_app = testorbit(8,0.1;optical=obs[1:8],excluded=collect(5:8))
+        multipleapparition(apps,rejected_app,params,overrides;reference,fallback=false)
+        @test isempty(calls)
+
+        apps = [NEOs.Apparition(view(obs,r)) for r in (1:4,5:8,9:12)]
+        four_nights = testorbit(12,0.2;optical=obs,excluded=collect(9:12))
+        three_nights = testorbit(12,0.1;optical=obs,excluded=[3,4,7,8,11,12])
+        @test preferorbit(four_nights,three_nights,apps) === four_nights
+        @test preferorbit(three_nights,four_nights,apps) === four_nights
     end
 
     @testset "Invalid covariance cannot win on RMS" begin

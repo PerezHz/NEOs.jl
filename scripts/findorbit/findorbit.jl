@@ -714,12 +714,15 @@ end
 """
     multipleapparition(apps, orbitMA, params, obs_sigmas; reference=orbitMA, ...)
 
-Extend a linkage to three apparitions, then fit the full arc with rejection active.
+Extend a linkage to two observing nights outside the seed apparition, then fit
+the full arc with rejection active. These nights may belong to one or two apparitions.
+Count only tracklets with at least two fitted observations, as in `preferorbit`.
 The caller supplies the seed apparition as the fixed residual reference; added
 apparitions remain provisional. If the full-arc fit fails, try replacing either
 of the first two bridge apparitions, or both, using the same seed. Only then test
 remaining tracklets individually. Internal retries use `fallback=false` so they
-cannot start further retries. `bridge_exclusions` never excludes full-arc data.
+cannot start further retries. Valid two-apparition fits remain candidates even
+when they do not trigger a full-arc fit. `bridge_exclusions` never excludes full-arc data.
 """
 function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApparitionOrbit,
                             params::Parameters, obs_sigmas::Dict{String, Float64};
@@ -747,15 +750,20 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
     permute!(mags, perm)
     permute!(apps, perm)
     accepted = filter(app -> issubset(NEOs.optical(app), orbitMA.optical), apps)
-    # Three apparitions constrain the linkage, but only the seed's residuals
-    # remain fixed for comparison. A bridge may later be rejected or recovered.
+    # Two additional observing nights constrain the linkage, but only the seed's
+    # residuals remain fixed for comparison. A bridge may be rejected or recovered.
     ready = false
     guard = (; max_factor = max_tracklet_rms_factor,
                max_arcsec = max_tracklet_shift_arcsec)
     linkage_params = Parameters(params; outrej = true)
     for i in 1:(length(mags) + 1)
         fitted = Set(notoutoptical(orbitMA))
-        if count(app -> count(in(fitted), NEOs.optical(app)) >= 2, accepted) >= 3 &&
+        nights = Set(Date(date(trk)) for app in accepted
+                     if !issubset(NEOs.optical(app), reference.optical) &&
+                        count(in(fitted), NEOs.optical(app)) >= 2
+                     for trk in reduce_tracklets(filter(in(fitted), NEOs.optical(app)))
+                     if nobs(trk) >= 2)
+        if length(nights) >= 2 &&
            nrms(orbitMA) <= 1 && critical_value(orbitMA) < params.significance &&
            isposdef(Symmetric(NEOs.covariance(orbitMA)))
             ready = true
@@ -779,7 +787,7 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
         end
     end
     if ready
-        println("• Three-apparition linkage ready; trying the full arc with provisional bridges")
+        println("• Two additional observing nights linked; trying the full arc with provisional bridges")
         full = finalrefinement(gravityonly!, orbitMA, NEOs.optical(apps), params, obs_sigmas;
                                reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                                max_rms_jump_factor, max_rms_jump_arcsec)
@@ -788,8 +796,14 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
             return (; orbit = full, reference, screened = true)
         end
     end
+    # Keeping a valid linkage does not require the additional-night coverage.
+    # That condition only triggers the full-arc attempt, not candidate comparison.
+    fitted = Set(notoutoptical(orbitMA))
+    supported = count(app -> count(in(fitted), NEOs.optical(app)) >= 2, apps) >= 2 &&
+                nrms(orbitMA) <= 1 && critical_value(orbitMA) < params.significance &&
+                hasvalidcovariance(orbitMA) && !istrackletregression(reference, orbitMA; guard...)
     if !fallback
-        return (; orbit = orbitMA, reference = ready ? reference : nothing, screened = false)
+        return (; orbit = orbitMA, reference = supported ? reference : nothing, screened = false)
     end
 
     # Retry at most three bridge choices before computing another preliminary
@@ -800,7 +814,7 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
         alternatives = [[app] for app in bridges]
         length(bridges) == 2 && push!(alternatives, bridges)
         for excluded in alternatives
-            length(apps) - length(excluded) >= 3 || continue
+            length(apps) - length(excluded) >= 2 || continue
             println("• Retrying linkage without provisional bridge(s): ",
                     join((string(date(first(app.optical))) for app in excluded), ", "))
             trialapps = copy(apps)
@@ -816,12 +830,15 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
             end
             if !isnothing(trial.reference) &&
                !istrackletregression(reference, trial.orbit; guard...)
-                orbitMA = ready ? preferorbit(trial.orbit, orbitMA, apps) : trial.orbit
-                ready = true
+                println("• Retaining alternative linkage for comparison: ",
+                        length(notoutoptical(trial.orbit)), " fitted observations; RMS ",
+                        NEOs.opticalrms(trial.orbit), " arcsec")
+                orbitMA = preferorbit(trial.orbit, orbitMA, apps)
+                orbitMA === trial.orbit && (supported = true)
             end
         end
     end
-    ready || return (; orbit = orbitMA, reference = nothing, screened = false)
+    ready || return (; orbit = orbitMA, reference = supported ? reference : nothing, screened = false)
 
     println("• Full-arc fits did not pass; testing remaining tracklets against the seed reference")
     updateoverriddenod!(OD, NEOs.optical(apps), obs_sigmas)
@@ -1885,7 +1902,7 @@ end
 """
     preferorbit(candidate, best, apps)
 
-Choose between acceptable fits by fitted apparitions, observing dates, observation
+Choose between acceptable fits by observing dates, fitted apparitions, observation
 count, then unweighted RMS. Count an apparition or a tracklet's date only when it
 has at least two fitted observations. Use the original apparition boundaries, not
 new boundaries created by rejecting observations. The caller checks that the
@@ -1903,7 +1920,7 @@ function preferorbit(candidate::LeastSquaresOrbit, best::Union{Nothing, LeastSqu
         fitted = Set(optical)
         napp = count(app -> count(in(fitted), NEOs.optical(app)) >= 2, apps)
         nights = Set(Date(date(trk)) for trk in reduce_tracklets(optical) if nobs(trk) >= 2)
-        return (napp, length(nights), length(optical))
+        return (length(nights), napp, length(optical))
     end
     if coverage[1] != coverage[2]
         return coverage[1] > coverage[2] ? candidate : best
@@ -1934,7 +1951,7 @@ function orbitapptype(::Union{Val{2}, Val{3}}, apps::AbstractApparitionVector, p
         orbitMA = bridge(trialapps, orbitSA, params, obs_sigmas;
                          max_rms_jump_factor, max_rms_jump_arcsec)
         iszero(orbitMA) && continue
-        trial = length(apps) > 2 && orbitMA isa MultipleApparitionOrbit ?
+        trial = length(apps) > 1 && orbitMA isa MultipleApparitionOrbit ?
                     multipleapparition(trialapps, orbitMA, params, obs_sigmas;
                                        reference = orbitSA,
                                        max_tracklet_rms_factor, max_tracklet_shift_arcsec,
@@ -1996,7 +2013,8 @@ Progress and warnings are printed, but the final report and orbit saving are sep
 use `printreport(result)` and `saveorbit(filename, result)`. Repeated calls in the
 same Julia session reuse compiled code and loaded debiasing tables. A new dynamical
 model or argument type can still require compilation. Fits should be run sequentially.
-After linking three apparitions, try the full arc with rejection active. Keep the
+After linking two observing nights outside the seed apparition (in one or two
+additional apparitions), try the full arc with rejection active. Keep the
 seed apparition as the residual reference; added bridges can be rejected. If the
 full-arc attempt fails, try at most three alternative bridge choices with the same
 seed, then individual tracklets if necessary. Reference-tracklet RMS and mean
