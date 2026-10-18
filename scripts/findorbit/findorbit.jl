@@ -64,6 +64,17 @@ function parse_commandline(args = ARGS)
         "--force-all-fit"
             help = "keep the final refinement that fits every non-manually-excluded observation, even if its RMS is worse than the linked seed"
             action = :store_true
+        "--all-seeds"
+            help = "try seeds from every apparition instead of stopping after a satisfactory reference-arc fit has tested the remaining data"
+            action = :store_true
+        "--max-tracklet-rms-factor"
+            help = "allowed reference-tracklet RMS factor; also limits changes in mean residuals"
+            arg_type = Float64
+            default = 1.5
+        "--max-tracklet-shift-arcsec"
+            help = "additional allowance in arcsec for reference-tracklet RMS and mean-residual changes"
+            arg_type = Float64
+            default = 0.2
         "--max-rms-jump-factor"
             help = "maximum allowed RMS increase factor when accepting a linked/refined orbit"
             arg_type = Float64
@@ -295,6 +306,46 @@ function printrmsregression(label::AbstractString, previous::LeastSquaresOrbit,
     return nothing
 end
 
+"""
+    istrackletregression(reference, candidate; max_factor=1.5, max_arcsec=0.2)
+
+Check whether a candidate worsens the reference orbit's fitted tracklets. Compare
+unweighted RMS and the change in mean RA/Dec residuals on the same observations,
+including those the candidate flags as outliers. Missing or non-finite residuals
+fail the check. The RMS allowance is `max_factor * reference_rms + max_arcsec`;
+the mean-residual shift allowance is `(max_factor - 1) * reference_rms + max_arcsec`.
+This checks acceptance of a fit without changing observation weights.
+"""
+function istrackletregression(reference::LeastSquaresOrbit, candidate::LeastSquaresOrbit;
+                              max_factor::Real = 1.5, max_arcsec::Real = 0.2)
+    indices = indexin(reference.optical, candidate.optical)
+    # A partial JTLS orbit can retain tracklet indices from its larger ODProblem.
+    # Group the fitted vector so indices refer to the residuals being compared.
+    for trk in reduce_tracklets(reference.optical)
+        idxs = filter(i -> !isoutlier(reference.ores[i]), opticalindices(trk))
+        isempty(idxs) && continue
+        if any(i -> isnothing(indices[i]), idxs)
+            println("• Reference tracklet missing from candidate: ", date(trk),
+                    " ", observatory(trk).code)
+            return true
+        end
+        before = residualarcsec.(reference.ores[idxs])
+        after = [residualarcsec(candidate.ores[indices[i]]) for i in idxs]
+        rms_before = sqrt(sum(x^2 + y^2 for (x, y) in before) / (2length(idxs)))
+        rms_after = sqrt(sum(x^2 + y^2 for (x, y) in after) / (2length(idxs)))
+        shift = hypot(mean(first, after) - mean(first, before),
+                      mean(last, after) - mean(last, before))
+        if !isfinite(rms_before) || !isfinite(rms_after) || !isfinite(shift) ||
+           rms_after > max_factor * rms_before + max_arcsec ||
+           shift > (max_factor - 1) * rms_before + max_arcsec
+            @printf("• Reference tracklet worsened: %s %s, RMS %.4f -> %.4f arcsec, mean shift %.4f arcsec\n",
+                    string(date(trk)), observatory(trk).code, rms_before, rms_after, shift)
+            return true
+        end
+    end
+    return false
+end
+
 function insignificanthyperbolictransition(previous::LeastSquaresOrbit,
                                            candidate::LeastSquaresOrbit,
                                            params::Parameters)
@@ -428,24 +479,33 @@ function admissibleregionfallbackseed(od::ODProblem, params::Parameters)
     return nothing
 end
 
+"""
+    singleapparitionseed(od, params)
+
+Compute one apparition's preliminary orbit using the existing Gauss, TSA and
+admissible-region fallback methods. Return the last attempted orbit if none is valid.
+"""
+function singleapparitionseed(od::ODProblem, params::Parameters)
+    orbit = gaussiod(od, params)
+    if !isodvalid(od, orbit, params)
+        orbit = tsaiod(od, params; initcond)
+    end
+    if !isodvalid(od, orbit, params)
+        fallback = admissibleregionfallbackseed(od, params)
+        !isnothing(fallback) && (orbit = fallback)
+    end
+    return orbit
+end
+
 function singleapparitionseeds(apps::AbstractApparitionVector, params::Parameters,
                                obs_sigmas::Dict{String, Float64})
     # Single apparition orbit determination
-    optical = NEOs.optical(first(apps))
-    orbitSA = zero(SingleApparitionOrbit{typeof(optical)})
     seeds = SingleApparitionOrbit[]
     sort!(apps, by = apparitionrank, rev = true)
     od = overriddenod(newtonian!, NEOs.optical(apps[1]), obs_sigmas)
     for app in apps
         updateoverriddenod!(od, NEOs.optical(app), obs_sigmas)
-        for i in 1:2
-            orbitSA = i == 1 ? gaussiod(od, params) : tsaiod(od, params; initcond)
-            isodvalid(od, orbitSA, params) && break
-        end
-        if !isodvalid(od, orbitSA, params)
-            fallback = admissibleregionfallbackseed(od, params)
-            !isnothing(fallback) && (orbitSA = fallback)
-        end
+        orbitSA = singleapparitionseed(od, params)
         isodvalid(od, orbitSA, params) && push!(seeds, orbitSA)
     end
     return seeds
@@ -462,6 +522,7 @@ end
 
 function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
                 params::Parameters, obs_sigmas::Dict{String, Float64};
+                bridge_exclusions::AbstractApparitionVector = eltype(apps)[],
                 max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
                 max_rms_jump_arcsec::Real = MAX_RMS_REGRESSION_ARCSEC)
     # Bridge between single and multiple apparitions
@@ -480,8 +541,11 @@ function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
     permute!(mags, perm)
     permute!(apps, perm)
     # Step #1: Linkage with newtonian!
-    i = findfirst(>(0), mags)
-    idxs = isnothing(i) ? eachindex(apps) : 1:i
+    # These exclusions only change the starting linkage, not the full-arc data.
+    idxs = findall(app -> !(app in bridge_exclusions), apps)
+    i = findfirst(j -> mags[j] > 0, idxs)
+    !isnothing(i) && resize!(idxs, i)
+    length(idxs) >= 2 || return orbitSA
     params = Parameters(params; outrej = false)
     od = overriddenod(newtonian!, NEOs.optical(view(apps, idxs)), obs_sigmas)
     orbitMID = linkage(od, orbitSA, params)
@@ -507,19 +571,36 @@ function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
         return orbitMID
     end
     # Step #3: Outlier rejection
-    params = Parameters(params; outrej = true, χ2_rec = 7.0, χ2_rej = 8.0,
+    params = Parameters(params; outrej = true, χ2_rec = 8.21, χ2_rej = 9.21,
                         fudge = 100.0, max_per = 33.3)
     orbitRJ = jtls(OD, orbitMA, params)
     return iszero(orbitRJ) ? orbitMA : orbitRJ
 end
 
+"""
+    multipleapparition(apps, orbitMA, params, obs_sigmas; reference=orbitMA, ...)
+
+Extend a linkage to three apparitions, then fit the full arc with rejection active.
+The caller supplies the seed apparition as the fixed residual reference; added
+apparitions remain provisional. If the full-arc fit fails, try replacing either
+of the first two bridge apparitions, or both, using the same seed. Only then test
+remaining tracklets individually. Internal retries use `fallback=false` so they
+cannot start further retries. `bridge_exclusions` never excludes full-arc data.
+"""
 function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApparitionOrbit,
                             params::Parameters, obs_sigmas::Dict{String, Float64};
+                            reference::LeastSquaresOrbit = orbitMA,
+                            bridge_exclusions::AbstractApparitionVector = eltype(apps)[],
+                            fallback::Bool = true,
+                            max_tracklet_rms_factor::Real = 1.5,
+                            max_tracklet_shift_arcsec::Real = 0.2,
                             max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
                             max_rms_jump_arcsec::Real = MAX_RMS_REGRESSION_ARCSEC)
     # Multiple apparition orbit determination
     OD = overriddenod(gravityonly!, NEOs.optical(apps), obs_sigmas)
     _, _, res = propres(OD, orbitMA(), epoch(orbitMA) + PE.J2000, params)
+    length(res) == length(OD.optical) ||
+        return (; orbit = orbitMA, reference = nothing, screened = false)
     mags = Vector{Float64}(undef, length(apps))
     for (i, app) in enumerate(apps)
         if issubset(NEOs.optical(app), orbitMA.optical)
@@ -531,31 +612,116 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
     perm = sortperm(mags)
     permute!(mags, perm)
     permute!(apps, perm)
-    accepted = [apps[i] for i in eachindex(apps) if iszero(mags[i])]
-    # Keep accepted inliers stable while growing the arc; final refinement
-    # performs global outlier rejection after all linkable apparitions are present.
-    linkage_params = Parameters(params; outrej = false)
-    for i in eachindex(mags)
-        iszero(mags[i]) && continue
-        trial_apps = push!(copy(accepted), apps[i])
-        updateoverriddenod!(OD, NEOs.optical(trial_apps), obs_sigmas)
-        orbit = linkage(OD, orbitMA, linkage_params)
-        iszero(orbit) && continue
-        if isrmsregression(orbitMA, orbit; max_factor = max_rms_jump_factor,
-                           max_arcsec = max_rms_jump_arcsec)
-            printrmsregression("Apparition linkage", orbitMA, orbit)
-            continue
-        elseif isfitloss(orbitMA, orbit)
-            printfitloss("Apparition linkage", orbitMA, orbit)
-            continue
+    accepted = filter(app -> issubset(NEOs.optical(app), orbitMA.optical), apps)
+    # Three apparitions constrain the linkage, but only the seed's residuals
+    # remain fixed for comparison. A bridge may later be rejected or recovered.
+    ready = false
+    guard = (; max_factor = max_tracklet_rms_factor,
+               max_arcsec = max_tracklet_shift_arcsec)
+    linkage_params = Parameters(params; outrej = true)
+    for i in 1:(length(mags) + 1)
+        fitted = Set(notoutoptical(orbitMA))
+        if count(app -> count(in(fitted), NEOs.optical(app)) >= 2, accepted) >= 3 &&
+           nrms(orbitMA) <= 1 && critical_value(orbitMA) < params.significance &&
+           isposdef(Symmetric(NEOs.covariance(orbitMA)))
+            ready = true
+            break
         end
-        push!(accepted, apps[i])
-        orbitMA = orbit
-        # Break condition
-        # isodvalid(OD, orbitMA, params) && break
-        noptical(orbitMA) == noptical(apps) && break
+        i > length(mags) && break
+        if !iszero(mags[i]) && !(apps[i] in bridge_exclusions)
+            trial_apps = push!(copy(accepted), apps[i])
+            updateoverriddenod!(OD, NEOs.optical(trial_apps), obs_sigmas)
+            orbit = linkage(OD, orbitMA, linkage_params)
+            iszero(orbit) && continue
+            if isrmsregression(orbitMA, orbit; max_factor = max_rms_jump_factor,
+                               max_arcsec = max_rms_jump_arcsec)
+                printrmsregression("Apparition linkage", orbitMA, orbit)
+                continue
+            elseif istrackletregression(reference, orbit; guard...)
+                continue
+            end
+            push!(accepted, apps[i])
+            orbitMA = orbit
+        end
     end
-    return orbitMA
+    if ready
+        println("• Three-apparition linkage ready; trying the full arc with provisional bridges")
+        full = finalrefinement(gravityonly!, orbitMA, NEOs.optical(apps), params, obs_sigmas;
+                               reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
+                               max_rms_jump_factor, max_rms_jump_arcsec)
+        if full !== orbitMA && noptical(full) == noptical(apps) &&
+           preferorbit(full, orbitMA, apps) === full
+            return (; orbit = full, reference, screened = true)
+        end
+    end
+    if !fallback
+        return (; orbit = orbitMA, reference = ready ? reference : nothing, screened = false)
+    end
+
+    # Retry at most three bridge choices before computing another preliminary
+    # orbit. Full-arc fits still see every apparition, including replaced bridges.
+    if reference isa SingleApparitionOrbit
+        bridges = filter(app -> !issubset(NEOs.optical(app), reference.optical), accepted)
+        resize!(bridges, min(length(bridges), 2))
+        alternatives = [[app] for app in bridges]
+        length(bridges) == 2 && push!(alternatives, bridges)
+        for excluded in alternatives
+            length(apps) - length(excluded) >= 3 || continue
+            println("• Retrying linkage without provisional bridge(s): ",
+                    join((string(date(first(app.optical))) for app in excluded), ", "))
+            trialapps = copy(apps)
+            seed = bridge(trialapps, reference, params, obs_sigmas;
+                          bridge_exclusions = excluded, max_rms_jump_factor, max_rms_jump_arcsec)
+            seed isa MultipleApparitionOrbit || continue
+            trial = multipleapparition(trialapps, seed, params, obs_sigmas;
+                        reference, bridge_exclusions = excluded, fallback = false,
+                        max_tracklet_rms_factor, max_tracklet_shift_arcsec,
+                        max_rms_jump_factor, max_rms_jump_arcsec)
+            if trial.screened && (!ready || preferorbit(trial.orbit, orbitMA, apps) === trial.orbit)
+                return trial
+            end
+            if !isnothing(trial.reference) &&
+               !istrackletregression(reference, trial.orbit; guard...)
+                orbitMA = ready ? preferorbit(trial.orbit, orbitMA, apps) : trial.orbit
+                ready = true
+            end
+        end
+    end
+    ready || return (; orbit = orbitMA, reference = nothing, screened = false)
+
+    println("• Full-arc fits did not pass; testing remaining tracklets against the seed reference")
+    updateoverriddenod!(OD, NEOs.optical(apps), obs_sigmas)
+    pending = setdiff(OD.tracklets, orbitMA.tracklets)
+    # Reconsider unsuccessful additions once if the first pass improves the orbit.
+    # Both passes use the same reference, and neither can loop indefinitely.
+    for pass in 1:2
+        isempty(pending) && break
+        _, _, res = propres(OD, orbitMA(), epoch(orbitMA) + PE.J2000, params)
+        length(res) == length(OD.optical) ||
+            return (; orbit = orbitMA, reference, screened = false)
+        sort!(pending, by = trk -> maximum(log10chi, view(res, opticalindices(trk))))
+        remaining = eltype(pending)[]
+        added = false
+        for trk in pending
+            optical = sort!(vcat(orbitMA.optical, OD.optical[opticalindices(trk)]))
+            od = overriddenod(gravityonly!, optical, obs_sigmas)
+            candidate = linkage(od, orbitMA, linkage_params)
+            if iszero(candidate) || !isfinite(nrms(candidate)) ||
+               nrms(candidate) >= MAX_ACCEPTABLE_NRMS ||
+               isrmsregression(orbitMA, candidate; max_factor = max_rms_jump_factor,
+                                max_arcsec = max_rms_jump_arcsec) ||
+               istrackletregression(reference, candidate; guard...) ||
+               preferorbit(candidate, orbitMA, apps) !== candidate
+                push!(remaining, trk)
+                continue
+            end
+            orbitMA = candidate
+            added = true
+        end
+        pending = remaining
+        added || break
+    end
+    return (; orbit = orbitMA, reference, screened = true)
 end
 
 function finalrefinement(dynamics, orbit::LeastSquaresOrbit,
@@ -563,14 +729,20 @@ function finalrefinement(dynamics, orbit::LeastSquaresOrbit,
                          obs_sigmas::Dict{String, Float64};
                          marsden_scalings = params.marsden_scalings,
                          force_all_fit::Bool = false,
+                         reference::Union{Nothing, LeastSquaresOrbit} = nothing,
+                         max_tracklet_rms_factor::Real = 1.5,
+                         max_tracklet_shift_arcsec::Real = 0.2,
                          max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
                          max_rms_jump_arcsec::Real = MAX_RMS_REGRESSION_ARCSEC)
     label = dynamics === nongravs! ? "Non-gravitational" : "Gravity-only"
     scalings = dynamics === nongravs! ? marsden_scalings : params.marsden_scalings
+    # Keep automatic rejections as the starting selection, not permanent exclusions:
+    # JTLS can recover observations as the orbit improves. Only the explicit
+    # force-all-fit option starts again with every fitted observation included.
     paramsFR = Parameters(params; marsden_scalings = scalings,
-                          jtlsproject = false, outrej = false)
+                          jtlsproject = false, outrej = params.outrej && !force_all_fit)
     od = overriddenod(dynamics, optical, obs_sigmas)
-    seed = withoutoutliers(orbit)
+    seed = force_all_fit ? withoutoutliers(orbit) : orbit
     orbitFR = noptical(seed) < length(optical) ?
               linkage(od, seed, paramsFR; maxiter = 20) :
               jtls(od, seed, paramsFR)
@@ -591,6 +763,12 @@ function finalrefinement(dynamics, orbit::LeastSquaresOrbit,
     end
     if !isfinite(nrms(candidate)) || nrms(candidate) >= MAX_ACCEPTABLE_NRMS
         println("• $label final refinement failed fit-quality check; keeping previous orbit")
+        return orbit
+    end
+    if !force_all_fit && !isnothing(reference) &&
+       istrackletregression(reference, candidate; max_factor = max_tracklet_rms_factor,
+                            max_arcsec = max_tracklet_shift_arcsec)
+        println("• $label final refinement worsens the reference; keeping previous orbit")
         return orbit
     end
     if isrmsregression(orbit, candidate; max_factor = max_rms_jump_factor,
@@ -1542,83 +1720,125 @@ end
 
 function orbitapptype(apps::AbstractApparitionVector, params::Parameters,
                       obs_sigmas::Dict{String, Float64};
+                      all_seeds::Bool = false,
+                      max_tracklet_rms_factor::Real = 1.5,
+                      max_tracklet_shift_arcsec::Real = 0.2,
                       max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
                       max_rms_jump_arcsec::Real = MAX_RMS_REGRESSION_ARCSEC)
     napps = length(apps)
     napps > 0 || throw(ArgumentError("At least one apparition is required"))
     return orbitapptype(Val(min(napps, 3)), apps, params, obs_sigmas;
+                        all_seeds, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                         max_rms_jump_factor, max_rms_jump_arcsec)
 end
 
 function orbitapptype(::Val{1}, apps::AbstractApparitionVector, params::Parameters,
                       obs_sigmas::Dict{String, Float64};
+                      all_seeds::Bool = false,
+                      max_tracklet_rms_factor::Real = 1.5,
+                      max_tracklet_shift_arcsec::Real = 0.2,
                       max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
                       max_rms_jump_arcsec::Real = MAX_RMS_REGRESSION_ARCSEC)
-    return singleapparition(apps, params, obs_sigmas)
+    return (; orbit = singleapparition(apps, params, obs_sigmas), reference = nothing)
 end
 
-function preferorbit(candidate::LeastSquaresOrbit, best::Union{Nothing, LeastSquaresOrbit})
+"""
+    preferorbit(candidate, best, apps)
+
+Choose between acceptable fits by fitted apparitions, observing dates, observation
+count, then unweighted RMS. Count an apparition or a tracklet's date only when it
+has at least two fitted observations. Use the original apparition boundaries, not
+new boundaries created by rejecting observations. The caller checks that the
+candidate preserves the seed apparition's residuals before comparing coverage.
+"""
+function preferorbit(candidate::LeastSquaresOrbit, best::Union{Nothing, LeastSquaresOrbit},
+                     apps::AbstractApparitionVector)
     candidate_nrms = NEOs.nrms(candidate)
     isfinite(candidate_nrms) && candidate_nrms < MAX_ACCEPTABLE_NRMS || return best
     if isnothing(best) || !isfinite(NEOs.nrms(best)) || NEOs.nrms(best) >= MAX_ACCEPTABLE_NRMS
         return candidate
     end
-    candidate_nfit, best_nfit = nfitoptical(candidate), nfitoptical(best)
-    if candidate_nfit != best_nfit
-        return candidate_nfit > best_nfit ? candidate : best
+    coverage = map((candidate, best)) do orbit
+        optical = notoutoptical(orbit)
+        fitted = Set(optical)
+        napp = count(app -> count(in(fitted), NEOs.optical(app)) >= 2, apps)
+        nights = Set(Date(date(trk)) for trk in reduce_tracklets(optical) if nobs(trk) >= 2)
+        return (napp, length(nights), length(optical))
+    end
+    if coverage[1] != coverage[2]
+        return coverage[1] > coverage[2] ? candidate : best
     end
     return NEOs.opticalrms(candidate) < NEOs.opticalrms(best) ? candidate : best
 end
 
-function orbitapptype(::Val{2}, apps::AbstractApparitionVector, params::Parameters,
+function orbitapptype(::Union{Val{2}, Val{3}}, apps::AbstractApparitionVector, params::Parameters,
                       obs_sigmas::Dict{String, Float64};
+                      all_seeds::Bool = false,
+                      max_tracklet_rms_factor::Real = 1.5,
+                      max_tracklet_shift_arcsec::Real = 0.2,
                       max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
                       max_rms_jump_arcsec::Real = MAX_RMS_REGRESSION_ARCSEC)
     optical = NEOs.optical(first(apps))
-    seeds = singleapparitionseeds(copy(apps), params, obs_sigmas)
-    isempty(seeds) && return zero(SingleApparitionOrbit{typeof(optical)})
+    ranked_apps = sort(copy(apps), by = apparitionrank, rev = true)
+    od = overriddenod(newtonian!, NEOs.optical(first(ranked_apps)), obs_sigmas)
+    first_seed = nothing
     best = nothing
-    for orbitSA in seeds
-        candidate = bridge(copy(apps), orbitSA, params, obs_sigmas;
-                           max_rms_jump_factor, max_rms_jump_arcsec)
-        iszero(candidate) && continue
-        best = preferorbit(candidate, best)
-    end
-    return isnothing(best) ? first(seeds) : best
-end
-
-function orbitapptype(::Val{3}, apps::AbstractApparitionVector, params::Parameters,
-                      obs_sigmas::Dict{String, Float64};
-                      max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
-                      max_rms_jump_arcsec::Real = MAX_RMS_REGRESSION_ARCSEC)
-    optical = NEOs.optical(first(apps))
-    seeds = singleapparitionseeds(copy(apps), params, obs_sigmas)
-    isempty(seeds) && return zero(SingleApparitionOrbit{typeof(optical)})
-    best = nothing
-    for orbitSA in seeds
+    reference = nothing
+    for app in ranked_apps
+        updateoverriddenod!(od, NEOs.optical(app), obs_sigmas)
+        orbitSA = singleapparitionseed(od, params)
+        isodvalid(od, orbitSA, params) || continue
+        isnothing(first_seed) && (first_seed = orbitSA)
+        # Linkage reorders apparitions; keep each seed attempt independent.
         trialapps = copy(apps)
         orbitMA = bridge(trialapps, orbitSA, params, obs_sigmas;
                          max_rms_jump_factor, max_rms_jump_arcsec)
         iszero(orbitMA) && continue
-        candidate = orbitMA isa MultipleApparitionOrbit ?
+        trial = length(apps) > 2 && orbitMA isa MultipleApparitionOrbit ?
                     multipleapparition(trialapps, orbitMA, params, obs_sigmas;
+                                       reference = orbitSA,
+                                       max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                                        max_rms_jump_factor, max_rms_jump_arcsec) :
-                    orbitMA
+                    (; orbit = orbitMA, reference = nothing, screened = false)
+        candidate = trial.orbit
         iszero(candidate) && continue
-        best = preferorbit(candidate, best)
-        if noptical(candidate) == noptical(apps) &&
+        # All alternative seeds must preserve the same established reference.
+        # Additional coverage alone must not replace it with a worse fit.
+        if !isnothing(reference) &&
+           istrackletregression(reference, candidate; max_factor = max_tracklet_rms_factor,
+                                max_arcsec = max_tracklet_shift_arcsec)
+            continue
+        end
+        best = isnothing(reference) && !isnothing(trial.reference) ? candidate :
+               preferorbit(candidate, best, apps)
+        if candidate === best && isnothing(reference)
+            reference = trial.reference
+        end
+        # A reference-based fit has already tested the remaining data, including
+        # rejected additions. Keep alternative seeds available through --all-seeds.
+        if !all_seeds && candidate === best &&
+           nrms(candidate) <= 1 &&
            critical_value(candidate) < params.significance &&
-           all(!isnan, sigmas(candidate))
-            return candidate
+           all(isfinite, sigmas(candidate))
+            !isnothing(reference) && trial.screened && return (; orbit = best, reference)
+            noptical(candidate) == noptical(apps) || continue
+            fitted = Set(candidate.optical[i] for i in eachindex(candidate.ores)
+                         if !isoutlier(candidate.ores[i]))
+            # Retaining an apparition only as rejected residuals is not a full-arc fit.
+            all(app -> any(in(fitted), NEOs.optical(app)), apps) &&
+                return (; orbit = best, reference)
         end
     end
-    return isnothing(best) ? first(seeds) : best
+    orbit = !isnothing(best) ? best : !isnothing(first_seed) ? first_seed :
+            zero(SingleApparitionOrbit{typeof(optical)})
+    return (; orbit, reference)
 end
 
 """
     findorbit(input; format="auto", obs_sigma=String[], epoch=nothing,
               gap_days=15, nongravs=false, srp_nongravs=false,
-              cometary_nongravs=false, exclude_fit="", force_all_fit=false,
+              cometary_nongravs=false, exclude_fit="", force_all_fit=false, all_seeds=false,
+              max_tracklet_rms_factor=1.5, max_tracklet_shift_arcsec=0.2,
               max_rms_jump_factor=1.5, max_rms_jump_arcsec=0.5)
 
 Fit optical astrometry from a file or designation and return the orbit, parameters,
@@ -1630,12 +1850,20 @@ Progress and warnings are printed, but the final report and file saving are sepa
 use `printreport(result)` and `saveorbit(filename, result)`. Repeated calls in the
 same Julia session reuse compiled code and loaded debiasing tables. A new dynamical
 model or argument type can still require compilation. Fits should be run sequentially.
+After linking three apparitions, try the full arc with rejection active. Keep the
+seed apparition as the residual reference; added bridges can be rejected. If the
+full-arc attempt fails, try at most three alternative bridge choices with the same
+seed, then individual tracklets if necessary. Reference-tracklet RMS and mean
+residual changes are limited by `max_tracklet_rms_factor` and
+`max_tracklet_shift_arcsec`, without changing weights. Set `all_seeds=true` to try
+every apparition's seed; alternatives must also preserve the established reference.
 """
 function findorbit(input::AbstractString; format::String = "auto",
         obs_sigma::Vector{String} = String[], epoch::Union{Nothing, Real} = nothing,
         gap_days::Int = 15, nongravs::Bool = false, srp_nongravs::Bool = false,
         cometary_nongravs::Bool = false, exclude_fit::String = "",
-        force_all_fit::Bool = false, max_rms_jump_factor::Real = 1.5,
+        force_all_fit::Bool = false, all_seeds::Bool = false, max_rms_jump_factor::Real = 1.5,
+        max_tracklet_rms_factor::Real = 1.5, max_tracklet_shift_arcsec::Real = 0.2,
         max_rms_jump_arcsec::Real = 0.5)
     input = String(input)
 
@@ -1673,6 +1901,7 @@ function findorbit(input::AbstractString; format::String = "auto",
     # Apparition split gap
     gap_days > 0 || throw(ArgumentError("Apparition split gap must be positive"))
     println("• Apparition split gap: ", gap_days, " days")
+    println("• Apparition seeds: ", all_seeds ? "try all" : "stop after a satisfactory reference/full-arc fit")
 
     # Final refinement dynamical model
     use_nongravs = nongravs
@@ -1711,6 +1940,12 @@ function findorbit(input::AbstractString; format::String = "auto",
         throw(ArgumentError("--max-rms-jump-arcsec must be non-negative"))
     println("• RMS jump guard: factor ", max_rms_jump_factor,
             ", active above ", max_rms_jump_arcsec, " arcsec")
+    isfinite(max_tracklet_rms_factor) && max_tracklet_rms_factor >= 1 ||
+        throw(ArgumentError("--max-tracklet-rms-factor must be finite and at least 1"))
+    isfinite(max_tracklet_shift_arcsec) && max_tracklet_shift_arcsec >= 0 ||
+        throw(ArgumentError("--max-tracklet-shift-arcsec must be finite and non-negative"))
+    println("• Reference-tracklet guard: factor ", max_tracklet_rms_factor,
+            ", additional allowance ", max_tracklet_shift_arcsec, " arcsec")
 
     # Global initial time
     global_initial_time = now()
@@ -1750,20 +1985,26 @@ function findorbit(input::AbstractString; format::String = "auto",
         mmovorder = 2, mmoviter = 500, mmovQtol = 1E-5,
         jtlsorder = 2, jtlsmask = false, jtlsiter = 20, lsiter = 30,
         jtlsproject = true, significance = 0.99, verbose = true,
-        outrej = true, χ2_rec = 4.0, χ2_rej = 5.0, fudge = 100.0,
+        outrej = true, χ2_rec = 8.21, χ2_rej = 9.21, fudge = 100.0,
         max_per = 33.3
     )
 
     # Split observational arc into apparitions
     apps = apparitions(fit_optical, Day(split_gap_days))
     # Compute orbit by apparition type (single/multiple apparition)
-    orbit = orbitapptype(apps, params, obs_sigmas;
+    (; orbit, reference) = orbitapptype(apps, params, obs_sigmas;
+                         all_seeds, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                          max_rms_jump_factor, max_rms_jump_arcsec)
     iszero(orbit) && error(
         "Unable to determine a preliminary orbit from the fitted observations"
     )
-    orbit = finalrefinement(final_dynamics, orbit, fit_optical, params, obs_sigmas;
+    # The reference-based gravity fit already tested all additions. Do not undo
+    # its selection by repeating the same full-arc attempt during final refinement.
+    refinement_optical = !isnothing(reference) && !force_all_fit &&
+                         final_dynamics === gravityonly! ? orbit.optical : fit_optical
+    orbit = finalrefinement(final_dynamics, orbit, refinement_optical, params, obs_sigmas;
                             marsden_scalings = nongrav_scalings,
+                            reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                             force_all_fit, max_rms_jump_factor, max_rms_jump_arcsec)
 
     # JTLS fits at the weighted mean observational epoch; only shift when requested.
@@ -1898,6 +2139,9 @@ function main(args = ARGS)
         srp_nongravs = options["srp-nongravs"],
         cometary_nongravs = options["cometary-nongravs"],
         exclude_fit = options["exclude-fit"], force_all_fit = options["force-all-fit"],
+        all_seeds = options["all-seeds"],
+        max_tracklet_rms_factor = options["max-tracklet-rms-factor"],
+        max_tracklet_shift_arcsec = options["max-tracklet-shift-arcsec"],
         max_rms_jump_factor = options["max-rms-jump-factor"],
         max_rms_jump_arcsec = options["max-rms-jump-arcsec"])
     printreport(result; ephem_days = options["ephem-days"],
