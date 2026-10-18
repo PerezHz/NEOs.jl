@@ -49,10 +49,10 @@ function prepare!(orbits...)
     append!(results, orbits)
 end
 
-function testbridge(seed)
+function testbridge(seed; kwargs...)
     apps = [NEOs.Apparition(view(observations,1:4)),
             NEOs.Apparition(view(observations,5:8))]
-    return bridge(apps,seed,params,overrides)
+    return bridge(apps,seed,params,overrides;kwargs...)
 end
 
 @testset "findorbit refinement" begin
@@ -76,6 +76,38 @@ end
             covariance[1,1] = entry
             @test !hasvalidcovariance(testorbit(8,0.5; covariance))
         end
+    end
+
+    @testset "Duplicate fits are local and exact" begin
+        fits = Any[]
+        prepare!(preliminary,refined,rejected)
+        @test testbridge(seed;fits) === rejected
+        @test testbridge(seed;fits) === rejected
+        @test length(calls) == 3
+        # Changing a guard must run the fit again, even with the same seed.
+        prepare!(preliminary,refined,rejected)
+        @test testbridge(seed;fits,max_rms_jump_factor=2.0) === rejected
+        @test length(calls) == 3
+        prepare!(emptyorbit)
+        @test testbridge(seed;fits=Any[]) === seed
+
+        # Different starting objects, settings, or full observation records must
+        # not reuse a result. MPC80 equality alone ignores catalogue metadata.
+        compute = () -> nothing
+        fits = Any[]
+        reusefit(compute,fits,seed,observations,params;stage="test",sigma=0.1)
+        reusefit(compute,fits,seed,copy(observations),params;stage="test",sigma=0.1)
+        @test length(fits) == 1
+        other = testorbit(4,0.5;dynamics=newtonian!)
+        reusefit(compute,fits,other,observations,params;stage="test",sigma=0.1)
+        reusefit(compute,fits,seed,observations,Parameters(params;outrej=false);stage="test",sigma=0.1)
+        reusefit(compute,fits,seed,observations,params;stage="test",sigma=0.2)
+        obs = first(observations)
+        changed = typeof(obs)((name == :info2 ? "changed" : getfield(obs,name)
+                              for name in fieldnames(typeof(obs)))...)
+        @test changed == obs
+        reusefit(compute,fits,seed,vcat([changed],observations[2:end]),params;stage="test",sigma=0.1)
+        @test length(fits) == 5
     end
 
     @testset "Bridge guard follows gravity refinement" begin
@@ -156,8 +188,10 @@ end
         candidate = testorbit(8,0.1;optical=obs[1:8],excluded=Int[])
         for ranges in ((1:4,5:8),(1:4,5:6,7:8))
             apps = [NEOs.Apparition(view(obs,r)) for r in ranges]
+            fits = Any[]
             prepare!(candidate,candidate)
-            multipleapparition(apps,candidate,params,overrides;reference,fallback=false)
+            multipleapparition(copy(apps),candidate,params,overrides;reference,fits,fallback=false)
+            multipleapparition(copy(apps),candidate,params,overrides;reference,fits,fallback=false)
             @test [c.method for c in calls] == [:jtls,:jtls]
         end
         # Rejecting a whole night must remove it from the readiness count.

@@ -655,9 +655,34 @@ function singleapparition(apps::AbstractApparitionVector, params::Parameters,
     return orbitSA
 end
 
+"""
+    reusefit(f, fits, orbit, optical, params; kwargs...)
+
+Reuse a completed fit only for the same starting orbit, observations, parameters
+and options. `fits` belongs to one linkage search and is shared by its retries;
+it is not kept between calls to `findorbit`. Starting orbits must not be modified.
+Compare observation records in full, including their catalogue and uncertainties.
+Different starting orbits are fitted independently, even if their residuals agree.
+"""
+function reusefit(f, fits, orbit, optical, params; kwargs...)
+    options = (; kwargs...)
+    for fit in fits
+        if fit.orbit === orbit && fit.params === params && isequal(fit.options, options) &&
+           length(fit.optical) == length(optical) &&
+           all(a === b for (a, b) in zip(fit.optical, optical))
+            println("• Reusing completed ", options.stage, " fit")
+            return fit.result
+        end
+    end
+    result = f()
+    push!(fits, (; orbit, optical = copy(optical), params, options, result))
+    return result
+end
+
 function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
                 params::Parameters, obs_sigmas::Dict{String, Float64};
                 bridge_exclusions::AbstractApparitionVector = eltype(apps)[],
+                fits::Vector{Any} = Any[],
                 max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
                 max_rms_jump_arcsec::Real = MAX_RMS_REGRESSION_ARCSEC)
     # Bridge between single and multiple apparitions
@@ -681,34 +706,38 @@ function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
     i = findfirst(j -> mags[j] > 0, idxs)
     !isnothing(i) && resize!(idxs, i)
     length(idxs) >= 2 || return orbitSA
-    params = Parameters(params; outrej = false)
     od = overriddenod(newtonian!, NEOs.optical(view(apps, idxs)), obs_sigmas)
-    orbitMID = linkage(od, orbitSA, params)
-    iszero(orbitMID) && return orbitSA
-    if isfitloss(orbitSA, orbitMID)
-        printfitloss("Initial apparition linkage", orbitSA, orbitMID)
-        return orbitSA
+    return reusefit(fits, orbitSA, od.optical, params;
+                   stage = "bridge", obs_sigmas = copy(obs_sigmas),
+                   max_rms_jump_factor, max_rms_jump_arcsec) do
+        fitparams = Parameters(params; outrej = false)
+        orbitMID = linkage(od, orbitSA, fitparams)
+        iszero(orbitMID) && return orbitSA
+        if isfitloss(orbitSA, orbitMID)
+            printfitloss("Initial apparition linkage", orbitSA, orbitMID)
+            return orbitSA
+        end
+        # Step #2: JTLS with gravityonly!
+        # Judge the linkage against the seed only after the full dynamics have been
+        # tried: a Newtonian fit across years can have much larger residuals.
+        updateoverriddenod!(OD, od.optical, obs_sigmas)
+        orbitMA = jtls(OD, orbitMID, fitparams)
+        candidate = iszero(orbitMA) ? orbitMID : orbitMA
+        if isrmsregression(orbitSA, candidate; max_factor = max_rms_jump_factor,
+                           max_arcsec = max_rms_jump_arcsec)
+            printrmsregression("Initial gravity-only refinement", orbitSA, candidate)
+            return orbitSA
+        elseif isfitloss(orbitMID, candidate)
+            printfitloss("Initial gravity-only refinement", orbitMID, candidate)
+            return orbitSA
+        end
+        iszero(orbitMA) && return orbitMID
+        # Step #3: Outlier rejection
+        fitparams = Parameters(fitparams; outrej = true, χ2_rec = 8.21, χ2_rej = 9.21,
+                               fudge = 100.0, max_per = 33.3)
+        orbitRJ = jtls(OD, orbitMA, fitparams)
+        return iszero(orbitRJ) ? orbitMA : orbitRJ
     end
-    # Step #2: JTLS with gravityonly!
-    # Judge the linkage against the seed only after the full dynamics have been
-    # tried: a Newtonian fit across years can have much larger residuals.
-    updateoverriddenod!(OD, od.optical, obs_sigmas)
-    orbitMA = jtls(OD, orbitMID, params)
-    candidate = iszero(orbitMA) ? orbitMID : orbitMA
-    if isrmsregression(orbitSA, candidate; max_factor = max_rms_jump_factor,
-                       max_arcsec = max_rms_jump_arcsec)
-        printrmsregression("Initial gravity-only refinement", orbitSA, candidate)
-        return orbitSA
-    elseif isfitloss(orbitMID, candidate)
-        printfitloss("Initial gravity-only refinement", orbitMID, candidate)
-        return orbitSA
-    end
-    iszero(orbitMA) && return orbitMID
-    # Step #3: Outlier rejection
-    params = Parameters(params; outrej = true, χ2_rec = 8.21, χ2_rej = 9.21,
-                        fudge = 100.0, max_per = 33.3)
-    orbitRJ = jtls(OD, orbitMA, params)
-    return iszero(orbitRJ) ? orbitMA : orbitRJ
 end
 
 """
@@ -723,12 +752,15 @@ of the first two bridge apparitions, or both, using the same seed. Only then tes
 remaining tracklets individually. Internal retries use `fallback=false` so they
 cannot start further retries. Valid two-apparition fits remain candidates even
 when they do not trigger a full-arc fit. `bridge_exclusions` never excludes full-arc data.
+Completed bridge and full-arc fits are shared through `fits` within these retries
+so identical fitting problems are not solved again.
 """
 function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApparitionOrbit,
                             params::Parameters, obs_sigmas::Dict{String, Float64};
                             reference::LeastSquaresOrbit = orbitMA,
                             bridge_exclusions::AbstractApparitionVector = eltype(apps)[],
                             fallback::Bool = true,
+                            fits::Vector{Any} = Any[],
                             max_tracklet_rms_factor::Real = 1.5,
                             max_tracklet_shift_arcsec::Real = 0.2,
                             max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
@@ -788,9 +820,15 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
     end
     if ready
         println("• Two additional observing nights linked; trying the full arc with provisional bridges")
-        full = finalrefinement(gravityonly!, orbitMA, NEOs.optical(apps), params, obs_sigmas;
-                               reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
-                               max_rms_jump_factor, max_rms_jump_arcsec)
+        optical = NEOs.optical(apps)
+        full = reusefit(fits, orbitMA, optical, params;
+                       stage = "full-arc", reference, obs_sigmas = copy(obs_sigmas),
+                       max_tracklet_rms_factor, max_tracklet_shift_arcsec,
+                       max_rms_jump_factor, max_rms_jump_arcsec) do
+            finalrefinement(gravityonly!, orbitMA, optical, params, obs_sigmas;
+                            reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
+                            max_rms_jump_factor, max_rms_jump_arcsec)
+        end
         if full !== orbitMA && noptical(full) == noptical(apps) &&
            preferorbit(full, orbitMA, apps) === full
             return (; orbit = full, reference, screened = true)
@@ -819,10 +857,10 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
                     join((string(date(first(app.optical))) for app in excluded), ", "))
             trialapps = copy(apps)
             seed = bridge(trialapps, reference, params, obs_sigmas;
-                          bridge_exclusions = excluded, max_rms_jump_factor, max_rms_jump_arcsec)
+                          fits, bridge_exclusions = excluded, max_rms_jump_factor, max_rms_jump_arcsec)
             seed isa MultipleApparitionOrbit || continue
             trial = multipleapparition(trialapps, seed, params, obs_sigmas;
-                        reference, bridge_exclusions = excluded, fallback = false,
+                        reference, fits, bridge_exclusions = excluded, fallback = false,
                         max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                         max_rms_jump_factor, max_rms_jump_arcsec)
             if trial.screened && (!ready || preferorbit(trial.orbit, orbitMA, apps) === trial.orbit)
