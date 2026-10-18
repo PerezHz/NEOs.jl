@@ -23,7 +23,7 @@ function PropresBuffer(
     t0 = dtutc2days(date(od.optical[idxs[1]]))
     tf = dtutc2days(date(od.optical[idxs[end]]))
     tref = cte(cte(jd0)) - JD_J2000
-    tlim = (min(t0 - params.bwdoffset, tref), max(tf + params.fwdoffset, tref))
+    tlim = (min(t0, tref) - params.bwdoffset, max(tf, tref) + params.fwdoffset)
     prop = PropagationBuffer(od.dynamics, q0, jd0, tlim, params)
     optical = [OpticalBuffer(q0[1], od.optical[i]) for i in idxs]
     radar = RadarBuffer{T, U}[]
@@ -36,7 +36,7 @@ function PropresBuffer(
     ) where {D, T <: Real, U <: Number, V <: Number}
     t0, tf = dtutc2days.(minmaxdates(od))
     tref = cte(cte(jd0)) - JD_J2000
-    tlim = (min(t0 - params.bwdoffset, tref), max(tf + params.fwdoffset, tref))
+    tlim = (min(t0, tref) - params.bwdoffset, max(tf, tref) + params.fwdoffset)
     prop = PropagationBuffer(od.dynamics, q0, jd0, tlim, params)
     optical = [OpticalBuffer(q0[1], x) for x in od.optical]
     radar = hasradar(od) ? [RadarBuffer(q0[1], x, params.radarord) for x in od.radar] :
@@ -70,6 +70,9 @@ function _proprestimes(x, jd0::Number, params::Parameters)
     t0, tf = dtutc2jdtdb.(minmaxdates(x))
     # TDB epoch (plain)
     _jd0_ = cte(cte(jd0))
+    # Include the reference epoch so each integration keeps its direction even
+    # when all observations are on the same side of the epoch.
+    t0, tf = min(t0, _jd0_), max(tf, _jd0_)
     # Years in backward (forward) integration
     nyears_bwd = -(_jd0_ - t0 + params.bwdoffset) / yr
     nyears_fwd = (tf - _jd0_ + params.fwdoffset) / yr
@@ -81,8 +84,10 @@ end
     propres(od, q0, jd0, params; kwargs...)
 
 Propagate initial condition `q0` [au, au/day] referred to time `jd0` [julian date
-TDB] for the time needed to cover the astrometry in `od`. In addition, compute the
-O-C residuals of the resulting orbit with respect to the astrometry in `od`.
+TDB] for the time needed to cover the astrometry in `od`. The propagation covers
+both the astrometry and `jd0`, with the backward and forward offsets applied at
+the ends of that interval. In addition, compute the O-C residuals of the resulting
+orbit with respect to the astrometry in `od`.
 
 See also [`propagate`](@ref) and [`residuals`](@ref).
 
@@ -106,7 +111,7 @@ function propres(
     @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter = params
     # Subset of optical astrometry for propagation and residuals
     optical = view(od.optical, idxs)
-    # Times of first/last observation, epoch and years in backward/forward propagation
+    # Bounds covering the astrometry and epoch, and years in each direction
     t0, tf, _jd0_, nyears_bwd, nyears_fwd = _proprestimes(optical, jd0, params)
     # Buffer
     if isnothing(buffer)
@@ -140,7 +145,7 @@ function propres(
     # Unpack
     @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter = params
     @unpack dynamics, optical, radar = od
-    # Times of first/last observation, epoch and years in backward/forward propagation
+    # Bounds covering the astrometry and epoch, and years in each direction
     t0, tf, _jd0_, nyears_bwd, nyears_fwd = _proprestimes(od, jd0, params)
     # Buffer
     if isnothing(buffer)
@@ -184,7 +189,7 @@ function propres!(
     @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter = params
     # Subset of optical astrometry for propagation and residuals
     optical = view(od.optical, idxs)
-    # Times of first/last observation, epoch and years in backward/forward propagation
+    # Bounds covering the astrometry and epoch, and years in each direction
     t0, tf, _jd0_, nyears_bwd, nyears_fwd = _proprestimes(optical, jd0, params)
     # Buffer
     if isnothing(buffer)
@@ -219,7 +224,7 @@ function propres!(
     # Unpack
     @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter = params
     @unpack dynamics, optical, radar = od
-    # Times of first/last observation, epoch and years in backward/forward propagation
+    # Bounds covering the astrometry and epoch, and years in each direction
     t0, tf, _jd0_, nyears_bwd, nyears_fwd = _proprestimes(od, jd0, params)
     # Buffer
     if isnothing(buffer)

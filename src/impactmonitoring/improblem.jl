@@ -70,7 +70,7 @@ function PropresBuffer(
     ) where {D, T <: Real, U <: Number, V <: Number}
     t0, tf = dtutc2days.(minmaxdates(IM))
     tref = cte(cte(jd0)) - JD_J2000
-    tlim = (min(t0 - params.bwdoffset, tref), max(tf + params.fwdoffset, tref))
+    tlim = (min(t0, tref) - params.bwdoffset, max(tf, tref) + params.fwdoffset)
     prop = PropagationBuffer(dynamicalmodel(IM), q0, jd0, tlim, params)
     optical = [OpticalBuffer(q0[1], x) for x in IM.orbit.optical]
     radar = RadarBuffer{T, U}[]
@@ -85,7 +85,7 @@ function propres!(
     # Unpack
     @unpack optical = IM.orbit
     @unpack coeffstol, eph_su, eph_ea, opticaliter = params
-    # Times of first/last observation, epoch and years in backward/forward propagation
+    # Bounds covering the astrometry and epoch, and years in each direction
     t0, tf, _jd0_, nyears_bwd, nyears_fwd = _proprestimes(optical, jd0, params)
     # Buffer
     if isnothing(buffer)
