@@ -21,13 +21,16 @@ function parse_commandline(args = ARGS)
 
     @add_arg_table! s begin
         "--input", "-i"
-            help = "input designation/astrometry file"
+            help = "local astrometry file or designation/NEOCP identifiers joined by = (quote combinations)"
             arg_type = String
         "--output", "-o"
             help = "output .jld2 file"
             arg_type = String
+        "--save-obs"
+            help = "save combined observations before fitting, without overwriting; .xml selects ADES and .obs selects MPC80 when fetching with --format auto"
+            arg_type = String
         "--format", "-f"
-            help = "input format: auto, ades, mpc80, or obs80"
+            help = "input/fetch format: auto, ades, mpc80, or obs80; saved observations use the same format"
             arg_type = String
             default = "auto"
         "--obs-sigma"
@@ -116,6 +119,126 @@ const MAX_RMS_REGRESSION_FACTOR = 1.5
 const MAX_RMS_REGRESSION_ARCSEC = 0.5
 const MAX_ACCEPTABLE_NRMS = 10.0
 const MOON_EPH = NEOs.selecteph(NEOs.sseph, NEOs.mo)
+
+"""
+    loadorbitastrometry(input; format="auto", save_obs=nothing, exclude_fit="")
+
+Read one local file, or fetch designations and current NEOCP identifiers supplied
+as a vector or a string joined by `=`. Resolve designations with the MPC identifier
+API and check unmatched identifiers against the current NEOCP list. Fetch aliases
+of the same object only once. Keep each input's observations for reporting, then
+combine, remove repeated observations and sort using the package's usual rules.
+
+With `format="auto"`, remote data use ADES unless `save_obs` ends in `.obs`,
+`.obs80` or `.mpc80`. Local files are detected by their contents. Save the combined
+data before fitting, in the same format, without overwriting an existing file.
+No format conversion is performed. File-line exclusions require a local MPC80 file.
+"""
+function loadorbitastrometry(input::Union{AbstractString, AbstractVector{<:AbstractString}};
+        format::AbstractString = "auto", save_obs::Union{Nothing, AbstractString} = nothing,
+        exclude_fit::AbstractString = "")
+    fmt = NEOs._normalize_optical_astrometry_format(format)
+    local_input = input isa AbstractString && isfile(input)
+    if !local_input && !isempty(strip(exclude_fit))
+        throw(ArgumentError("--exclude-fit requires a local MPC80 file; fetch with " *
+                            "--save-obs combined.obs first, then rerun -i combined.obs -x ..."))
+    end
+    saved_fmt = :auto
+    if !isnothing(save_obs)
+        isempty(strip(save_obs)) && throw(ArgumentError("--save-obs needs a filename"))
+        (ispath(save_obs) || islink(save_obs)) && throw(ArgumentError(
+            "Observation output already exists: $save_obs"))
+        isdir(dirname(abspath(save_obs))) || throw(ArgumentError(
+            "Observation output directory does not exist: $(dirname(abspath(save_obs)))"))
+        ext = lowercase(splitext(save_obs)[2])
+        saved_fmt = ext == ".xml" ? :ades : ext in (".obs", ".obs80", ".mpc80") ? :mpc80 : :auto
+        fmt == :auto && saved_fmt == :auto && throw(ArgumentError(
+            "Use .xml or .obs for --save-obs, or select --format explicitly"))
+        fmt != :auto && saved_fmt != :auto && fmt != saved_fmt && throw(ArgumentError(
+            "--format $format conflicts with observation output filename $save_obs"))
+    end
+    if local_input
+        optical = read_optical_astrometry(input; format = fmt)
+        fmt = Symbol(NEOs.astrometry_format(optical))
+        sources = [String(input) => copy(optical)]
+    else
+        # Check a literal filename before splitting so existing names may contain = or +.
+        ids = input isa AbstractString ? String.(strip.(split(input, '='; keepempty = true))) :
+                                        String.(strip.(input))
+        !isempty(ids) && all(!isempty, ids) || throw(ArgumentError(
+            "At least one non-empty input identifier is required"))
+        for id in ids
+            # A missing file must not silently become an MPC designation query.
+            if ispath(id) || any(prefix -> startswith(id, prefix), ("/", "./", "../", "~/")) ||
+               lowercase(splitext(id)[2]) in (".obs", ".obs80", ".mpc80", ".xml", ".txt", ".ades", ".psv")
+                throw(ArgumentError("Input astrometry file not found or not supplied alone: $id"))
+            end
+            occursin('+', id) && throw(ArgumentError("Use =, not +, to combine input identifiers"))
+        end
+        unique!(ids)
+        fmt = fmt == :auto ? (saved_fmt == :auto ? :ades : saved_fmt) : fmt
+        optical = fmt == :ades ? OpticalADES{Float64}[] : OpticalMPC80{Float64}[]
+        sources = Pair{String, typeof(optical)}[]
+        println("• Resolving input identifiers: ", join(ids, ", "))
+        information = Dict{String, Any}()
+        for batch in Iterators.partition(ids, 100)
+            merge!(information, fetch_designation_information(collect(batch)))
+        end
+        neocp_ids = nothing
+        fetched = Dict{Tuple{DataType, String}, typeof(optical)}()
+        for id in ids
+            info = get(information, id, nothing)
+            found = info isa AbstractDict ? get(info, "found", nothing) : nothing
+            found isa Integer && found >= 0 || error("Invalid MPC identifier response for $id")
+            found > 1 && throw(ArgumentError("Ambiguous MPC identifier: $id; use an exact designation"))
+            if found == 1
+                source = MPC
+                canonical = get(info, "iau_designation", nothing)
+                canonical isa AbstractString && !isempty(strip(canonical)) ||
+                    error("MPC identifier response has no designation for $id")
+            else
+                if isnothing(neocp_ids)
+                    neocp_ids = Set(obj.desig for obj in fetch_neocp_objects())
+                end
+                id in neocp_ids || throw(ArgumentError(
+                    "No MPC designation or current NEOCP object found for $id"))
+                source, canonical = NEOCP, id
+            end
+            key = (source, String(canonical))
+            if haskey(fetched, key)
+                println("• ", id, " resolves to ", canonical, "; reusing fetched observations")
+            else
+                println("• Fetching ", id, " from ", source, " (", canonical, ")")
+                obs = fmt == :ades ? fetch_optical_ades(canonical, source) :
+                                    fetch_optical_mpc80(canonical, source)
+                isempty(obs) && throw(ArgumentError("No optical observations returned for $id from $source"))
+                fetched[key] = obs
+                append!(optical, obs)
+            end
+            push!(sources, id => fetched[key])
+            println("• ", id, ": ", length(fetched[key]), " observations loaded")
+        end
+    end
+    saved_fmt != :auto && fmt != saved_fmt && throw(ArgumentError(
+        "Input observations are $fmt, but $save_obs requests $saved_fmt; format conversion is not supported"))
+    fmt != :mpc80 && !isempty(strip(exclude_fit)) && throw(ArgumentError(
+        "--exclude-fit file line numbers are supported for local MPC80/OBS80 files only"))
+    nloaded = length(optical)
+    sort!(unique!(optical))
+    length(optical) < nloaded && println("• Removed ", nloaded - length(optical), " repeated observations")
+    isempty(optical) && throw(ArgumentError("No optical observations loaded"))
+    if !isnothing(save_obs)
+        # Publish a complete file only after every input loaded successfully.
+        # A file created at the destination in the meantime must not be overwritten.
+        mktemp(dirname(abspath(save_obs))) do path, io
+            close(io)
+            fmt == :ades ? write_optical_ades(optical, path) : write_optical_mpc80(optical, path)
+            mv(path, save_obs; force = false)
+        end
+        println("• Observations saved to: ", save_obs)
+    end
+    return (; optical, format = String(fmt), sources)
+end
 
 function parseexcludedindices(spec::AbstractString, n::Int;
                               unit::AbstractString = "indices")
@@ -1852,18 +1975,24 @@ function orbitapptype(::Union{Val{2}, Val{3}}, apps::AbstractApparitionVector, p
 end
 
 """
-    findorbit(input; format="auto", obs_sigma=String[], epoch=nothing,
+    findorbit(input; format="auto", save_obs=nothing, obs_sigma=String[], epoch=nothing,
               gap_days=15, nongravs=false, srp_nongravs=false,
               cometary_nongravs=false, exclude_fit="", force_all_fit=false, all_seeds=false,
               max_tracklet_rms_factor=1.5, max_tracklet_shift_arcsec=0.2,
               max_rms_jump_factor=1.5, max_rms_jump_arcsec=0.5)
 
-Fit optical astrometry from a file or designation and return the orbit, parameters,
-elements, absolute magnitude and exclusion information. `exclude_fit` specifies
+Fit optical astrometry from one file or a combination of MPC designations and current
+NEOCP identifiers. Supply a vector of identifiers or join them with `=` in a string.
+Return the orbit, parameters, elements, absolute magnitude and exclusion information,
+plus `sources`, which retains the observations for each input. `save_obs` optionally
+writes the combined, sorted observations before fitting. With `format="auto"`,
+remote data use ADES for `.xml` output or MPC80 for `.obs` output; without saving,
+remote data default to ADES. Local file formats are detected from their contents.
+Saving does not overwrite files or convert formats. `exclude_fit` specifies MPC80
 input file lines, as with the command-line `-x` option; `obs_sigma` accepts strings
 such as `["X05=0.1"]`. `epoch` is a Julian Date in TDB.
 
-Progress and warnings are printed, but the final report and file saving are separate:
+Progress and warnings are printed, but the final report and orbit saving are separate:
 use `printreport(result)` and `saveorbit(filename, result)`. Repeated calls in the
 same Julia session reuse compiled code and loaded debiasing tables. A new dynamical
 model or argument type can still require compilation. Fits should be run sequentially.
@@ -1875,14 +2004,16 @@ residual changes are limited by `max_tracklet_rms_factor` and
 `max_tracklet_shift_arcsec`, without changing weights. Set `all_seeds=true` to try
 every apparition's seed; alternatives must also preserve the established reference.
 """
-function findorbit(input::AbstractString; format::String = "auto",
+function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}};
+        format::String = "auto", save_obs::Union{Nothing, AbstractString} = nothing,
         obs_sigma::Vector{String} = String[], epoch::Union{Nothing, Real} = nothing,
         gap_days::Int = 15, nongravs::Bool = false, srp_nongravs::Bool = false,
         cometary_nongravs::Bool = false, exclude_fit::String = "",
         force_all_fit::Bool = false, all_seeds::Bool = false, max_rms_jump_factor::Real = 1.5,
         max_tracklet_rms_factor::Real = 1.5, max_tracklet_shift_arcsec::Real = 0.2,
         max_rms_jump_arcsec::Real = 0.5)
-    input = String(input)
+    input_spec = input
+    input = input isa AbstractString ? String(input) : join(input, " = ")
 
     # Print header
     printitle("Find an orbit from a set of optical astrometry", "=")
@@ -1890,8 +2021,8 @@ function findorbit(input::AbstractString; format::String = "auto",
     # Number of workers and threads
     println("• Detected 1 worker with ", Threads.nthreads(), " thread(s)")
 
-    # Input designation/astrometry file
-    println("• Input designation/astrometry file: ", input)
+    # Input file or identifiers
+    println("• Input astrometry file/identifiers: ", input)
 
     # Input astrometry format
     println("• Requested input astrometry format: ", format)
@@ -1969,9 +2100,10 @@ function findorbit(input::AbstractString; format::String = "auto",
     println("• Run started at ", global_initial_time)
 
     # Load optical astrometry
-    optical, format = load_optical_astrometry(input; format)
+    (; optical, format, sources) = loadorbitastrometry(input_spec; format, save_obs, exclude_fit)
     println("• Loaded ", length(optical), " ", uppercase(format), " optical observations")
     filter!(!isdeprecated, optical)
+    isempty(optical) && throw(ArgumentError("No non-deprecated optical observations available for fitting"))
     sort!(optical)
     present_codes = Set(observatory(obs).code for obs in optical)
     unused_codes = sort!([code for code in keys(obs_sigmas) if !(code in present_codes)])
@@ -2058,7 +2190,7 @@ function findorbit(input::AbstractString; format::String = "auto",
     ele220_name = ele220inputname(input, format, designation(orbit))
     return (; orbit, params, kep, attr, H, dH, optical, fit_excluded,
               residual_excluded, full_residuals_attached, ele220_name, gap_days,
-              input, format, started_at = global_initial_time, finished_at = now())
+              input, format, sources, started_at = global_initial_time, finished_at = now())
 end
 
 """
@@ -2084,6 +2216,13 @@ function printreport(result; ephem_days::Real = 0.0, ephem_step::Real = 1.0,
     end
     printitle("Final orbit", "*")
     println(summary(orbit))
+    if hasproperty(result, :sources) && length(result.sources) > 1
+        fitted = Set(notoutoptical(orbit))
+        for (id, observations) in result.sources
+            println("• ", id, ": ", count(in(fitted), observations), " fitted / ",
+                    length(observations), " fetched observations")
+        end
+    end
 
     # Print heliocentric ecliptic Keplerian elements (plus q, tp)
     printitle("Keplerian elements", "*")
@@ -2147,10 +2286,14 @@ For repeated fits in a Julia session, call `findorbit` directly instead.
 """
 function main(args = ARGS)
     options = parse_commandline(args)
-    isnothing(options["input"]) && throw(ArgumentError("An --input file or designation is required"))
+    isnothing(options["input"]) && throw(ArgumentError("An --input file or identifier combination is required"))
+    if !isnothing(options["save-obs"]) && !isnothing(options["output"]) &&
+       abspath(options["save-obs"]) == abspath(options["output"])
+        throw(ArgumentError("--save-obs and --output must be different files"))
+    end
     global_initial_time = now()
     println("• Output .jld2 file: ", options["output"])
-    result = findorbit(options["input"]; format = options["format"],
+    result = findorbit(options["input"]; format = options["format"], save_obs = options["save-obs"],
         obs_sigma = options["obs-sigma"], epoch = options["epoch"],
         gap_days = options["gap-days"], nongravs = options["nongravs"],
         srp_nongravs = options["srp-nongravs"],
