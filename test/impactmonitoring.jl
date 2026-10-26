@@ -16,7 +16,7 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
 # Copy of a Taylor1 as a Taylor1S of the same order, and vice versa
 t1s(x::Taylor1) = NEOs.Taylor1S(Tuple(x.coeffs))
-t1(x::NEOs.Taylor1S) = Taylor1(collect(x.c), TaylorSeries.order(x))
+t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
 
 @testset "Impact monitoring" begin
 
@@ -85,8 +85,8 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.c), TaylorSeries.order(x))
         τS, τN = 1.3 + 0.1 * Taylor1S(Float64, Val(m + 1)), 1.3 + 0.1 * Taylor1(m + 2)
         sol2, sol1 = NEOs.TaylorSolution(ts, ps), NEOs.TaylorSolution(ts, ps[:, 1])
         @test sol2(τS) isa Vector{T1S} && sol1(τS) isa T1S
-        @test all(sol2(τS)[i].c == Tuple(sol2(τN)[i].coeffs[1:m+1]) for i in 1:3)
-        @test sol1(τS).c == Tuple(sol1(τN).coeffs[1:m+1])
+        @test all(sol2(τS)[i].coeffs == Tuple(sol2(τN)[i].coeffs[1:m+1]) for i in 1:3)
+        @test sol1(τS).coeffs == Tuple(sol1(τN).coeffs[1:m+1])
         # Taylor1S must not fall into the NumberNotSeries method of convergence_radius
         @test convergence_radius(Q, 1E-8) == convergence_radius(q, 1E-8)
     end
@@ -280,8 +280,8 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.c), TaylorSeries.order(x))
         CAsN = closeapproaches(IM, VAN, nyears, params; ctol)
         @test length(CAsN) == length(CAs)
         @test all(nameof(CAsN[i].tp) == nameof(CAs[i].tp) for i in eachindex(CAs))
-        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).c) for
-                  i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
+        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).coeffs)
+                  for i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
         @test all(<(1E-5), CADIFF)
         @test length(CAs) == 1
         CA = CAs[1]
@@ -493,8 +493,8 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.c), TaylorSeries.order(x))
         CAsN = closeapproaches(IM, VAN, nyears, params; ctol)
         @test length(CAsN) == length(CAs)
         @test all(nameof(CAsN[i].tp) == nameof(CAs[i].tp) for i in eachindex(CAs))
-        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).c) for
-                  i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
+        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).coeffs)
+                  for i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
         @test all(<(1E-5), CADIFF)
         @test length(CAs) == 1
         CA = CAs[1]

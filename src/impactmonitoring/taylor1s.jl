@@ -1,20 +1,20 @@
 """
     Taylor1S{N, T <: Real} <: Real
 
-Truncated polynomial of degree `N - 1` in the LOV index offset, with coefficients
-of type `T`.
+Static version of `Taylor1{T}`: an immutable univariate polynomial of degree `N - 1`
+with coefficients of type `T`, stored in an `NTuple`.
 
-`Taylor1{Taylor1S{N, T}}` replaces `Taylor1{Taylor1{T}}` in the propagation of
-virtual asteroids. Since `Taylor1S <: Real`, it uses the in-place scalar kernels
-of `TaylorSeries`, and its arithmetic reproduces the floating point operations
-of the nested `Taylor1` kernels (in the same order), but without heap allocations.
+Since `Taylor1S <: Real`, `Taylor1{Taylor1S{N, T}}` uses the in-place scalar kernels of
+`TaylorSeries`; the arithmetic of `Taylor1S` reproduces the floating point operations
+of the corresponding `Taylor1{T}` kernels, in the same order, without heap allocations.
 
 # Fields
 
-- `c::NTuple{N, T}`: coefficients; `c[i]` multiplies `dσ^(i-1)`.
+- `coeffs::NTuple{N, T}`: coefficients; `coeffs[i]` multiplies the `(i-1)`-th power
+    of the variable.
 """
 struct Taylor1S{N, T <: Real} <: Real
-    c::NTuple{N, T}
+    coeffs::NTuple{N, T}
     Taylor1S{N, T}(c::NTuple{N, T}) where {N, T <: Real} = new{N, T}(c)
 end
 
@@ -22,13 +22,13 @@ end
 Taylor1S(c::Tuple{T, Vararg{T}}) where {T <: Real} = Taylor1S{length(c), T}(c)
 Taylor1S{N, T}(c::Tuple) where {N, T <: Real} = Taylor1S{N, T}(NTuple{N, T}(c))
 Taylor1S{N, T}(x::Taylor1S{N, T}) where {N, T <: Real} = x
-Taylor1S{N, T}(x::Taylor1S{N}) where {N, T <: Real} = Taylor1S{N, T}(map(T, x.c))
+Taylor1S{N, T}(x::Taylor1S{N}) where {N, T <: Real} = Taylor1S{N, T}(map(T, x.coeffs))
 Taylor1S{N, T}(x::Real) where {N, T <: Real} =
     Taylor1S{N, T}(ntuple(i -> i == 1 ? T(x) : zero(T), Val(N)))
 
 # Print method for Taylor1S
 Base.show(io::IO, x::Taylor1S{N, T}) where {N, T <: Real} =
-    print(io, "Taylor1S{", N, ", ", T, "}", x.c)
+    print(io, "Taylor1S{", N, ", ", T, "}", x.coeffs)
 
 # Basic interface
 Base.zero(::Type{Taylor1S{N, T}}) where {N, T <: Real} =
@@ -36,14 +36,14 @@ Base.zero(::Type{Taylor1S{N, T}}) where {N, T <: Real} =
 Base.zero(x::Taylor1S) = zero(typeof(x))
 Base.one(::Type{Taylor1S{N, T}}) where {N, T <: Real} = Taylor1S{N, T}(one(T))
 Base.one(x::Taylor1S) = one(typeof(x))
-Base.iszero(x::Taylor1S) = all(iszero, x.c)
-Base.isnan(x::Taylor1S) = any(isnan, x.c)
-Base.isinf(x::Taylor1S) = any(isinf, x.c)
-Base.isfinite(x::Taylor1S) = all(isfinite, x.c)
+Base.iszero(x::Taylor1S) = all(iszero, x.coeffs)
+Base.isnan(x::Taylor1S) = any(isnan, x.coeffs)
+Base.isinf(x::Taylor1S) = any(isinf, x.coeffs)
+Base.isfinite(x::Taylor1S) = all(isfinite, x.coeffs)
 Base.float(::Type{Taylor1S{N, T}}) where {N, T <: Real} = Taylor1S{N, float(T)}
 Base.float(x::Taylor1S{N, T}) where {N, T <: Real} = Taylor1S{N, float(T)}(x)
-Base.isequal(x::Taylor1S, y::Taylor1S) = isequal(x.c, y.c)
-Base.hash(x::Taylor1S, h::UInt) = hash(x.c, hash(:Taylor1S, h))
+Base.isequal(x::Taylor1S, y::Taylor1S) = isequal(x.coeffs, y.coeffs)
+Base.hash(x::Taylor1S, h::UInt) = hash(x.coeffs, hash(:Taylor1S, h))
 
 Base.promote_rule(::Type{Taylor1S{N, T}}, ::Type{S}) where {N, T <: Real, S <: Real} =
     Taylor1S{N, promote_type(T, S)}
@@ -51,11 +51,11 @@ Base.promote_rule(::Type{Taylor1S{N, T}}, ::Type{Taylor1S{N, S}}) where
     {N, T <: Real, S <: Real} = Taylor1S{N, promote_type(T, S)}
 
 # As for the coefficients of a nested Taylor1, the constant term is a scalar
-TaylorSeries.constant_term(x::Taylor1S) = x.c[1]
+TaylorSeries.constant_term(x::Taylor1S) = x.coeffs[1]
 
 # Series interface: degree, coefficients (starting from 0) and independent variable
 TaylorSeries.order(::Taylor1S{N}) where {N} = N - 1
-TaylorSeries.getcoeff(x::Taylor1S, i::Int) = x.c[i+1]
+TaylorSeries.getcoeff(x::Taylor1S, i::Int) = x.coeffs[i+1]
 
 """
     Taylor1S(T, Val(N))
@@ -67,9 +67,9 @@ Taylor1S(::Type{T}, ::Val{N}) where {T <: Real, N} =
 
 # Evaluation at `dx`, as `TaylorSeries.evaluate` for a `Taylor1` (Horner's rule)
 function TaylorSeries.evaluate(x::Taylor1S{N}, dx::Number) where {N}
-    @inbounds suma = x.c[N] * zero(dx)
+    @inbounds suma = x.coeffs[N] * zero(dx)
     @inbounds for k in N:-1:1
-        suma = suma * dx + x.c[k]
+        suma = suma * dx + x.coeffs[k]
     end
     return suma
 end
@@ -78,9 +78,9 @@ end
 
 # Infinity norm as in `TaylorIntegration._norminf` for a Taylor1
 function LinearAlgebra.norm(x::Taylor1S{N, T}, p::Real = 2) where {N, T <: Real}
-    p == Inf || return norm(x.c, p)
+    p == Inf || return norm(x.coeffs, p)
     h = zero(T)
-    for c in x.c
+    for c in x.coeffs
         h = max(h, abs(c))
     end
     return h
@@ -102,28 +102,29 @@ function _t1s_findlast(a::Tuple)
 end
 
 # Comparisons, with the semantics of `Taylor1`
-Base.:(==)(x::Taylor1S, y::Taylor1S) = x.c == y.c
-Base.:(==)(x::Taylor1S, b::Real) = (x.c[1] == b) & all(iszero, Base.tail(x.c))
+Base.:(==)(x::Taylor1S, y::Taylor1S) = x.coeffs == y.coeffs
+Base.:(==)(x::Taylor1S, b::Real) = (x.coeffs[1] == b) & all(iszero, Base.tail(x.coeffs))
 Base.:(==)(b::Real, x::Taylor1S) = x == b
-Base.:(==)(x::Taylor1S, b::AbstractFloat) = (x.c[1] == b) & all(iszero, Base.tail(x.c))
+Base.:(==)(x::Taylor1S, b::AbstractFloat) =
+    (x.coeffs[1] == b) & all(iszero, Base.tail(x.coeffs))
 Base.:(==)(b::AbstractFloat, x::Taylor1S) = x == b
 
 function _t1s_isless(x::Taylor1S, b::Real)
-    x0 = x.c[1]
+    x0 = x.coeffs[1]
     x0 != b && return isless(x0, b)
-    for i in eachindex(x.c)
-        d = i == 1 ? x0 - b : x.c[i] - zero(b)
-        iszero(d) || return isless(x.c[i], zero(b))
+    for i in eachindex(x.coeffs)
+        d = i == 1 ? x0 - b : x.coeffs[i] - zero(b)
+        iszero(d) || return isless(x.coeffs[i], zero(b))
     end
     return isless(x0, b)
 end
 
 function _t1s_isless(b::Real, x::Taylor1S)
-    x0 = x.c[1]
+    x0 = x.coeffs[1]
     x0 != b && return isless(b, x0)
-    for i in eachindex(x.c)
-        d = i == 1 ? b - x0 : zero(b) - x.c[i]
-        iszero(d) || return isless(zero(b), x.c[i])
+    for i in eachindex(x.coeffs)
+        d = i == 1 ? b - x0 : zero(b) - x.coeffs[i]
+        iszero(d) || return isless(zero(b), x.coeffs[i])
     end
     return isless(b, x0)
 end
@@ -145,9 +146,11 @@ Base.:<(x::Taylor1S{N}, y::Taylor1S{N}) where {N} = isless(x, y)
 # Arithmetic. Each method reproduces the floating point operations, in the same
 # order, of the analogous in-place `TaylorSeries` kernel for `Taylor1{T}`
 Base.:+(x::Taylor1S) = x
-Base.:-(x::Taylor1S) = Taylor1S(map(-, x.c))
-Base.:+(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where {N, T <: Real} = Taylor1S(map(+, x.c, y.c))
-Base.:-(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where {N, T <: Real} = Taylor1S(map(-, x.c, y.c))
+Base.:-(x::Taylor1S) = Taylor1S(map(-, x.coeffs))
+Base.:+(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where {N, T <: Real} =
+    Taylor1S(map(+, x.coeffs, y.coeffs))
+Base.:-(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where {N, T <: Real} =
+    Taylor1S(map(-, x.coeffs, y.coeffs))
 Base.:*(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where {N, T <: Real} = _t1s_mul(x, y)
 
 # Different coefficient types; same types dispatch to the methods above
@@ -159,16 +162,16 @@ end
 # A scalar only modifies the constant term; the zero added to the other
 # coefficients mimics `add!` and `subst!`
 Base.:+(x::Taylor1S{N}, b::Real) where {N} =
-    Taylor1S(ntuple(i -> x.c[i] + (i == 1 ? b : zero(b)), Val(N)))
+    Taylor1S(ntuple(i -> x.coeffs[i] + (i == 1 ? b : zero(b)), Val(N)))
 Base.:+(b::Real, x::Taylor1S{N}) where {N} =
-    Taylor1S(ntuple(i -> (i == 1 ? b : zero(b)) + x.c[i], Val(N)))
+    Taylor1S(ntuple(i -> (i == 1 ? b : zero(b)) + x.coeffs[i], Val(N)))
 Base.:-(x::Taylor1S{N}, b::Real) where {N} =
-    Taylor1S(ntuple(i -> x.c[i] - (i == 1 ? b : zero(b)), Val(N)))
+    Taylor1S(ntuple(i -> x.coeffs[i] - (i == 1 ? b : zero(b)), Val(N)))
 Base.:-(b::Real, x::Taylor1S{N}) where {N} =
-    Taylor1S(ntuple(i -> (i == 1 ? b : zero(b)) - x.c[i], Val(N)))
-Base.:*(x::Taylor1S, b::Real) = Taylor1S(map(c -> c * b, x.c))
-Base.:*(b::Real, x::Taylor1S) = Taylor1S(map(c -> c * b, x.c))
-Base.:/(x::Taylor1S, b::Real) = Taylor1S(map(c -> c / b, x.c))
+    Taylor1S(ntuple(i -> (i == 1 ? b : zero(b)) - x.coeffs[i], Val(N)))
+Base.:*(x::Taylor1S, b::Real) = Taylor1S(map(c -> c * b, x.coeffs))
+Base.:*(b::Real, x::Taylor1S) = Taylor1S(map(c -> c * b, x.coeffs))
+Base.:/(x::Taylor1S, b::Real) = Taylor1S(map(c -> c / b, x.coeffs))
 
 # Product: each coefficient is accumulated from zero (`mul!`)
 @generated function _t1s_mul(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where {N, T <: Real}
@@ -176,7 +179,7 @@ Base.:/(x::Taylor1S, b::Real) = Taylor1S(map(c -> c / b, x.c))
     for j in 1:N
         ex = :(zero($T))
         for l in 1:j
-            ex = :($ex + x.c[$l] * y.c[$(j - l + 1)])
+            ex = :($ex + x.coeffs[$l] * y.coeffs[$(j - l + 1)])
         end
         push!(exs, ex)
     end
@@ -185,17 +188,17 @@ end
 
 # Square (`sqr!`)
 @generated function _t1s_sqr(x::Taylor1S{N, T}) where {N, T <: Real}
-    exs = Expr[:(x.c[1]^2)]
+    exs = Expr[:(x.coeffs[1]^2)]
     for k in 1:N-1
         kodd = k % 2
         kend = (k - 2 + kodd) >> 1
         ex = :(zero($T))
         for i in 0:kend
-            ex = :($ex + x.c[$(i + 1)] * x.c[$(k - i + 1)])
+            ex = :($ex + x.coeffs[$(i + 1)] * x.coeffs[$(k - i + 1)])
         end
         ex = :(2 * $ex)
         if kodd == 0
-            ex = :($ex + x.c[$((k >> 1) + 1)]^2)
+            ex = :($ex + x.coeffs[$((k >> 1) + 1)]^2)
         end
         push!(exs, ex)
     end
@@ -205,7 +208,7 @@ end
 # Division (`div!`)
 function Base.:/(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where {N, T <: Real}
     iszero(x) && !iszero(y) && return zero(x)
-    iszero(y.c[1]) && return _t1s_divfact(x, y)
+    iszero(y.coeffs[1]) && return _t1s_divfact(x, y)
     return _t1s_div(x, y)
 end
 
@@ -215,13 +218,13 @@ end
     for j in 1:N
         push!(q, Symbol(:q, j))
     end
-    body = Expr[:($(q[1]) = x.c[1] / y.c[1])]
+    body = Expr[:($(q[1]) = x.coeffs[1] / y.coeffs[1])]
     for j in 2:N
-        acc = :($(q[1]) * y.c[$j])
+        acc = :($(q[1]) * y.coeffs[$j])
         for i in 2:j-1
-            acc = :($acc + $(q[i]) * y.c[$(j - i + 1)])
+            acc = :($acc + $(q[i]) * y.coeffs[$(j - i + 1)])
         end
-        push!(body, :($(q[j]) = (x.c[$j] - $acc) / y.c[1]))
+        push!(body, :($(q[j]) = (x.coeffs[$j] - $acc) / y.coeffs[1]))
     end
     return quote
         @inbounds begin
@@ -233,7 +236,7 @@ end
 
 # Division with factorization of the leading zeros
 function _t1s_divfact(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where {N, T <: Real}
-    a, b, c = x.c, y.c, zero(x).c
+    a, b, c = x.coeffs, y.coeffs, zero(x).coeffs
     n = N - 1
     anz, bnz = _t1s_findfirst(a), _t1s_findfirst(b)
     ordfact = min(anz ≥ 0 ? anz : n, bnz ≥ 0 ? bnz : n)
@@ -264,13 +267,13 @@ end
     for j in 1:N
         push!(q, Symbol(:q, j))
     end
-    body = Expr[:($(q[1]) = b / y.c[1])]
+    body = Expr[:($(q[1]) = b / y.coeffs[1])]
     for j in 2:N
-        acc = :($(q[1]) * y.c[$j])
+        acc = :($(q[1]) * y.coeffs[$j])
         for i in 2:j-1
-            acc = :($acc + $(q[i]) * y.c[$(j - i + 1)])
+            acc = :($acc + $(q[i]) * y.coeffs[$(j - i + 1)])
         end
-        push!(body, :($(q[j]) = -$acc / y.c[1]))
+        push!(body, :($(q[j]) = -$acc / y.coeffs[1]))
     end
     return quote
         @inbounds begin
@@ -284,7 +287,7 @@ Base.inv(x::Taylor1S{N, T}) where {N, T <: Real} = one(T) / x
 
 # Square root (`sqrt!` with first non-zero coefficient `2k0`)
 function _t1s_sqrt(x::Taylor1S{N, T}, k0::Int) where {N, T <: Real}
-    a, c = x.c, zero(x).c
+    a, c = x.coeffs, zero(x).coeffs
     n = N - 1
     @inbounds for k in k0:n
         if k == k0
@@ -313,7 +316,7 @@ end
 
 # As `sqrt!` for a nested Taylor1 (first non-zero coefficient detected)
 function Base.sqrt(x::Taylor1S)
-    l0 = _t1s_findfirst(x.c)
+    l0 = _t1s_findfirst(x.coeffs)
     l0 < 0 && return zero(x)
     isodd(l0) && throw(DomainError(x,
         """First non-vanishing Taylor1S coefficient must correspond
@@ -338,7 +341,7 @@ function _t1s_pow(x::Taylor1S{N, T}, r::Real) where {N, T <: Real}
     (r == 1) && return x
     (r == 2) && return _t1s_sqr(x)
     (r == 0.5) && return _t1s_sqrt(x, 0)
-    a, c = x.c, zero(x).c
+    a, c = x.coeffs, zero(x).coeffs
     order_a = N - 1
     l0 = _t1s_findfirst(a)
     l0 < 0 && return Taylor1S{N, T}(c)
@@ -372,7 +375,7 @@ function _t1s_pow(x::Taylor1S{N, T}, r::Real) where {N, T <: Real}
 end
 
 function Base.abs(x::Taylor1S)
-    x0 = x.c[1]
+    x0 = x.coeffs[1]
     x0 > 0 && return x
     x0 < 0 && return -x
     throw(DomainError(x,
@@ -422,9 +425,9 @@ end
 
 # Sine and cosine (`sincos!`)
 function Base.sincos(x::Taylor1S{N, T}) where {N, T <: Real}
-    s0, c0 = sincos(x.c[1])
+    s0, c0 = sincos(x.coeffs[1])
     S = typeof(s0)
-    a = map(S, x.c)
+    a = map(S, x.coeffs)
     s, c = _t1s_constant(s0, Val(N)), _t1s_constant(c0, Val(N))
     @inbounds for k in 1:N-1
         s_acc, c_acc = zero(S), zero(S)
@@ -444,9 +447,9 @@ Base.cos(x::Taylor1S) = sincos(x)[2]
 
 # Hyperbolic sine and cosine (`sinhcosh!`)
 function _t1s_sinhcosh(x::Taylor1S{N, T}) where {N, T <: Real}
-    s0, c0 = sinh(x.c[1]), cosh(x.c[1])
+    s0, c0 = sinh(x.coeffs[1]), cosh(x.coeffs[1])
     S = typeof(s0)
-    a = map(S, x.c)
+    a = map(S, x.coeffs)
     s, c = _t1s_constant(s0, Val(N)), _t1s_constant(c0, Val(N))
     @inbounds for k in 1:N-1
         s_acc, c_acc = zero(S), zero(S)
@@ -467,9 +470,9 @@ Base.cosh(x::Taylor1S) = _t1s_sinhcosh(x)[2]
 # Tangent (`tan!`) and hyperbolic tangent (`tanh!`)
 for f in (:tan, :tanh)
     @eval function Base.$f(x::Taylor1S{N, T}) where {N, T <: Real}
-        aux = $f(x.c[1])
+        aux = $f(x.coeffs[1])
         S = typeof(aux)
-        a = map(S, x.c)
+        a = map(S, x.coeffs)
         c, c2 = _t1s_constant(aux, Val(N)), _t1s_constant(aux^2, Val(N))
         @inbounds for k in 1:N-1
             acc = zero(S)
@@ -486,12 +489,12 @@ end
 
 # Inverse cosine (`acos!`)
 function Base.acos(x::Taylor1S{N, T}) where {N, T <: Real}
-    a0 = x.c[1]
+    a0 = x.coeffs[1]
     a0^2 == one(a0) && throw(DomainError(x,
         """Series expansion of acos(x) diverges at x = ±1."""))
     aux = acos(a0)
     S = typeof(aux)
-    a = map(S, x.c)
+    a = map(S, x.coeffs)
     c, r = _t1s_constant(aux, Val(N)), _t1s_constant(sqrt(1 - a[1]^2), Val(N))
     @inbounds for k in 1:N-1
         ck = zero(S)
@@ -509,10 +512,10 @@ end
 # Inverse tangent (`atan!`) and inverse hyperbolic tangent (`atanh!`)
 for (f, opr, opc) in ((:atan, :+, :-), (:atanh, :-, :+))
     @eval function Base.$f(x::Taylor1S{N, T}) where {N, T <: Real}
-        a0 = x.c[1]
+        a0 = x.coeffs[1]
         aux = $f(a0)
         S = typeof(aux)
-        a = map(S, x.c)
+        a = map(S, x.coeffs)
         c = _t1s_constant(aux, Val(N))
         r = _t1s_constant($opr(1, a[1]^2), Val(N))
         iszero(r[1]) && throw(DomainError(x,
@@ -532,7 +535,7 @@ end
 
 # Reduction of the constant term to [0, 2π) (`mod2pi`)
 Base.mod2pi(x::Taylor1S{N, T}) where {N, T <: Real} =
-    Taylor1S{N, T}(Base.setindex(x.c, mod2pi(x.c[1]), 1))
+    Taylor1S{N, T}(Base.setindex(x.coeffs, mod2pi(x.coeffs[1]), 1))
 
 # Conversions between radians and degrees; the generic `Real` methods of Base
 # call `float`, which returns a `Taylor1S`

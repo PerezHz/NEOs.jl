@@ -33,7 +33,7 @@ end
 
 # Copy of a Taylor1 as a Taylor1S of the same order, and vice versa
 t1s(x::Taylor1) = Taylor1S(Tuple(x.coeffs))
-t1(x::Taylor1S) = Taylor1(collect(x.c), TaylorSeries.order(x))
+t1(x::Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
 
 # Deterministic test series: nested Taylor1 (time order n, σ order m) and its Taylor1S copy
 function testseries(n::Int, m::Int, s::Int, a0::Float64)
@@ -98,7 +98,7 @@ end
 
 # Maximum absolute difference between the coefficients of a Taylor1S close approach `x`
 # and a nested Taylor1 close approach `y`
-cadiff(x, y) = maximum(f -> maximum(abs, (getfield(x, f) - t1s(getfield(y, f))).c),
+cadiff(x, y) = maximum(f -> maximum(abs, (getfield(x, f) - t1s(getfield(y, f))).coeffs),
                        (:t, :a, :x, :y, :z))
 
 function benchmark_closeapproaches(input::String, nva::Int, ctol::Float64, samples::Int)
