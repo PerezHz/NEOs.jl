@@ -47,8 +47,8 @@ nominaltime(x::VirtualAsteroid) = x.epoch
 sigma(x::VirtualAsteroid) = x.σ
 initialcondition(x::VirtualAsteroid) = x.q0
 
-TaylorSeries.order(x::VirtualAsteroid{T, U}) where
-    {T, U <: Union{AbstractSeries, Taylor1S}} = TaylorSeries.order(first(x.q0))
+TaylorSeries.order(x::VirtualAsteroid{T, U}) where {T, U <: TaylorLOV} =
+    TaylorSeries.order(first(x.q0))
 
 """
     virtualasteroids(lov, method [, vaorder]; kwargs...)

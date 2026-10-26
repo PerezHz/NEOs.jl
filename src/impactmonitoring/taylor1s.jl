@@ -18,6 +18,9 @@ struct Taylor1S{N, T <: Real} <: Real
     Taylor1S{N, T}(c::NTuple{N, T}) where {N, T <: Real} = new{N, T}(c)
 end
 
+# Abbreviations
+const TaylorLOV = Union{AbstractSeries, Taylor1S}
+
 # Outer constructors
 Taylor1S(c::Tuple{T, Vararg{T}}) where {T <: Real} = Taylor1S{length(c), T}(c)
 Taylor1S{N, T}(c::Tuple) where {N, T <: Real} = Taylor1S{N, T}(NTuple{N, T}(c))

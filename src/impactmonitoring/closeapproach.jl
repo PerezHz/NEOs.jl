@@ -27,8 +27,8 @@ close approach with respect to a planet.
 end
 
 # Abbreviations
-const CloseApproachT1{T} = CloseApproach{T, Taylor1{T}}
-const CloseApproachT1S{N, T} = CloseApproach{T, Taylor1S{N, T}}
+const CloseApproachT1{T} = Union{CloseApproach{T, Taylor1{T}},
+    CloseApproach{T, Taylor1S{N, T}}} where {N}
 
 # Outer constructors
 function CloseApproach(σ::T, domain::NTuple{2, T}, t::U, a::U, x::U, y::U, z::U,
@@ -58,7 +58,7 @@ nominalstate(x::CloseApproach) = [cte(x.x), cte(x.y), cte(x.z)]
 
 difft(x::CloseApproach, y::CloseApproach) = abs(nominaltime(x) - nominaltime(y))
 
-TaylorSeries.order(x::CloseApproach{T, U}) where {T, U <: Union{AbstractSeries, Taylor1S}} =
+TaylorSeries.order(x::CloseApproach{T, U}) where {T, U <: TaylorLOV} =
     TaylorSeries.order(x.t)
 
 domain_radius(x::CloseApproach) = max(ubound(x) - sigma(x), sigma(x) - lbound(x))
@@ -90,27 +90,27 @@ isconvergent(x, ctol::Real) = convergence_radius(x, ctol) > 1
 
 deltasigma(x::CloseApproach, σ::Real) = (σ - sigma(x)) / domain_radius(x)
 
-function timeofca(x::Union{CloseApproachT1, CloseApproachT1S}, σ::Real)
+function timeofca(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     return x.t(dσ)
 end
 
-function semimajoraxis(x::Union{CloseApproachT1, CloseApproachT1S}, σ::Real)
+function semimajoraxis(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     return x.a(dσ)
 end
 
-function targetplane(x::Union{CloseApproachT1, CloseApproachT1S}, σ::Real)
+function targetplane(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     return [x.x(dσ), x.y(dσ), x.z(dσ)]
 end
 
-function distance(x::Union{CloseApproachT1, CloseApproachT1S}, σ::Real)
+function distance(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     return hypot(x.x(dσ), x.y(dσ)) - x.z(dσ)
 end
 
-function radialvelocity(x::Union{CloseApproachT1, CloseApproachT1S}, σ::Real)
+function radialvelocity(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     n = TaylorSeries.order(x)
     ξ, ζ, b = getcoeff(x.x, n), getcoeff(x.y, n), getcoeff(x.z, n)
@@ -128,7 +128,7 @@ function radialvelocity(x::Union{CloseApproachT1, CloseApproachT1S}, σ::Real)
     return (rv/r - db) / domain_radius(x)
 end
 
-function concavity(x::Union{CloseApproachT1, CloseApproachT1S}, σ::Real)
+function concavity(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     n = TaylorSeries.order(x)
     ξ = getcoeff(x.x, n-1) + dσ * getcoeff(x.x, n)
