@@ -89,6 +89,16 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test sol1(τS).coeffs == Tuple(sol1(τN).coeffs[1:m+1])
         # Taylor1S must not fall into the NumberNotSeries method of convergence_radius
         @test convergence_radius(Q, 1E-8) == convergence_radius(q, 1E-8)
+        # Printing, as for Taylor1, with σ as the default variable
+        X = t1s(Taylor1([1.0, -0.5, 0.0, 2.0], 3))
+        @test sprint(show, X) == " 1.0 - 0.5 σ + 2.0 σ³ + 𝒪(σ⁴)"
+        @test sprint(show, zero(X)) == " 0.0 + 𝒪(σ⁴)"
+        @test NEOs.set_taylor1s_varname(" s ") == "s"
+        @test sprint(show, X) == " 1.0 - 0.5 s + 2.0 s³ + 𝒪(s⁴)"
+        NEOs.set_taylor1s_varname("σ")
+        TaylorSeries.set_taylor1_varname("t")
+        Y = Taylor1([t1s(Taylor1([0.0, 0.1], 1)), t1s(Taylor1([-2.0, -0.3], 1))], 1)
+        @test sprint(show, Y) == "  0.1 σ + 𝒪(σ²) + ( - 2.0 - 0.3 σ + 𝒪(σ²)) t + 𝒪(t²)"
     end
 
     @testset "Common" begin

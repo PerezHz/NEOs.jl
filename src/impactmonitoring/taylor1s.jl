@@ -26,9 +26,66 @@ Taylor1S{N, T}(x::Taylor1S{N}) where {N, T <: Real} = Taylor1S{N, T}(map(T, x.co
 Taylor1S{N, T}(x::Real) where {N, T <: Real} =
     Taylor1S{N, T}(ntuple(i -> i == 1 ? T(x) : zero(T), Val(N)))
 
-# Print method for Taylor1S
-Base.show(io::IO, x::Taylor1S{N, T}) where {N, T <: Real} =
-    print(io, "Taylor1S{", N, ", ", T, "}", x.coeffs)
+# Printing, as for a `Taylor1` in TaylorSeries.jl, with `σ` as the default variable
+const _TAYLOR1S_VARNAME = Ref("σ")
+
+"""
+    set_taylor1s_varname(name::String)
+
+Change the displayed variable of `Taylor1S` objects (default: `"σ"`); the name
+cannot include spaces.
+"""
+function set_taylor1s_varname(name::String)
+    _TAYLOR1S_VARNAME[] = string(split(strip(name))[1])
+    return _TAYLOR1S_VARNAME[]
+end
+
+function TaylorSeries.pretty_print(a::Taylor1S{N, T}) where {N, T <: Real}
+    z = zero(a.coeffs[1])
+    var = _TAYLOR1S_VARNAME[]
+    space = string(" ")
+    bigO = TaylorSeries.str_bigO(var, N - 1)
+    TaylorSeries._isthinzero(a) && return string(space, z, space, bigO)
+    strout::String = space
+    ifirst = true
+    for i in 0:N-1
+        monom::String = TaylorSeries.monom_string(i, var)
+        @inbounds c = a.coeffs[i+1]
+        TaylorSeries._isthinzero(c) && continue
+        cadena = TaylorSeries.numbr2str(c, ifirst)
+        strout = string(strout, cadena, monom, space)
+        ifirst = false
+    end
+    return strout * bigO
+end
+
+# As for a `Taylor1{Taylor1{T}}`: coefficients of order ≥ 1 between parentheses
+function TaylorSeries.pretty_print(a::Taylor1{Taylor1S{N, T}}) where {N, T <: Real}
+    z = zero(a[0])
+    var = TaylorSeries._params_Taylor1_.var_name[1]
+    space = string(" ")
+    bigO = TaylorSeries.str_bigO(var, TaylorSeries.order(a))
+    TaylorSeries._isthinzero(a) && return string(space, z, space, bigO)
+    strout::String = space
+    ifirst = true
+    for i in eachindex(a)
+        monom::String = TaylorSeries.monom_string(i, var)
+        @inbounds c = a[i]
+        TaylorSeries._isthinzero(c) && continue
+        cadena = TaylorSeries.numbr2str(c, ifirst)
+        ccad::String = i == 0 ? cadena : ifirst ? string("(", cadena, ")") :
+            string(cadena[1:2], "(", cadena[3:end], ")")
+        strout = string(strout, ccad, monom, space)
+        ifirst = false
+    end
+    return strout * bigO
+end
+
+function Base.show(io::IO, a::Taylor1S)
+    TaylorSeries._show_default[end] &&
+        return Base.show_default(IOContext(io, :compact => false), a)
+    return print(io, TaylorSeries.pretty_print(a))
+end
 
 # Basic interface
 Base.zero(::Type{Taylor1S{N, T}}) where {N, T <: Real} =
