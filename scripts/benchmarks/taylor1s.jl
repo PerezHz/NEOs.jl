@@ -68,15 +68,14 @@ function benchmark_kernels(; n::Int = 20, ms = (2, 4, 6, 8))
     println("|", "-"^17, "|", "-"^4, "|", "-"^14, "|", "-"^15, "|", "-"^10, "|",
             "-"^7, "|", "-"^11, "|")
     for m in ms
-        T1S = Taylor1S{m + 1, Float64}
         x, X = testseries(n, m, 3, 2.0)
         y, Y = testseries(n, m, 5, 1.5)
         for (name, f!) in KERNELS
             cN, auxN, cS, auxS = zero(x), zero(x), zero(X), zero(X)
             runkernel!(f!, cN, x, y, auxN)
             runkernel!(f!, cS, X, Y, auxS)
-            eq = all(T1S(cN[k]) == cS[k] for k in eachindex(cS))
-            ieq = all(isequal(T1S(cN[k]), cS[k]) for k in eachindex(cS))
+            eq = all(t1s(cN[k]) == cS[k] for k in eachindex(cS))
+            ieq = all(isequal(t1s(cN[k]), cS[k]) for k in eachindex(cS))
             tN = @belapsed runkernel!($f!, $cN, $x, $y, $auxN)
             tS = @belapsed runkernel!($f!, $cS, $X, $Y, $auxS)
             @printf("| %-15s | %2d | %12.1f | %13.1f | %8.2f | %5s | %9s |\n",
@@ -87,7 +86,7 @@ function benchmark_kernels(; n::Int = 20, ms = (2, 4, 6, 8))
         dN, dS = [zero(x[0]) for _ in 1:6], [zero(X[0]) for _ in 1:6]
         TaylorSeries.evaluate!(qN, 0.25, dN)
         TaylorSeries.evaluate!(qS, 0.25, dS)
-        eq, ieq = all(T1S.(dN) .== dS), all(isequal.(T1S.(dN), dS))
+        eq, ieq = all(t1s.(dN) .== dS), all(isequal.(t1s.(dN), dS))
         tN = @belapsed TaylorSeries.evaluate!($qN, 0.25, $dN)
         tS = @belapsed TaylorSeries.evaluate!($qS, 0.25, $dS)
         @printf("| %-15s | %2d | %12.1f | %13.1f | %8.2f | %5s | %9s |\n",
@@ -121,7 +120,7 @@ function benchmark_closeapproaches(input::String, nva::Int, ctol::Float64, sampl
     R_TP, R_P = 0.2, radius(IM.target)
     VAs = virtualasteroids(lov, :DelVigna19, vaorder; R_TP, R_P, IP, Δσmax)
     jd0 = epoch(lov) + PE.J2000
-    nyears = (datetime2julian(DateTime(2100, 1, 1, 12)) - jd0) / yr
+    nyears = (datetime2julian(DateTime(2100, 1, 1)) - jd0) / yr
     q0 = orbit() .+ 1E-8 * Taylor1(vaorder)
     nested = CloseApproachesBuffer(IM, q0, nyears, params)
     t1sbuf = CloseApproachesBuffer(IM, t1s.(q0), nyears, params)
