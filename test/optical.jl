@@ -149,6 +149,17 @@ isvalidEros(x::AbstractOpticalAstrometry) =
         @test isnan(corr(X85177))
         @test trackletid(X85177) == ""
 
+        # A four-digit arc length expands the record and shifts its last fields.
+        P12rry6_s = "P12rry6  10 2026 10 20.5   3.1805 -13.0885 20.6 Updated Oct. 23.66 UT           34 1751.96 18.4  0.599"
+        P12rry6 = only(parse_neocp_objects(P12rry6_s))
+        @test P12rry6.desig == "P12rry6"
+        @test P12rry6.nobs == 34
+        @test P12rry6.arc == 1751.96
+        @test P12rry6.H == 18.4
+        @test P12rry6.notseen == 0.599
+        @test P12rry6.source == P12rry6_s
+        @test length(parse_neocp_objects(X85177_s * P12rry6_s)) == 2
+
         # Custom show
         @test string(X85177) == "X85177 α: 235.07700° δ: -6.97660° t: 2025-05-24T14:24:00"
 

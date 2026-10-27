@@ -442,17 +442,23 @@ function printrmsregression(label::AbstractString, previous::LeastSquaresOrbit,
 end
 
 """
-    istrackletregression(reference, candidate; max_factor=1.5, max_arcsec=0.2)
+    istrackletregression(reference, candidate; max_factor=1.5, max_arcsec=0.2,
+                        full_arc=false)
 
 Check whether a candidate worsens the reference orbit's fitted tracklets. Compare
 unweighted RMS and the change in mean RA/Dec residuals on the same observations,
 including those the candidate flags as outliers. Missing or non-finite residuals
 fail the check. The RMS allowance is `max_factor * reference_rms + max_arcsec`;
 the mean-residual shift allowance is `(max_factor - 1) * reference_rms + max_arcsec`.
+For a validated full-arc fit, a mean shift may exceed this allowance when all
+protected observations remain fitted and both their normalized residuals and
+residual changes have RMS at most one. This uses their assigned uncertainties,
+not the scatter of a short-arc fit, and does not relax the unweighted RMS limit.
 This checks acceptance of a fit without changing observation weights.
 """
 function istrackletregression(reference::LeastSquaresOrbit, candidate::LeastSquaresOrbit;
-                              max_factor::Real = 1.5, max_arcsec::Real = 0.2)
+                              max_factor::Real = 1.5, max_arcsec::Real = 0.2,
+                              full_arc::Bool = false)
     indices = indexin(reference.optical, candidate.optical)
     # A partial JTLS orbit can retain tracklet indices from its larger ODProblem.
     # Group the fitted vector so indices refer to the residuals being compared.
@@ -470,9 +476,23 @@ function istrackletregression(reference::LeastSquaresOrbit, candidate::LeastSqua
         rms_after = sqrt(sum(x^2 + y^2 for (x, y) in after) / (2length(idxs)))
         shift = hypot(mean(first, after) - mean(first, before),
                       mean(last, after) - mean(last, before))
+        shifted = shift > (max_factor - 1) * rms_before + max_arcsec
+        if shifted && full_arc
+            # A small seed scatter need not imply equally small absolute errors.
+            # Include every protected residual, even if the candidate rejects it.
+            residuals = [candidate.ores[indices[i]] for i in idxs]
+            normalized_rms = sqrt(sum(ra(res)^2 + dec(res)^2 for res in residuals) /
+                                  (2length(idxs)))
+            normalized_change = sqrt(sum(
+                ((after[k][1] - before[k][1]) * wra(residuals[k]))^2 +
+                ((after[k][2] - before[k][2]) * wdec(residuals[k]))^2
+                for k in eachindex(idxs)) / (2length(idxs)))
+            shifted = !(all(!isoutlier, residuals) && normalized_rms <= 1 &&
+                        normalized_change <= 1)
+        end
         if !isfinite(rms_before) || !isfinite(rms_after) || !isfinite(shift) ||
            rms_after > max_factor * rms_before + max_arcsec ||
-           shift > (max_factor - 1) * rms_before + max_arcsec
+           shifted
             @printf("• Reference tracklet worsened: %s %s, RMS %.4f -> %.4f arcsec, mean shift %.4f arcsec\n",
                     string(date(trk)), observatory(trk).code, rms_before, rms_after, shift)
             return true
@@ -754,12 +774,15 @@ cannot start further retries. Valid two-apparition fits remain candidates even
 when they do not trigger a full-arc fit. `bridge_exclusions` never excludes full-arc data.
 Completed bridge and full-arc fits are shared through `fits` within these retries
 so identical fitting problems are not solved again.
+When cometary nongravs are requested, a full-arc gravity fit rejected by the
+reference guard may be refined with cometary forces before it is discarded.
 """
 function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApparitionOrbit,
                             params::Parameters, obs_sigmas::Dict{String, Float64};
                             reference::LeastSquaresOrbit = orbitMA,
                             bridge_exclusions::AbstractApparitionVector = eltype(apps)[],
                             fallback::Bool = true,
+                            cometary_nongravs::Bool = false,
                             fits::Vector{Any} = Any[],
                             max_tracklet_rms_factor::Real = 1.5,
                             max_tracklet_shift_arcsec::Real = 0.2,
@@ -823,11 +846,13 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
         optical = NEOs.optical(apps)
         full = reusefit(fits, orbitMA, optical, params;
                        stage = "full-arc", reference, obs_sigmas = copy(obs_sigmas),
+                       cometary_nongravs,
                        max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                        max_rms_jump_factor, max_rms_jump_arcsec) do
             finalrefinement(gravityonly!, orbitMA, optical, params, obs_sigmas;
                             reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
-                            max_rms_jump_factor, max_rms_jump_arcsec)
+                            max_rms_jump_factor, max_rms_jump_arcsec, full_arc = true,
+                            cometary_nongravs)
         end
         if full !== orbitMA && noptical(full) == noptical(apps) &&
            preferorbit(full, orbitMA, apps) === full
@@ -861,6 +886,7 @@ function multipleapparition(apps::AbstractApparitionVector, orbitMA::MultipleApp
             seed isa MultipleApparitionOrbit || continue
             trial = multipleapparition(trialapps, seed, params, obs_sigmas;
                         reference, fits, bridge_exclusions = excluded, fallback = false,
+                        cometary_nongravs,
                         max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                         max_rms_jump_factor, max_rms_jump_arcsec)
             if trial.screened && (!ready || preferorbit(trial.orbit, orbitMA, apps) === trial.orbit)
@@ -918,6 +944,8 @@ function finalrefinement(dynamics, orbit::LeastSquaresOrbit,
                          obs_sigmas::Dict{String, Float64};
                          marsden_scalings = params.marsden_scalings,
                          force_all_fit::Bool = false,
+                         full_arc::Bool = false,
+                         cometary_nongravs::Bool = false,
                          reference::Union{Nothing, LeastSquaresOrbit} = nothing,
                          max_tracklet_rms_factor::Real = 1.5,
                          max_tracklet_shift_arcsec::Real = 0.2,
@@ -962,7 +990,24 @@ function finalrefinement(dynamics, orbit::LeastSquaresOrbit,
     end
     if !force_all_fit && !isnothing(reference) &&
        istrackletregression(reference, candidate; max_factor = max_tracklet_rms_factor,
-                            max_arcsec = max_tracklet_shift_arcsec)
+                            max_arcsec = max_tracklet_shift_arcsec,
+                            full_arc = full_arc && noptical(candidate) == length(optical) &&
+                                nrms(candidate) <= 1 && critical_value(candidate) < params.significance)
+        if cometary_nongravs && dynamics === gravityonly! && full_arc &&
+           noptical(candidate) == length(optical)
+            println("• Full-arc gravity fit worsens the reference; trying requested cometary nongravs")
+            cometary = finalrefinement(nongravs!, candidate, optical, params, obs_sigmas;
+                marsden_scalings = COMETARY_NONGRAV_SCALINGS,
+                reference, full_arc, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
+                max_rms_jump_factor, max_rms_jump_arcsec)
+            # The cometary fit must also pass the RMS guard against the original
+            # seed, not only against the rejected full-arc gravity candidate.
+            if cometary !== candidate &&
+               !isrmsregression(orbit, cometary; max_factor = max_rms_jump_factor,
+                                max_arcsec = max_rms_jump_arcsec)
+                return cometary
+            end
+        end
         println("• $label final refinement worsens the reference; keeping previous orbit")
         return orbit
     end
@@ -1485,6 +1530,19 @@ end
 
 motiontrackletindices(orbit::LeastSquaresOrbit) = opticalindices.(orbit.tracklets)
 
+"""
+    trackletrms(idxs, orbit)
+
+Return the unweighted, per-coordinate positional RMS [arcsec] for the observations
+at `idxs`, including outliers. Return `NaN` if no observations or finite residuals
+are available for the complete tracklet.
+"""
+function trackletrms(idxs::AbstractVector{Int}, orbit::LeastSquaresOrbit)
+    isempty(idxs) && return NaN
+    offsets = residualarcsec.(orbit.ores[idxs])
+    all(offset -> all(isfinite, offset), offsets) || return NaN
+    return sqrt(sum(α^2 + δ^2 for (α, δ) in offsets) / (2length(offsets)))
+end
 
 function trackletmotion(idxs::AbstractVector{Int}, orbit::LeastSquaresOrbit,
                         params::Parameters)
@@ -1523,6 +1581,7 @@ function trackletmotion(idxs::AbstractVector{Int}, orbit::LeastSquaresOrbit,
         nobs = length(idxs),
         nout = count(isoutlier, orbit.ores[idxs]),
         span = span,
+        rms = trackletrms(idxs, orbit),
         elevation = elevationdeg(observatory(first(optical)), jdtdb2dtutc(t0),
                                  orbit, params),
         solar_elongation = geometry.solar_elongation,
@@ -1545,29 +1604,28 @@ end
 
 function printmotionbytracklet(orbit::LeastSquaresOrbit, params::Parameters)
     printitle("Motion by tracklet", "*")
-    println("Rates and dAT/dCT are arcsec/min; POS arclengths are arcsec; elevation, elongations and PA are degrees; GeoDist is au.")
+    println("Rates and dAT/dCT are arcsec/min; RMS and POS arclengths are arcsec; elevation, elongations and PA are degrees; GeoDist is au.")
     println("RAcosD is dRA*cosDec; dAT/dCT are observed-minus-ephemeris rates.")
+    println("RMS is the per-coordinate positional RMS over all observations in the tracklet, including outliers.")
     header = string(
         rpad("Date", 6), "  ", rpad("Obs", 3), "  ", lpad("N", 3), "  ",
-        lpad("Out", 3), "  ", lpad("Span", 8), "  ", lpad("Elev", 7), "  ",
+        lpad("Out", 3), "  ", lpad("Span", 8), "  ", lpad("RMS", 9), "  ", lpad("Elev", 7), "  ",
         lpad("SolEl", 7), "  ", lpad("LunEl", 7), "  ", lpad("GeoDist", 9), "  ",
-        lpad("Arc obs", 9), "  ", lpad("Arc eph", 9), "  ",
+        lpad("Arc obs", 9), "  ",
         lpad("RAcosD obs", 11), "  ", lpad("Dec obs", 9), "  ", lpad("Speed obs", 9), "  ",
-        lpad("RAcosD eph", 11), "  ", lpad("Dec eph", 9), "  ",
         lpad("Speed eph", 9), "  ", lpad("dAT", 9), "  ", lpad("dCT", 9), "  ",
         lpad("PAobs", 7), "  ", lpad("PAeph", 7)
     )
     println(header)
     for idxs in motiontrackletindices(orbit)
         m = trackletmotion(idxs, orbit, params)
-        @printf("%-6s  %-3s  %3d  %3d  %8.2f  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s\n",
+        @printf("%-6s  %-3s  %3d  %3d  %8.2f  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s\n",
                 Dates.format(m.date, dateformat"yymmdd"), m.observatory, m.nobs, m.nout,
-                m.span, motionelevationvalue(m.elevation),
+                m.span, motionarcvalue(m.rms), motionelevationvalue(m.elevation),
                 motionanglevalue(m.solar_elongation), motionanglevalue(m.lunar_elongation),
                 motiondistancevalue(m.geocentric_distance), motionarcvalue(m.arcobs),
-                motionarcvalue(m.arceph), motionratevalue(m.vαobs),
-                motionratevalue(m.vδobs, 9), motionratevalue(m.speedobs, 9), motionratevalue(m.vαeph),
-                motionratevalue(m.vδeph, 9), motionratevalue(m.speedeph, 9),
+                motionratevalue(m.vαobs), motionratevalue(m.vδobs, 9),
+                motionratevalue(m.speedobs, 9), motionratevalue(m.speedeph, 9),
                 motionratevalue(m.dAT, 9), motionratevalue(m.dCT, 9),
                 motionanglevalue(m.PAobs), motionanglevalue(m.PAeph))
     end
@@ -1916,6 +1974,7 @@ end
 function orbitapptype(apps::AbstractApparitionVector, params::Parameters,
                       obs_sigmas::Dict{String, Float64};
                       all_seeds::Bool = false,
+                      cometary_nongravs::Bool = false,
                       max_tracklet_rms_factor::Real = 1.5,
                       max_tracklet_shift_arcsec::Real = 0.2,
                       max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
@@ -1923,13 +1982,14 @@ function orbitapptype(apps::AbstractApparitionVector, params::Parameters,
     napps = length(apps)
     napps > 0 || throw(ArgumentError("At least one apparition is required"))
     return orbitapptype(Val(min(napps, 3)), apps, params, obs_sigmas;
-                        all_seeds, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
+                        all_seeds, cometary_nongravs, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                         max_rms_jump_factor, max_rms_jump_arcsec)
 end
 
 function orbitapptype(::Val{1}, apps::AbstractApparitionVector, params::Parameters,
                       obs_sigmas::Dict{String, Float64};
                       all_seeds::Bool = false,
+                      cometary_nongravs::Bool = false,
                       max_tracklet_rms_factor::Real = 1.5,
                       max_tracklet_shift_arcsec::Real = 0.2,
                       max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
@@ -1969,6 +2029,7 @@ end
 function orbitapptype(::Union{Val{2}, Val{3}}, apps::AbstractApparitionVector, params::Parameters,
                       obs_sigmas::Dict{String, Float64};
                       all_seeds::Bool = false,
+                      cometary_nongravs::Bool = false,
                       max_tracklet_rms_factor::Real = 1.5,
                       max_tracklet_shift_arcsec::Real = 0.2,
                       max_rms_jump_factor::Real = MAX_RMS_REGRESSION_FACTOR,
@@ -1992,6 +2053,7 @@ function orbitapptype(::Union{Val{2}, Val{3}}, apps::AbstractApparitionVector, p
         trial = length(apps) > 1 && orbitMA isa MultipleApparitionOrbit ?
                     multipleapparition(trialapps, orbitMA, params, obs_sigmas;
                                        reference = orbitSA,
+                                       cometary_nongravs,
                                        max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                                        max_rms_jump_factor, max_rms_jump_arcsec) :
                     (; orbit = orbitMA, reference = nothing, screened = false)
@@ -2059,6 +2121,8 @@ seed, then individual tracklets if necessary. Reference-tracklet RMS and mean
 residual changes are limited by `max_tracklet_rms_factor` and
 `max_tracklet_shift_arcsec`, without changing weights. Set `all_seeds=true` to try
 every apparition's seed; alternatives must also preserve the established reference.
+With `cometary_nongravs=true`, a full-arc gravity candidate rejected by the reference
+guard is first tried with cometary A1/A2/A3, under the same acceptance checks.
 """
 function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}};
         format::String = "auto", save_obs::Union{Nothing, AbstractString} = nothing,
@@ -2198,7 +2262,7 @@ function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}
     apps = apparitions(fit_optical, Day(split_gap_days))
     # Compute orbit by apparition type (single/multiple apparition)
     (; orbit, reference) = orbitapptype(apps, params, obs_sigmas;
-                         all_seeds, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
+                         all_seeds, cometary_nongravs, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                          max_rms_jump_factor, max_rms_jump_arcsec)
     iszero(orbit) && error(
         "Unable to determine a preliminary orbit from the fitted observations"
@@ -2210,7 +2274,8 @@ function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}
     orbit = finalrefinement(final_dynamics, orbit, refinement_optical, params, obs_sigmas;
                             marsden_scalings = nongrav_scalings,
                             reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
-                            force_all_fit, max_rms_jump_factor, max_rms_jump_arcsec)
+                            force_all_fit, max_rms_jump_factor, max_rms_jump_arcsec,
+                            full_arc = !isnothing(reference) && noptical(orbit) == length(fit_optical))
 
     # JTLS fits at the weighted mean observational epoch; only shift when requested.
     if !isnothing(solution_epoch)

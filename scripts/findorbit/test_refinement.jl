@@ -78,6 +78,105 @@ end
         end
     end
 
+    @testset "Tracklet RMS is unweighted and includes outliers" begin
+        rejected_tracklet = testorbit(4, 2.5; excluded=collect(1:4))
+        @test trackletrms(collect(1:4), rejected_tracklet) == 2.5
+        rejected_tracklet.ores[1] = NEOs.OpticalResidual{Float64,Float64}(
+            6.0, -8.0, 2.0, 4.0, 0.0, 0.0, 0.0, false)
+        rejected_tracklet.ores[2] = NEOs.OpticalResidual{Float64,Float64}(
+            -5.0, 12.0, 5.0, 3.0, 0.0, 0.0, 0.0, true)
+        @test trackletrms([1,2], rejected_tracklet) ≈ sqrt(7.5)
+        @test trackletrms([2], rejected_tracklet) ≈ sqrt(8.5)
+        @test isnan(trackletrms(Int[], rejected_tracklet))
+        rejected_tracklet.ores[2] = testresidual(NaN, true)
+        @test isnan(trackletrms([1,2], rejected_tracklet))
+        @test all(isspace, motionarcvalue(trackletrms([1,2], rejected_tracklet)))
+    end
+
+    @testset "Full-arc mean shifts use assigned uncertainties" begin
+        reference = testorbit(4,0.01;excluded=Int[])
+        shifted = testorbit(8,0.2;excluded=Int[])
+        @test istrackletregression(reference,shifted)
+        @test !istrackletregression(reference,shifted;full_arc=true)
+        # The exception does not increase the unweighted RMS allowance.
+        @test istrackletregression(reference,testorbit(8,0.3;excluded=Int[]);full_arc=true)
+        # A good global fit cannot hide changes in precisely weighted data.
+        precise = testorbit(8,0.2;excluded=Int[])
+        for i in 1:4
+            precise.ores[i] = NEOs.OpticalResidual{Float64,Float64}(
+                2.0,2.0,10.0,10.0,0.0,0.0,0.0,false)
+        end
+        @test istrackletregression(reference,precise;full_arc=true)
+        @test istrackletregression(testorbit(4,-0.9;excluded=Int[]),
+                                  testorbit(8,0.3;excluded=Int[]);full_arc=true)
+        # Protected observations cannot be dropped to pass the relaxed check.
+        dropped = testorbit(8,0.2;excluded=[1])
+        @test istrackletregression(reference,dropped;full_arc=true)
+        nonfinite = testorbit(8,NaN;excluded=Int[])
+        @test istrackletregression(reference,nonfinite;full_arc=true)
+        @test istrackletregression(testorbit(8,0.01;excluded=Int[]),reference;full_arc=true)
+        prepare!(shifted,shifted)
+        @test finalrefinement(gravityonly!,reference,observations,params,overrides;
+                              reference) === reference
+        prepare!(shifted,shifted)
+        @test finalrefinement(gravityonly!,reference,observations,params,overrides;
+                              reference,full_arc=true) === shifted
+        partial = testorbit(7,0.2;excluded=Int[])
+        prepare!(partial,partial)
+        @test finalrefinement(gravityonly!,reference,observations,params,overrides;
+                              reference,full_arc=true) === reference
+    end
+
+    @testset "Requested cometary fallback keeps the guards" begin
+        reference = testorbit(4,0.01;excluded=Int[])
+        gravity = testorbit(8,0.4;excluded=Int[])
+        cometary = testorbit(8,0.02;dynamics=nongravs!,excluded=Int[])
+        for options in ((;full_arc=true), (;cometary_nongravs=true))
+            prepare!(gravity,gravity)
+            @test finalrefinement(gravityonly!,reference,observations,params,overrides;
+                                  reference,options...) === reference
+            @test length(calls) == 2
+        end
+        prepare!(gravity,gravity,cometary,cometary)
+        @test finalrefinement(gravityonly!,reference,observations,params,overrides;
+                              reference,full_arc=true,cometary_nongravs=true) === cometary
+        @test length(calls) == 4
+        @test calls[3].params.marsden_scalings == COMETARY_NONGRAV_SCALINGS
+        bad_cometary = testorbit(8,0.3;dynamics=nongravs!,excluded=Int[])
+        prepare!(gravity,gravity,bad_cometary,bad_cometary)
+        @test finalrefinement(gravityonly!,reference,observations,params,overrides;
+                              reference,full_arc=true,cometary_nongravs=true) === reference
+        @test length(calls) == 4
+        # A failed cometary fit must not return the rejected gravity candidate.
+        prepare!(gravity,gravity,emptyorbit)
+        @test finalrefinement(gravityonly!,reference,observations,params,overrides;
+                              reference,full_arc=true,cometary_nongravs=true) === reference
+        # Improving on the rejected gravity fit is not sufficient if the
+        # cometary result violates the original seed's pooled RMS guard.
+        low_rms_seed = testorbit(4,0.1;excluded=Int[])
+        broad_reference = testorbit(4,1.0;excluded=Int[])
+        high_gravity = testorbit(8,2.0;excluded=Int[])
+        high_cometary = testorbit(8,1.4;dynamics=nongravs!,excluded=Int[])
+        prepare!(high_gravity,high_gravity,high_cometary,high_cometary)
+        @test finalrefinement(gravityonly!,low_rms_seed,observations,params,overrides;
+            reference=broad_reference,full_arc=true,cometary_nongravs=true) === low_rms_seed
+    end
+
+    @testset "Motion table columns" begin
+        output = mktemp() do _, io
+            redirect_stdout(io) do
+                printmotionbytracklet(emptyorbit, params)
+            end
+            seekstart(io)
+            read(io, String)
+        end
+        header = only(filter(line -> startswith(line, "Date"), split(output, '\n')))
+        @test split(strip(header), r"\s{2,}") == [
+            "Date", "Obs", "N", "Out", "Span", "RMS", "Elev", "SolEl", "LunEl",
+            "GeoDist", "Arc obs", "RAcosD obs", "Dec obs", "Speed obs", "Speed eph",
+            "dAT", "dCT", "PAobs", "PAeph"]
+    end
+
     @testset "Duplicate fits are local and exact" begin
         fits = Any[]
         prepare!(preliminary,refined,rejected)
