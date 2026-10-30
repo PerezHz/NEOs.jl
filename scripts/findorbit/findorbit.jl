@@ -67,6 +67,10 @@ function parse_commandline(args = ARGS)
         "--force-all-fit"
             help = "keep the final refinement that fits every non-manually-excluded observation, even if its RMS is worse than the linked seed"
             action = :store_true
+        "--max-rej-perc"
+            help = "maximum percentage of observations that automatic outlier rejection may reject (0 to 100)"
+            arg_type = Float64
+            default = 33.3
         "--all-seeds"
             help = "try seeds from every apparition instead of stopping after a satisfactory reference-arc fit has tested the remaining data"
             action = :store_true
@@ -443,7 +447,7 @@ end
 
 """
     istrackletregression(reference, candidate; max_factor=1.5, max_arcsec=0.2,
-                        full_arc=false)
+                        full_arc=false, χ2_rej=9.21)
 
 Check whether a candidate worsens the reference orbit's fitted tracklets. Compare
 unweighted RMS and the change in mean RA/Dec residuals on the same observations,
@@ -454,11 +458,14 @@ For a validated full-arc fit, a mean shift may exceed this allowance when all
 protected observations remain fitted and both their normalized residuals and
 residual changes have RMS at most one. This uses their assigned uncertainties,
 not the scatter of a short-arc fit, and does not relax the unweighted RMS limit.
+For singleton tracklets only, the full-arc normalized allowance is instead
+`sqrt(χ2_rej / 2)`, using the observation rejection threshold for both residuals
+and their changes. A singleton does not provide a measure of tracklet scatter.
 This checks acceptance of a fit without changing observation weights.
 """
 function istrackletregression(reference::LeastSquaresOrbit, candidate::LeastSquaresOrbit;
                               max_factor::Real = 1.5, max_arcsec::Real = 0.2,
-                              full_arc::Bool = false)
+                              full_arc::Bool = false, χ2_rej::Real = 9.21)
     indices = indexin(reference.optical, candidate.optical)
     # A partial JTLS orbit can retain tracklet indices from its larger ODProblem.
     # Group the fitted vector so indices refer to the residuals being compared.
@@ -487,8 +494,11 @@ function istrackletregression(reference::LeastSquaresOrbit, candidate::LeastSqua
                 ((after[k][1] - before[k][1]) * wra(residuals[k]))^2 +
                 ((after[k][2] - before[k][2]) * wdec(residuals[k]))^2
                 for k in eachindex(idxs)) / (2length(idxs)))
-            shifted = !(all(!isoutlier, residuals) && normalized_rms <= 1 &&
-                        normalized_change <= 1)
+            # Only an actual singleton gets the observation-level allowance;
+            # rejecting other measurements must not turn a tracklet into one.
+            allowance = nobs(trk) == 1 ? sqrt(χ2_rej / 2) : 1
+            shifted = !(all(!isoutlier, residuals) && normalized_rms <= allowance &&
+                        normalized_change <= allowance)
         end
         if !isfinite(rms_before) || !isfinite(rms_after) || !isfinite(shift) ||
            rms_after > max_factor * rms_before + max_arcsec ||
@@ -754,7 +764,7 @@ function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
         iszero(orbitMA) && return orbitMID
         # Step #3: Outlier rejection
         fitparams = Parameters(fitparams; outrej = true, χ2_rec = 8.21, χ2_rej = 9.21,
-                               fudge = 100.0, max_per = 33.3)
+                               fudge = 100.0)
         orbitRJ = jtls(OD, orbitMA, fitparams)
         return iszero(orbitRJ) ? orbitMA : orbitRJ
     end
@@ -991,6 +1001,7 @@ function finalrefinement(dynamics, orbit::LeastSquaresOrbit,
     if !force_all_fit && !isnothing(reference) &&
        istrackletregression(reference, candidate; max_factor = max_tracklet_rms_factor,
                             max_arcsec = max_tracklet_shift_arcsec,
+                            χ2_rej = params.χ2_rej,
                             full_arc = full_arc && noptical(candidate) == length(optical) &&
                                 nrms(candidate) <= 1 && critical_value(candidate) < params.significance)
         if cometary_nongravs && dynamics === gravityonly! && full_arc &&
@@ -2095,6 +2106,7 @@ end
     findorbit(input; format="auto", save_obs=nothing, obs_sigma=String[], epoch=nothing,
               gap_days=15, nongravs=false, srp_nongravs=false,
               cometary_nongravs=false, exclude_fit="", force_all_fit=false, all_seeds=false,
+              max_rej_perc=33.3,
               max_tracklet_rms_factor=1.5, max_tracklet_shift_arcsec=0.2,
               max_rms_jump_factor=1.5, max_rms_jump_arcsec=0.5)
 
@@ -2107,7 +2119,10 @@ remote data use ADES for `.xml` output or MPC80 for `.obs` output; without savin
 remote data default to ADES. Local file formats are detected from their contents.
 Saving does not overwrite files or convert formats. `exclude_fit` specifies MPC80
 input file lines, as with the command-line `-x` option; `obs_sigma` accepts strings
-such as `["X05=0.1"]`. `epoch` is a Julian Date in TDB.
+such as `["X05=0.1"]`. `epoch` is a Julian Date in TDB. `max_rej_perc` sets the
+maximum automatic rejection percentage (0 to 100) throughout the fit, including
+preliminary orbits and linkage refinement. It does not change rejection thresholds
+or the observations explicitly excluded with `exclude_fit`.
 
 Progress and warnings are printed, but the final report and orbit saving are separate:
 use `printreport(result)` and `saveorbit(filename, result)`. Repeated calls in the
@@ -2129,7 +2144,8 @@ function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}
         obs_sigma::Vector{String} = String[], epoch::Union{Nothing, Real} = nothing,
         gap_days::Int = 15, nongravs::Bool = false, srp_nongravs::Bool = false,
         cometary_nongravs::Bool = false, exclude_fit::String = "",
-        force_all_fit::Bool = false, all_seeds::Bool = false, max_rms_jump_factor::Real = 1.5,
+        force_all_fit::Bool = false, all_seeds::Bool = false,
+        max_rej_perc::Real = 33.3, max_rms_jump_factor::Real = 1.5,
         max_tracklet_rms_factor::Real = 1.5, max_tracklet_shift_arcsec::Real = 0.2,
         max_rms_jump_arcsec::Real = 0.5)
     input_spec = input
@@ -2199,6 +2215,10 @@ function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}
         println("• Requested observations excluded from fit: ", exclude_fit_spec)
     end
 
+    max_rej_perc = Float64(max_rej_perc)
+    isfinite(max_rej_perc) && 0 <= max_rej_perc <= 100 ||
+        throw(ArgumentError("--max-rej-perc must be finite and between 0 and 100"))
+    println("• Maximum automatic rejection percentage: ", max_rej_perc, "%")
     force_all_fit && println("• Final refinement will keep all fitted observations if it converges")
     max_rms_jump_factor = Float64(max_rms_jump_factor)
     max_rms_jump_arcsec = Float64(max_rms_jump_arcsec)
@@ -2255,7 +2275,7 @@ function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}
         jtlsorder = 2, jtlsmask = false, jtlsiter = 20, lsiter = 30,
         jtlsproject = true, significance = 0.99, verbose = true,
         outrej = true, χ2_rec = 8.21, χ2_rej = 9.21, fudge = 100.0,
-        max_per = 33.3
+        max_per = max_rej_perc
     )
 
     # Split observational arc into apparitions
@@ -2421,6 +2441,7 @@ function main(args = ARGS)
         cometary_nongravs = options["cometary-nongravs"],
         exclude_fit = options["exclude-fit"], force_all_fit = options["force-all-fit"],
         all_seeds = options["all-seeds"],
+        max_rej_perc = options["max-rej-perc"],
         max_tracklet_rms_factor = options["max-tracklet-rms-factor"],
         max_tracklet_shift_arcsec = options["max-tracklet-shift-arcsec"],
         max_rms_jump_factor = options["max-rms-jump-factor"],

@@ -65,6 +65,27 @@ end
     bad = testorbit(8,0.1; covariance=invalid)
     emptyorbit = zero(typeof(refined))
 
+    @testset "Automatic rejection percentage" begin
+        @test parse_commandline(String[])["max-rej-perc"] == 33.3
+        @test parse_commandline(["--max-rej-perc", "40"])["max-rej-perc"] == 40.0
+        # Invalid values must fail before reading or fetching any observations.
+        for value in (-1.0, 100.1, Inf, -Inf, NaN)
+            @test_throws ArgumentError("--max-rej-perc must be finite and between 0 and 100") findorbit(
+                "unused.obs"; max_rej_perc=value)
+        end
+        apps = [NEOs.Apparition(view(observations,1:4)),
+                NEOs.Apparition(view(observations,5:8))]
+        for percentage in (0.0, 33.3, 40.0, 100.0)
+            settings = Parameters(params; max_per=percentage)
+            prepare!(preliminary,refined,rejected)
+            @test bridge(copy(apps),seed,settings,overrides) === rejected
+            @test all(c -> c.params.max_per == percentage, calls)
+            prepare!(refined,rejected)
+            @test finalrefinement(gravityonly!,seed,observations,settings,overrides) === rejected
+            @test all(c -> c.params.max_per == percentage, calls)
+        end
+    end
+
     @testset "Covariance validity" begin
         @test hasvalidcovariance(refined)
         @test !hasvalidcovariance(emptyorbit)
@@ -104,10 +125,10 @@ end
         precise = testorbit(8,0.2;excluded=Int[])
         for i in 1:4
             precise.ores[i] = NEOs.OpticalResidual{Float64,Float64}(
-                2.0,2.0,10.0,10.0,0.0,0.0,0.0,false)
+                2.5,2.5,12.5,12.5,0.0,0.0,0.0,false)
         end
         @test istrackletregression(reference,precise;full_arc=true)
-        @test istrackletregression(testorbit(4,-0.9;excluded=Int[]),
+        @test istrackletregression(testorbit(4,-2.0;excluded=Int[]),
                                   testorbit(8,0.3;excluded=Int[]);full_arc=true)
         # Protected observations cannot be dropped to pass the relaxed check.
         dropped = testorbit(8,0.2;excluded=[1])
@@ -122,6 +143,50 @@ end
         @test finalrefinement(gravityonly!,reference,observations,params,overrides;
                               reference,full_arc=true) === shifted
         partial = testorbit(7,0.2;excluded=Int[])
+        prepare!(partial,partial)
+        @test finalrefinement(gravityonly!,reference,observations,params,overrides;
+                              reference,full_arc=true) === reference
+    end
+
+    @testset "Singleton allowance is limited to validated full arcs" begin
+        reference = testorbit(1,0.061;excluded=Int[])
+        shifted = testorbit(8,0.01;excluded=Int[])
+        shifted.ores[1] = NEOs.OpticalResidual{Float64,Float64}(
+            1.25,1.32,5.0,5.0,0.0,0.0,0.0,false)
+        @test istrackletregression(reference,shifted)
+        @test !istrackletregression(reference,shifted;full_arc=true)
+        # Use the configured rejection threshold, not a separate fixed limit.
+        @test istrackletregression(reference,shifted;full_arc=true,χ2_rej=2.0)
+        precise = testorbit(8,0.01;excluded=Int[])
+        precise.ores[1] = NEOs.OpticalResidual{Float64,Float64}(
+            2.5,2.64,10.0,10.0,0.0,0.0,0.0,false)
+        @test istrackletregression(reference,precise;full_arc=true)
+        # The original RMS cap and residual-change check still apply.
+        @test istrackletregression(reference,testorbit(8,0.4;excluded=Int[]);full_arc=true)
+        @test istrackletregression(testorbit(1,-0.2;excluded=Int[]),shifted;full_arc=true)
+        dropped = testorbit(8,0.01;excluded=[1])
+        dropped.ores[1] = withoutlier(shifted.ores[1],true)
+        @test istrackletregression(reference,dropped;full_arc=true)
+        @test istrackletregression(reference,testorbit(8,NaN;excluded=Int[]);full_arc=true)
+        # Two measurements on the same night remain a multi-observation tracklet,
+        # even when only one was fitted by the reference orbit.
+        obs = first(observations)
+        later = typeof(obs)((name == :date ? date(obs) + Minute(1) : getfield(obs,name)
+                             for name in fieldnames(typeof(obs)))...)
+        pair = [obs,later]
+        @test length(reduce_tracklets(pair)) == 1
+        multiple = testorbit(2,0.061;excluded=[2],optical=pair)
+        pair_candidate = testorbit(2,0.01;excluded=Int[],optical=pair)
+        pair_candidate.ores[1] = pair_candidate.ores[2] = shifted.ores[1]
+        @test istrackletregression(multiple,pair_candidate;full_arc=true)
+        prepare!(shifted,shifted)
+        @test finalrefinement(gravityonly!,reference,observations,params,overrides;
+                              reference,full_arc=true) === shifted
+        prepare!(shifted,shifted)
+        @test finalrefinement(gravityonly!,reference,observations,
+            Parameters(params;χ2_rej=2.0),overrides;reference,full_arc=true) === reference
+        partial = testorbit(7,0.01;excluded=Int[])
+        partial.ores[1] = shifted.ores[1]
         prepare!(partial,partial)
         @test finalrefinement(gravityonly!,reference,observations,params,overrides;
                               reference,full_arc=true) === reference
