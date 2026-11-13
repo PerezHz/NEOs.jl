@@ -17,6 +17,7 @@ const MAGNITUDE_BANDS_PATH = joinpath(DATA_PATH, "magnitudebandsmpc.json")
 
 # Designations
 
+const MONTH_ORDER_LETTERS = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
 const BASE_62_ENCODING = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 const MPC_API_URL = "https://data.minorplanetcenter.net/api/"
 const DESIGNATIONS_MPC_API = MPC_API_URL * "query-identifier"
@@ -245,59 +246,9 @@ const CATALOGUE_MPC_CODES_2018 = [
 
 # Propagation
 
-# Load Solar System, accelerations, newtonian potentials and TT-TDB 2000-2100 ephemeris
-const SSEPH_ARTIFACT_PATH = joinpath(artifact"sseph_p100", "sseph343ast016_p100y_et.jld2")
-const SSEPH_SOURCE = @load_preference("SSEPH_SOURCE", SSEPH_ARTIFACT_PATH)
-
-"""
-    set_sseph_source(filename)
-
-Set the solar system ephemeris source file to `filename`.
-
-# Extended help
-
-`filename` must be a valid `.jld2` file produced by PlanetaryEphemeris.jl,
-meaning that it contains the following fields:
-- `ss16ast_eph`: solar system ephemeris.
-- `acc_eph`: acceleration ephemeris.
-- `pot_eph`: Newtonian potential ephemeris.
-"""
-function set_sseph_source(filename::AbstractString)
-    @set_preferences!("SSEPH_SOURCE" => filename)
-    @info("Solar system ephemeris source file set to $filename; \
-          restart your Julia session for this change to take effect!")
-end
-
-const sseph::DensePropagation2{Float64, Float64} =
-    JLD2.load(SSEPH_SOURCE, "ss16ast_eph")
-const acceph::DensePropagation2{Float64, Float64} =
-    JLD2.load(SSEPH_SOURCE, "acc_eph")
-const poteph::DensePropagation2{Float64, Float64} =
-    JLD2.load(SSEPH_SOURCE, "pot_eph")
-const ttmtdb::DensePropagation1{Float64, Float64} = TaylorSolution(sseph.t, sseph.p[:, end])
-const SSEPHORDER::Int = TaylorSeries.order(sseph.p[1])
-const SSEPHNBODIES::Int = numberofbodies(sseph)
-const MINDTTDB::DateTime = julian2datetime(firsttime(sseph) + JD_J2000)
-const MAXDTTDB::DateTime = julian2datetime(lasttime(sseph) + JD_J2000)
 # Bodies whose post-Newtonian interaction with the asteroid is computed by `nongravs!`
 # and `gravityonly!` (the Sun, the Moon and the planets Mercury to Neptune)
 const POST_NEWTONIAN_BODIES = 1:10
-
-"""
-    print_sseph_summary()
-
-Print a summary of the solar system ephemeris currently loaded by NEOs.
-"""
-function print_sseph_summary()
-    t = repeat(' ', 4)
-    print(
-        "Solar system ephemeris summary\n",
-        t, rpad("Expansion order:", 21), SSEPHORDER, "\n",
-        t, rpad("Number of bodies:", 21), SSEPHNBODIES, "\n",
-        t, rpad("Initial time:", 21), MINDTTDB, " TDB", "\n",
-        t, rpad("Final time:", 21), MAXDTTDB, " TDB", "\n",
-    )
-end
 
 # J2000 epoch DateTime
 const DTJ2000 = julian2datetime(JD_J2000)
@@ -311,19 +262,15 @@ const EPOCHMSJ2000::Int = (DTJ2000 - DateTime(0)).value
 # Abbreviations
 const cte = constant_term
 
-# Integration parameters
-const order = 30
-const abstol = 1.0E-30
-
 # 1 rad = 57.29577951308232 deg
 const onerad = rad2deg(1.0)
 # 1 day = 86,400,000 millisec
 const daymillisec = 1_000 * daysec
 
-# Vector of GM's (DE430 values) [au^2 / day^3]
-const μ_DE430 = PE.μ
-# Gravitational parameter of the Sun [au^2 / day^3]
-const μ_S::Float64 = PE.GMS
+# Gravitational parameter of the Sun [au^3 / day^2]
+const μ_S::Float64 = SSEPHGMS[su]
+# Gravitational parameter of the Earth [au^3 / day^2]
+const μ_E::Float64 = SSEPHGMS[ea]
 
 # Standard value of nominal mean angular velocity of Earth (rad/sec)
 # See Explanatory Supplement to the Astronomical Almanac 2014 Sec 7.4.3.3 p. 296
@@ -340,16 +287,16 @@ const S0_sun = 63.15E6
 # Conversion factor from m^2/sec^3 to au^2/day^3
 const m2_s3_to_au2_day3 = 1e-6daysec^3/au^2
 
-# Vector of J_2*R^2 values
+# Vector of J_2*R^2 values [au^2]
 # J_2: second zonal harmonic coefficient
 # R: radius of the body
 const Λ2 = zeros(11)
-Λ2[ea] = 1.9679542578489185e-12  # Earth
-# Vector of J_3*R^3 values
+Λ2[ea] = SSEPHPARAMS["J2E"] * (SSEPHPARAMS["RE"] / au)^2  # Earth
+# Vector of J_3*R^3 values [au^3]
 # J_3: third zonal harmonic coefficient
 # R: radius of the body
 const Λ3 = zeros(11)
-Λ3[ea] = -1.962633335678878e-19  # Earth
+Λ3[ea] = SSEPHPARAMS["J3E"] * (SSEPHPARAMS["RE"] / au)^3  # Earth
 
 # Speed of light
 const clightkms = 2.99792458E5   # km/sec
@@ -376,12 +323,12 @@ const R_SI = 0.010044
 # Earth's physical radius [AU]
 const R_EA = 4.24E-5
 # Ratio between the mass of the Earth and the mass of the Sun
-const μ_ES = PE.μ[ea] / PE.μ[su] # 1 / 328_900.5614
+const μ_ES = μ_E / μ_S # 1 / 328_900.5614
 # Heliopause radius [au]
 const HELIOPAUSE_RADIUS = 120.0
 
 # Coefficient of g1 (used in compute_radec)
-const g1coeff = 2μ_DE430[su] / c_au_per_day^2
+const g1coeff = 2μ_S / c_au_per_day^2
 
 # Sigma parameter of the Rayleigh distribution of the
 # eccentricities of all asteroids recognized by the
