@@ -70,6 +70,15 @@ isvalidEros(x::AbstractOpticalAstrometry) =
         end
 
         # Custom show
+        @testset "Unnumbered comet designations" begin
+            record = "    PK09B010 8C2008 11 18.12154 00 53 32.67 +42 20 53.3          19.1 Nr65012703\n"
+            for prefix in ('P', 'C', 'D', 'X', 'A', 'I')
+                comet = only(parse_optical_mpc80(replace(record, "PK09B010" => "$(prefix)K09B010")))
+                @test designation(comet) == "$prefix/2009 B1"
+                @test startswith(string(comet), "$prefix/2009 B1 α:")
+            end
+        end
+
         @test string(apophis) == "99942 α: 61.53367° δ: 16.91794° t: 2004-03-15T02:35:21.696 \
                                   obs: Steward Observatory, Kitt Peak-Spacewatch"
 

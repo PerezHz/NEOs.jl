@@ -72,6 +72,7 @@ end
     unpackdesig(::AbstractString)
 
 Unpack a Minor Planet Center provisional designation.
+Comet designations are returned without their orbit-type prefix.
 
 See also [`packdesig`](@ref).
 
@@ -98,6 +99,12 @@ function unpackdesig(s::AbstractString)
         cycle_count = 100 + 10 * (s[5] - 6 - 'A') + parse(Int, s[6])
     end
     cycle_count_s = iszero(cycle_count) ? "" : string(cycle_count)
+
+    # Comets use a zero or a lowercase fragment letter in the last column.
+    if second_letter == '0' || islowercase(second_letter)
+        fragment = second_letter == '0' ? "" : string('-', uppercase(second_letter))
+        return string(year, " ", half_month_letter, cycle_count, fragment)
+    end
 
     return string(year, " ", half_month_letter, second_letter,
         cycle_count_s)

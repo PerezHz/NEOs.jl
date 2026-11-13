@@ -28,6 +28,10 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         @test all(unpackdesig.(packedids) .== unpackedids)
         @test all(packdesig.(unpackedids) .== packedids)
 
+        @test unpackdesig("K09B010") == "2009 B1"
+        @test unpackdesig("K88AA30") == "2088 A103"
+        @test unpackdesig("J94P01b") == "1994 P1-B"
+
         packednums = ["03202", "50000", "A0345", "a0017", "K3289", "~0000",
             "~000z", "~AZaz", "~zzzz", "0003I"]
         unpackednums = ["3202", "50000", "100345", "360017", "203289", "620000",
