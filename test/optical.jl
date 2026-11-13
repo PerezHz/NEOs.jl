@@ -56,6 +56,19 @@ isvalidEros(x::AbstractOpticalAstrometry) =
         @test cataloguecode(apophis) == 'o'
         @test observatorycode(apophis) == "691"
 
+        @testset "Replaced discovery observations" begin
+            # These historical records have no satellite position line.
+            record = "     K10LA8U* x2010 06 15.99332 23 20 51.28 +09 31 15.3                L~0JB7C51\n"
+            for flag in ('X', 'x')
+                observation = only(parse_optical_mpc80(replace(apophis_s, "C2004" => "$(flag)2004")))
+                @test isdeprecated(observation)
+                @test isoutlier(observation)
+                @test isempty(filter(!isdeprecated, [observation]))
+            end
+            @test isdeprecated(only(parse_optical_mpc80(record)))
+            @test !isoutlier(apophis)
+        end
+
         # Custom show
         @test string(apophis) == "99942 α: 61.53367° δ: 16.91794° t: 2004-03-15T02:35:21.696 \
                                   obs: Steward Observatory, Kitt Peak-Spacewatch"

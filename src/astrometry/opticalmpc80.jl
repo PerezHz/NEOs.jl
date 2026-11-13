@@ -101,7 +101,7 @@ trackletid(x::OpticalMPC80) = ""
 
 isdiscovery(x::OpticalMPC80) = x.discovery == '*'
 
-isdeprecated(x::OpticalMPC80) = x.note2 == 'X'
+isdeprecated(x::OpticalMPC80) = x.note2 in ('X', 'x')
 isoutlier(x::OpticalMPC80) = isdeprecated(x)
 
 function designation(x::OpticalMPC80)
