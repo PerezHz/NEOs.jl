@@ -237,9 +237,14 @@ end
         end
         header = only(filter(line -> startswith(line, "Date"), split(output, '\n')))
         @test split(strip(header), r"\s{2,}") == [
-            "Date", "Obs", "N", "Out", "Span", "RMS", "Elev", "SolEl", "LunEl",
-            "GeoDist", "Arc obs", "RAcosD obs", "Dec obs", "Speed obs", "Speed eph",
-            "dAT", "dCT", "PAobs", "PAeph"]
+            "Date", "Obs", "N", "Out", "Span", "RMS", "Mag", "Elev", "SolEl", "LunEl",
+            "GeoDist", "Arc obs", "RAcosD obs", "Dec obs", "Rate obs", "Rate eph",
+            "PAobs", "PAeph", "dAT", "dCT"]
+        @test occursin(lpad("Span", 8) * "  " * lpad("RMS", 8) * "  " * lpad("Mag", 6), header)
+        @test motionarcvalue(0.86, 8) == "    0.86"
+        @test motionarcvalue(12345.67, 8) == "12345.67"
+        @test motionarcvalue(21.125, 6) == " 21.12"
+        @test motionarcvalue(NaN, 6) == " "^6
     end
 
     @testset "Duplicate fits are local and exact" begin

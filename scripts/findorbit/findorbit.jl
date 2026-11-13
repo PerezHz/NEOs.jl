@@ -1564,6 +1564,7 @@ function trackletmotion(idxs::AbstractVector{Int}, orbit::LeastSquaresOrbit,
     t0 = mean(jds)
     tmin = @. (jds - t0) * 1_440
     span = (maximum(dates) - minimum(dates)).value / 60_000
+    magnitudes = filter(isfinite, mag.(optical))
     δref = mean(dec.(optical))
 
     αobs = rad2arcsec.(ra.(optical))
@@ -1593,6 +1594,7 @@ function trackletmotion(idxs::AbstractVector{Int}, orbit::LeastSquaresOrbit,
         nout = count(isoutlier, orbit.ores[idxs]),
         span = span,
         rms = trackletrms(idxs, orbit),
+        mag = isempty(magnitudes) ? NaN : mean(magnitudes),
         elevation = elevationdeg(observatory(first(optical)), jdtdb2dtutc(t0),
                                  orbit, params),
         solar_elongation = geometry.solar_elongation,
@@ -1617,28 +1619,30 @@ function printmotionbytracklet(orbit::LeastSquaresOrbit, params::Parameters)
     printitle("Motion by tracklet", "*")
     println("Rates and dAT/dCT are arcsec/min; RMS and POS arclengths are arcsec; elevation, elongations and PA are degrees; GeoDist is au.")
     println("RAcosD is dRA*cosDec; dAT/dCT are observed-minus-ephemeris rates.")
-    println("RMS is the per-coordinate positional RMS over all observations in the tracklet, including outliers.")
+    println("RMS is the per-coordinate positional RMS over all observations in the tracklet, including outliers; Span is minutes; Mag is the mean reported magnitude, without band conversion.")
     header = string(
         rpad("Date", 6), "  ", rpad("Obs", 3), "  ", lpad("N", 3), "  ",
-        lpad("Out", 3), "  ", lpad("Span", 8), "  ", lpad("RMS", 9), "  ", lpad("Elev", 7), "  ",
+        lpad("Out", 3), "  ", lpad("Span", 8), "  ", lpad("RMS", 8), "  ",
+        lpad("Mag", 6), "  ", lpad("Elev", 7), "  ",
         lpad("SolEl", 7), "  ", lpad("LunEl", 7), "  ", lpad("GeoDist", 9), "  ",
         lpad("Arc obs", 9), "  ",
-        lpad("RAcosD obs", 11), "  ", lpad("Dec obs", 9), "  ", lpad("Speed obs", 9), "  ",
-        lpad("Speed eph", 9), "  ", lpad("dAT", 9), "  ", lpad("dCT", 9), "  ",
-        lpad("PAobs", 7), "  ", lpad("PAeph", 7)
+        lpad("RAcosD obs", 11), "  ", lpad("Dec obs", 9), "  ", lpad("Rate obs", 9), "  ",
+        lpad("Rate eph", 9), "  ", lpad("PAobs", 7), "  ", lpad("PAeph", 7), "  ",
+        lpad("dAT", 9), "  ", lpad("dCT", 9)
     )
     println(header)
     for idxs in motiontrackletindices(orbit)
         m = trackletmotion(idxs, orbit, params)
-        @printf("%-6s  %-3s  %3d  %3d  %8.2f  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s\n",
+        @printf("%-6s  %-3s  %3d  %3d  %8.1f  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s\n",
                 Dates.format(m.date, dateformat"yymmdd"), m.observatory, m.nobs, m.nout,
-                m.span, motionarcvalue(m.rms), motionelevationvalue(m.elevation),
+                m.span, motionarcvalue(m.rms, 8), motionarcvalue(m.mag, 6),
+                motionelevationvalue(m.elevation),
                 motionanglevalue(m.solar_elongation), motionanglevalue(m.lunar_elongation),
                 motiondistancevalue(m.geocentric_distance), motionarcvalue(m.arcobs),
                 motionratevalue(m.vαobs), motionratevalue(m.vδobs, 9),
                 motionratevalue(m.speedobs, 9), motionratevalue(m.speedeph, 9),
-                motionratevalue(m.dAT, 9), motionratevalue(m.dCT, 9),
-                motionanglevalue(m.PAobs), motionanglevalue(m.PAeph))
+                motionanglevalue(m.PAobs), motionanglevalue(m.PAeph),
+                motionratevalue(m.dAT, 9), motionratevalue(m.dCT, 9))
     end
     println("")
     return nothing
