@@ -709,6 +709,16 @@ function reusefit(f, fits, orbit, optical, params; kwargs...)
     return result
 end
 
+"""
+    bridge(apps, orbitSA, params, obs_sigmas; kwargs...)
+
+Link another apparition to a single-apparition orbit. If the ordinary linkage
+does not converge, refine the seed with gravity-only dynamics and retry once at
+its epoch.
+Then try weighted-mean refinement with automatic outlier rejection, keeping the
+valid seed-epoch fit if refinement fails. Both attempts use the same fit checks
+and the per-run cache of completed fits.
+"""
 function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
                 params::Parameters, obs_sigmas::Dict{String, Float64};
                 bridge_exclusions::AbstractApparitionVector = eltype(apps)[],
@@ -737,12 +747,12 @@ function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
     !isnothing(i) && resize!(idxs, i)
     length(idxs) >= 2 || return orbitSA
     od = overriddenod(newtonian!, NEOs.optical(view(apps, idxs)), obs_sigmas)
-    return reusefit(fits, orbitSA, od.optical, params;
+    orbit = reusefit(fits, orbitSA, od.optical, params;
                    stage = "bridge", obs_sigmas = copy(obs_sigmas),
                    max_rms_jump_factor, max_rms_jump_arcsec) do
         fitparams = Parameters(params; outrej = false)
         orbitMID = linkage(od, orbitSA, fitparams)
-        iszero(orbitMID) && return orbitSA
+        iszero(orbitMID) && return nothing
         if isfitloss(orbitSA, orbitMID)
             printfitloss("Initial apparition linkage", orbitSA, orbitMID)
             return orbitSA
@@ -767,6 +777,38 @@ function bridge(apps::AbstractApparitionVector, orbitSA::SingleApparitionOrbit,
                                fudge = 100.0)
         orbitRJ = jtls(OD, orbitMA, fitparams)
         return iszero(orbitRJ) ? orbitMA : orbitRJ
+    end
+    # A converged fit rejected by the guards must not trigger another fit.
+    isnothing(orbit) || return orbit
+    return reusefit(fits, orbitSA, od.optical, params;
+                   stage = "seed-epoch bridge", obs_sigmas = copy(obs_sigmas),
+                   max_rms_jump_factor, max_rms_jump_arcsec) do
+        println("• Retrying gravity-only linkage at the seed epoch")
+        fitparams = Parameters(params; outrej = false)
+        seed = finalrefinement(gravityonly!, orbitSA, orbitSA.optical, fitparams, obs_sigmas;
+                               max_rms_jump_factor, max_rms_jump_arcsec)
+        seed === orbitSA && return orbitSA
+        updateoverriddenod!(OD, od.optical, obs_sigmas)
+        candidate = linkage(OD, seed, fitparams; jd0 = epoch(seed) + PE.J2000, maxiter = 20)
+        iszero(candidate) && return orbitSA
+        isodvalid(OD, candidate, params) && hasvalidcovariance(candidate) || return orbitSA
+        if isrmsregression(orbitSA, candidate; max_factor = max_rms_jump_factor,
+                           max_arcsec = max_rms_jump_arcsec)
+            printrmsregression("Seed-epoch apparition linkage", orbitSA, candidate)
+            return orbitSA
+        elseif isfitloss(orbitSA, candidate)
+            printfitloss("Seed-epoch apparition linkage", orbitSA, candidate)
+            return orbitSA
+        end
+        # A valid seed-epoch fit remains available if weighted-mean refinement fails.
+        refined = finalrefinement(gravityonly!, candidate, od.optical, params, obs_sigmas;
+                                  max_rms_jump_factor, max_rms_jump_arcsec)
+        if isrmsregression(orbitSA, refined; max_factor = max_rms_jump_factor,
+                           max_arcsec = max_rms_jump_arcsec)
+            printrmsregression("Seed-epoch final refinement", orbitSA, refined)
+            return candidate
+        end
+        return refined
     end
 end
 
@@ -2132,6 +2174,9 @@ Progress and warnings are printed, but the final report and orbit saving are sep
 use `printreport(result)` and `saveorbit(filename, result)`. Repeated calls in the
 same Julia session reuse compiled code and loaded debiasing tables. A new dynamical
 model or argument type can still require compilation. Fits should be run sequentially.
+If an initial apparition linkage does not converge, retry it once with gravity-only
+dynamics at the seed epoch before returning to weighted-mean refinement. Successful initial
+linkages do not run this retry; both attempts share the cache of completed fits.
 After linking two observing nights outside the seed apparition (in one or two
 additional apparitions), try the full arc with rejection active. Keep the
 seed apparition as the residual reference; added bridges can be rejected. If the

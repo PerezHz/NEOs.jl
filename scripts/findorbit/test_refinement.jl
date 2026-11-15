@@ -9,12 +9,12 @@ const calls = Any[]
 const results = Any[]
 
 function linkage(od, orbit, params; kwargs...)
-    push!(calls, (; method=:linkage, params, orbit))
+    push!(calls, (; method=:linkage, params, orbit, kwargs=(;kwargs...)))
     return popfirst!(results)
 end
 
 function jtls(od, orbit, params; kwargs...)
-    push!(calls, (; method=:jtls, params, orbit))
+    push!(calls, (; method=:jtls, params, orbit, kwargs=(;kwargs...)))
     return popfirst!(results)
 end
 
@@ -257,7 +257,7 @@ end
         prepare!(preliminary,refined,rejected)
         @test testbridge(seed;fits,max_rms_jump_factor=2.0) === rejected
         @test length(calls) == 3
-        prepare!(emptyorbit)
+        prepare!(emptyorbit,emptyorbit)
         @test testbridge(seed;fits=Any[]) === seed
 
         # Different starting objects, settings, or full observation records must
@@ -303,6 +303,51 @@ end
         # another apparition. Only final-fit selection requires it to be valid.
         prepare!(preliminary,bad,refined)
         @test testbridge(seed) === refined
+    end
+
+    @testset "Failed bridges retry once at the seed epoch" begin
+        gravity_seed = testorbit(4,0.5)
+        fits = Any[]
+        prepare!(emptyorbit,gravity_seed,gravity_seed,refined,rejected,rejected)
+        @test testbridge(seed;fits) === rejected
+        @test [c.method for c in calls] == [:linkage,:jtls,:jtls,:linkage,:jtls,:jtls]
+        @test [c.params.outrej for c in calls] == [false,false,false,false,true,true]
+        @test isempty(calls[1].kwargs)
+        @test calls[4].kwargs == (;jd0=epoch(gravity_seed)+PE.J2000,maxiter=20)
+        @test calls[4].orbit === gravity_seed
+        @test all(c -> c.params.χ2_rej == params.χ2_rej &&
+                       c.params.χ2_rec == params.χ2_rec &&
+                       c.params.max_per == params.max_per, calls)
+        @test testbridge(seed;fits) === rejected
+        @test length(calls) == 6
+        @test length(fits) == 2
+
+        # A failed or invalid retry must not replace the original seed.
+        partial = testorbit(7,0.6)
+        for candidate in (emptyorbit,partial,bad,testorbit(8,0.9))
+            prepare!(emptyorbit,gravity_seed,gravity_seed,candidate)
+            @test testbridge(seed) === seed
+            @test length(calls) == 4
+        end
+        # Losing previously fitted seed data cannot pass on pooled RMS alone.
+        lost = testorbit(8,0.5;excluded=[1,2])
+        prepare!(emptyorbit,gravity_seed,gravity_seed,lost)
+        @test testbridge(seed) === seed
+        @test length(calls) == 4
+        # A valid fixed-epoch fit survives a failed weighted-mean refinement.
+        prepare!(emptyorbit,gravity_seed,gravity_seed,refined,emptyorbit)
+        @test testbridge(seed) === refined
+        @test length(calls) == 5
+        # Final refinement must still respect the original seed's RMS guard.
+        broad = testorbit(8,0.7)
+        high = testorbit(8,0.9)
+        prepare!(emptyorbit,gravity_seed,gravity_seed,broad,high,high)
+        @test testbridge(seed) === broad
+        # Rejections after the arcs join are not permanent seed exclusions.
+        changed = testorbit(8,0.55;excluded=[2])
+        prepare!(emptyorbit,gravity_seed,gravity_seed,refined,changed,changed)
+        @test testbridge(seed) === changed
+        @test !isoutlier(first(changed.ores))
     end
 
     @testset "Final linkage delays new rejections" begin
