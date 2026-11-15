@@ -626,6 +626,83 @@ end
 
 @testset "Orbit Determination" begin
 
+    @testset "Jet transport perturbations" begin
+        params = Parameters(verbose = false, threads = false, coeffstol = Inf,
+                            marsden_scalings = (1E-14, 1E-8, 1E-9))
+        optical = read_optical_mpc80(joinpath(TEST_DATA, "2023DW.txt"))[1:2]
+        t0 = mean(dtutc2days, date.(optical))
+        q00 = [1.5, 0.5, 0.2, -0.005, 0.012, 0.004, 0.0, 1E-8, 0.0]
+        polynomials = reshape([NEOs.Taylor1([q]) for q in q00], 1, 9)
+        propagation = NEOs.TaylorSolution([t0, t0 + 1], polynomials)
+        res = [NEOs.OpticalResidual{Float64, Float64}(0.0, 0.0, 1.0, 1.0,
+                0.0, 0.0, 0.0, false) for _ in optical]
+        # Exercise every subset of A2, A1 and A3, including a six-parameter fit.
+        variable_sets = [vcat(collect(1:6), [6 + i for i in 1:3 if !iszero(mask & (1 << (i-1)))])
+                         for mask in 0:7]
+        for source in variable_sets
+            ss = collect(1.0:length(source))
+            fit = NEOs.LeastSquaresFit(true, zeros(length(source)), diagm(ss .^ 2),
+                                      NEOs.Newton{Float64})
+            orbit = LeastSquaresOrbit(nongravs!, source, optical, reduce_tracklets(optical),
+                nothing, propagation, propagation, res, nothing, fit,
+                reshape(q00[source], length(source), 1), [0.0])
+            # Match uncertainties by parameter even when the next fit uses a different subset.
+            for target in variable_sets
+                Ndof = length(target) == 6 ? 6 : 9
+                Npar = length(target)
+                NEOs.set_od_order(Float64, 2, Npar)
+                dq = NEOs.jtperturbation(orbit, target, Ndof, 2, params)
+                expected = zeros(Ndof, Npar)
+                for (k, i) in enumerate(target)
+                    j = findfirst(==(i), source)
+                    expected[i, k] = isnothing(j) ? params.marsden_scalings[i-6] : ss[j]
+                end
+                @test NEOs.TS.jacobian(dq, zeros(Npar)) == expected
+                @test all(iszero, NEOs.cte.(dq))
+            end
+            Npar = length(source)
+            NEOs.set_od_order(Float64, 2, Npar)
+            # Full-state unit scales must give unit derivatives for every fitted parameter.
+            dq = NEOs.jtperturbation(ones(9), source, 9, 2, params)
+            @test NEOs.TS.jacobian(dq, zeros(Npar)) == Matrix{Float64}(I, 9, 9)[:, source]
+            # Missing or NaN scales retain the existing Cartesian and nongrav defaults.
+            fallback = vcat(fill(1E-8, 6), collect(params.marsden_scalings))
+            for scales in (Float64[], fill(NaN, 9), fill(1E-8, 6))
+                dq = NEOs.jtperturbation(scales, source, 9, 2, params)
+                @test NEOs.TS.jacobian(dq, zeros(Npar))[source, :] == diagm(fallback[source])
+            end
+
+            if source == vcat(collect(1:6), 8)
+                # Compare propagated osculating covariances with explicit unit perturbations.
+                vars = NEOs.TS.variables(Float64, 2)
+                q0 = NEOs.initialcondition(orbit, t0 + PE.J2000, 9, params)
+                q0jet = [q0[i] + (i in source ? vars[findfirst(==(i), source)] : zero(vars[1]))
+                         for i in 1:9]
+                t = t0 + 2
+                prop = NEOs.propagate(nongravs!, q0jet, t0 + PE.J2000,
+                                     (t - t0 + params.fwdoffset) / yr, params)
+                heliocentric = equatorial2ecliptic(prop(t)[1:6] - params.eph_su(t))
+                geocentric = prop(t)[1:6] - params.eph_ea(t)
+                for (convert, elements0) in (
+                    (keplerian, cartesian2keplerian(heliocentric, t + MJD2000; μ = μ_S)),
+                    (equinoctial, cartesian2equinoctial(heliocentric; μ = μ_S)),
+                    (attributable, cartesian2attributable(geocentric)),
+                )
+                    result = convert(orbit, params, t)
+                    expected = NEOs.project(elements0, zeros(Npar), covariance(orbit))
+                    @test elements(result) ≈ NEOs.cte.(elements0)
+                    @test covariance(result) ≈ expected
+                end
+            end
+            # An unavailable fitted uncertainty must also use its own coordinate's default.
+            fit.Γ[end, end] = NaN
+            dq = NEOs.jtperturbation(orbit, source, 9, 2, params)
+            expected = copy(ss)
+            expected[end] = fallback[last(source)]
+            @test NEOs.TS.jacobian(dq, zeros(Npar))[source, :] == diagm(expected)
+        end
+    end
+
     @testset "Straight Gauss Method" begin
         # Load observations
         optical = read_optical_mpc80(joinpath(TEST_DATA, "2023DW.txt"))

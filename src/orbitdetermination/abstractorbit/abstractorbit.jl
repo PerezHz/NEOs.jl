@@ -168,6 +168,18 @@ function initialcondition(orbit::AbstractOrbit, jd::Real, Ndof::Int, params::Par
     return initialcondition(q00, variables(orbit), Ndof, params)
 end
 
+"""
+    jtperturbation(sigmas, variables, Ndof, order, params)
+    jtperturbation(orbit, variables, Ndof, order, params)
+
+Construct jet transport perturbations for the state coordinates in `variables`.
+The entries of `sigmas` follow the full state order, including coordinates that
+are not fitted. Missing or NaN entries use `1E-8` for Cartesian coordinates and
+`params.marsden_scalings` for nongravitational coefficients.
+
+For an `orbit`, match its fitted uncertainties to the corresponding state
+coordinates. Coefficients not fitted in that orbit use the same defaults.
+"""
 function jtperturbation(sigmas::AbstractVector, variables::AbstractVector{Int},
                         Ndof::Int, order::Int, params::Parameters)
     @unpack marsden_scalings = params
@@ -186,8 +198,16 @@ function jtperturbation(sigmas::AbstractVector, variables::AbstractVector{Int},
     return dq
 end
 
-jtperturbation(orbit::AbstractOrbit, variables::AbstractVector{Int}, Ndof::Int, order::Int,
-    params::Parameters) = jtperturbation(sigmas(orbit), variables, Ndof, order, params)
+function jtperturbation(orbit::AbstractOrbit, idxs::AbstractVector{Int}, Ndof::Int,
+                        order::Int, params::Parameters)
+    ss = sigmas(orbit)
+    scalings = fill(NaN * one(eltype(ss)), Ndof)
+    # Covariance entries follow fitted variables, which can omit A2, A1 or A3.
+    for (i, k) in enumerate(variables(orbit))
+        k <= Ndof && (scalings[k] = ss[i])
+    end
+    return jtperturbation(scalings, idxs, Ndof, order, params)
+end
 
 function jtinitialcondition(od::ODProblem, orbit::AbstractOrbit, jd0::Real,
                             params::Parameters)
@@ -392,7 +412,7 @@ function keplerian(orbit::AbstractOrbit{D, T, T}, params::Parameters{T},
     jd0 = t0 + PE.J2000
     # Jet transport initial condition
     q00 = initialcondition(orbit, jd0, Ndof, params)
-    dq = jtperturbation(ones(T, Npar), variables(orbit), Ndof, 2, params)
+    dq = jtperturbation(ones(T, Ndof), variables(orbit), Ndof, 2, params)
     q0 = q00 + dq
     if t != t0
         offset = t > t0 ? fwdoffset : -bwdoffset
@@ -453,7 +473,7 @@ function equinoctial(orbit::AbstractOrbit{D, T, T}, params::Parameters{T},
     jd0 = t0 + PE.J2000
     # Jet transport initial condition
     q00 = initialcondition(orbit, jd0, Ndof, params)
-    dq = jtperturbation(ones(T, Npar), variables(orbit), Ndof, 2, params)
+    dq = jtperturbation(ones(T, Ndof), variables(orbit), Ndof, 2, params)
     q0 = q00 + dq
     if t != t0
         offset = t > t0 ? fwdoffset : -bwdoffset
@@ -495,7 +515,7 @@ function attributable(orbit::AbstractOrbit{D, T, T}, params::Parameters{T},
     jd0 = t0 + PE.J2000
     # Jet transport initial condition
     q00 = initialcondition(orbit, jd0, Ndof, params)
-    dq = jtperturbation(ones(T, Npar), variables(orbit), Ndof, 2, params)
+    dq = jtperturbation(ones(T, Ndof), variables(orbit), Ndof, 2, params)
     q0 = q00 + dq
     if t != t0
         offset = t > t0 ? fwdoffset : -bwdoffset
