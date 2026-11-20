@@ -13,9 +13,8 @@ Pre-allocated memory for [`jtls`](@ref).
 
 - `res::R`:set of astrometric residuals.
 - `orbits::Vector{O}`: orbit history.
-- `Qs::Vector{T}`: nrms history.
+- `Qs::Vector{T}`: nrms history (as predicted by the jet transport fits).
 - `q00s::Matrix{T}`: initial conditions history.
-- `outs::Union{Nothing, Vector{Int}}`: number of non rejected observations history.
 - `prbuffer::PropresBuffer{T, TaylorN{T}, T, P}`: buffer for [`propres`](@ref).
 - `lscache::LeastSquaresCache{T}`: buffer for [`leastsquares!`](@ref).
 - `orcache::Union{Nothing, OutlierRejectionCache{T}}`:  buffer for
@@ -32,7 +31,6 @@ struct JTLSBuffer{
     orbits::O
     Qs::Vector{T}
     q00s::Matrix{T}
-    outs::Union{Nothing, Vector{Int}}
     prbuffer::PropresBuffer{T, TaylorN{T}, T, P}
     lscache::LeastSquaresCache{T}
     orcache::Union{Nothing, OutlierRejectionCache{T}}
@@ -45,7 +43,7 @@ const AbstractJTLSBuffer{D, T} = JTLSBuffer{D, T, R, O, P} where {R, O, P}
 function JTLSBuffer(od::AbstractODProblem{D, T}, orbit::AbstractOrbit,
                     params::Parameters) where {D, T <: Real}
     # Unpack
-    @unpack jtlsorder, jtlsiter, lsiter, outrej = params
+    @unpack jtlsiter, lsiter = params
     # Jet transport initial condition
     Ndof = dof(od)
     Npar = numvars(Val(od.dynamics), params)
@@ -58,12 +56,11 @@ function JTLSBuffer(od::AbstractODProblem{D, T}, orbit::AbstractOrbit,
         OpticalLeastSquaresOrbit{D, T, T, O}}(undef, jtlsiter)
     Qs = Vector{T}(undef, jtlsiter + 1)
     q00s = Matrix{T}(undef, Ndof, jtlsiter+1)
-    outs = outrej ? Vector{Int}(undef, jtlsiter) : nothing
     prbuffer = PropresBuffer(od, q0, jd0, params)
     lscache = LeastSquaresCache(zeros(T, Npar), 1:Npar, lsiter)
     orcache = OutlierRejectionCache(T, noptical(od))
     P = typeof(prbuffer.prop.cache.parse_eqs)
-    return JTLSBuffer{D, T, typeof(res), typeof(orbits), P}(res, orbits, Qs, q00s, outs,
+    return JTLSBuffer{D, T, typeof(res), typeof(orbits), P}(res, orbits, Qs, q00s,
         prbuffer, lscache, orcache)
 end
 
@@ -247,7 +244,7 @@ function addobservations!(
     while !isempty(radarout)
         extra = findfirst(==(radarout[1]), od.radar)
         isnothing(extra) && break
-        subres = (view(res[1], oidxs), voew(res[2], ridxs ∪ extra))
+        subres = (view(res[1], oidxs), view(res[2], ridxs ∪ extra))
         if lspenalty > 0
             penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
         end
@@ -315,38 +312,177 @@ function updateorbit(orbit::AbstractOrbit{D, T, TaylorN{T}}, lsmethods::Tuple,
     return evalfit(orbit)
 end
 
-function convergenceconditions(i::Int, Qs::AbstractVector, outs, params::Parameters)
-    @unpack outrej = params
-    if i > 1
-        C1 = abs(Qs[i-1] - Qs[i]) < 0.01
-        C2 = outrej ? (outs[i-1] == outs[i]) : true
-        C3 = i > 2 && Qs[i-2] < Qs[i-1] < Qs[i]
-        return (C1 && C2) || C3
-    end
-    return false
+# Indices and outlier flags of the astrometry fitted at a jtls iteration
+@auto_hash_equals struct JTLSSnapshot
+    oidxs::Vector{Int}
+    omask::Vector{Bool}
+    ridxs::Vector{Int}
+    rmask::Vector{Bool}
 end
+
+JTLSSnapshot() = JTLSSnapshot(Int[], Bool[], Int[], Bool[])
+
+JTLSSnapshot(res::AbstractVector, oidxs::AbstractVector{Int}, ::AbstractVector{Int}) =
+    JTLSSnapshot(collect(oidxs), [isoutlier(res[i]) for i in oidxs], Int[], Bool[])
+
+JTLSSnapshot(res::Tuple, oidxs::AbstractVector{Int}, ridxs::AbstractVector{Int}) =
+    JTLSSnapshot(collect(oidxs), [isoutlier(res[1][i]) for i in oidxs],
+                 collect(ridxs), [isoutlier(res[2][i]) for i in ridxs])
+
+notout(x::JTLSSnapshot) = count(!, x.omask) + count(!, x.rmask)
+
+# Chi-square of the constant terms of a residual, regardless of its outlier flag
+function _ctechi2(x::OpticalResidual)
+    ξ_α, ξ_δ, W = cte(ra(x)), cte(dec(x)), weight(x)
+    return W[1, 1] * ξ_α^2 + 2 * W[1, 2] * ξ_α * ξ_δ + W[2, 2] * ξ_δ^2
+end
+
+_ctechi2(x::RadarResidual) = weight(x) * cte(residual(x))^2
+
+# Chi-square of the constant terms of res[idxs], skipping the residuals flagged in
+# mask, and the corresponding number of observations
+function _ctechi2(::Type{T}, res::AbstractVector, idxs::AbstractVector{Int},
+                  mask::AbstractVector{Bool}) where {T <: Real}
+    χ2, n = zero(T), 0
+    for (i, outlier) in zip(idxs, mask)
+        outlier && continue
+        χ2 += _ctechi2(res[i])
+        n += 1
+    end
+    return χ2, dof(eltype(res)) * n
+end
+
+# Normalized mean square of the constant terms of the residuals fitted at the jtls
+# iteration described by s, i.e. the true (non polynomial) nms of that fit evaluated
+# at the current expansion point
+function _truenms(::Type{T}, res::AbstractVector, s::JTLSSnapshot) where {T <: Real}
+    χ2, n = _ctechi2(T, res, s.oidxs, s.omask)
+    return χ2 / n
+end
+
+function _truenms(::Type{T}, res::Tuple, s::JTLSSnapshot) where {T <: Real}
+    χ2_o, n_o = _ctechi2(T, res[1], s.oidxs, s.omask)
+    χ2_r, n_r = _ctechi2(T, res[2], s.ridxs, s.rmask)
+    return (χ2_o + χ2_r) / (n_o + n_r)
+end
+
+# True target function (nms plus eccentricity penalty) of the fit described by s
+# evaluated at the current expansion point
+function _truetarget(::Type{T}, res::AbstractResidualSet, s::JTLSSnapshot,
+                     e::Union{Nothing, TaylorN{T}}, lspenalty::T) where {T <: Real}
+    Q = _truenms(T, res, s)
+    if lspenalty > 0
+        Q += (lspenalty / notout(s)) * eccentricitypenalty(cte(e))
+    end
+    return Q
+end
+
+# Mahalanobis distance between the expansion point (x = 0) of a jtls iteration and
+# the least squares solution x, measured with the Gauss-Newton normal matrix of the
+# normalized residuals at x. Consistently with `leastsquares!`, the squared distance
+# is divided by the number of parameters
+function _jtlsdistance(res::AbstractResidualSet{T, TaylorN{T}},
+                       x::AbstractVector{T}) where {T <: Real}
+    R = gnfactor(normalized_residuals(res), x, eachindex(x))
+    return sqrt(sum(abs2, R * x) / length(x))
+end
+
+# Whether a jtls iterate has a valid (positive-definite) covariance matrix
+function _isvalidjtls(orbit::AbstractOrbit)
+    fit = orbit.fit
+    return issuccess(fit) && fit.covtype in (:hessian, :gaussnewton) &&
+        all(isfinite, sigmas(orbit))
+end
+
+# Optical / mixed specializations for jtls
+
+_initialsubsets(od::OpticalODProblem, orbit::AbstractOrbit) =
+    (_initialtracklets(od.tracklets, orbit.tracklets)..., nothing, nothing, Int[])
+
+_initialsubsets(od::MixedODProblem, orbit::AbstractOrbit) =
+    (_initialtracklets(od.tracklets, orbit.tracklets)..., _initialradar(od, orbit)...)
+
+_isjtlsfit(od::OpticalODProblem, q0, jd0, params::Parameters) =
+    !params.jtlsmask || isjtlsfit(od, q0, jd0, params)
+
+# Note: isjtlsfit is not used in the mixed (optical + radar) case
+_isjtlsfit(::MixedODProblem, q0, jd0, params::Parameters) = true
+
+_isemptyres(res::AbstractVector) = isempty(res)
+_isemptyres(res::Tuple) = any(isempty, res)
+
+_opticalres(res::AbstractVector) = res
+_opticalres(res::Tuple) = res[1]
+
+_subres(res::AbstractVector, oidxs::Vector{Int}, ::Vector{Int}) = view(res, oidxs)
+_subres(res::Tuple, oidxs::Vector{Int}, ridxs::Vector{Int}) =
+    (view(res[1], oidxs), view(res[2], ridxs))
+
+function _addobservations!(
+        ::OpticalODProblem, mode::Bool, oidxs, ridxs, fit, lscache, lsmethods,
+        trksin, trksout, radarin, radarout, res, x0, params; e = nothing
+    )
+    oidxs, fit = addoptical!(Val(mode), oidxs, fit, lscache, lsmethods, trksin,
+                             trksout, res, x0, params; e)
+    return oidxs, ridxs, fit
+end
+
+# Note: in the mixed case, all the remaining astrometry is added at once
+_addobservations!(od::MixedODProblem, ::Bool, args...; e = nothing) =
+    addobservations!(od, args...; e)
+
+_jtlsorbit(od::OpticalODProblem, variables, oidxs, ridxs, trksin, bwd, fwd, res,
+           fit, qs, Qs) = LeastSquaresOrbit(
+    od.dynamics, variables, od.optical[oidxs], copy(trksin), nothing,
+    CustomWeights(od.weights, oidxs), bwd, fwd, res[oidxs], nothing, fit, qs, Qs
+)
+
+_jtlsorbit(od::MixedODProblem, variables, oidxs, ridxs, trksin, bwd, fwd, res,
+           fit, qs, Qs) = LeastSquaresOrbit(
+    od.dynamics, variables, od.optical[oidxs], copy(trksin), od.radar[ridxs],
+    CustomWeights(od.weights, oidxs), bwd, fwd, res[1][oidxs], res[2][ridxs],
+    fit, qs, Qs
+)
 
 """
     jtls(od, orbit, params [, mode::Bool]; kwargs...)
 
 Given an orbit determination problem `od`, return a `LeastSquaresOrbit`
 computed via the Jet Transport Least Squares method, starting from a
-preliminary `orbit`. For a list of parameters, see the `Least Squares`
-section of [`Parameters`](@ref).
+preliminary `orbit`. For a list of parameters, see the `Least Squares`,
+`Jet Transport Least Squares` and `Outlier Rejection` sections of
+[`Parameters`](@ref).
 
 The `mode` optional argument determines how many tracklets are added
 to the fit per iteration, either as much as possible (`true`, default)
-or one (`false`).
+or one (`false`). Radar astrometry, if any, is always added as much as
+possible.
+
+# Algorithm
+
+Each iteration expands the residuals around the current initial condition,
+fits them via [`tryls`](@ref), incrementally adds the remaining astrometry
+and, if `outrej`, rejects / recovers outliers. The least squares solution
+becomes the next initial condition (expansion point). A new expansion point
+is accepted only if the true (i.e. non polynomial) target function of the
+previous fit does not increase there; otherwise, the step is halved up to
+`jtlsbacktrack` times. The iterations converge when an iteration neither
+adds astrometry nor changes the outlier flags, and the Mahalanobis distance
+between the expansion point and the least squares solution is below
+`jtlsMtol`.
+
+If the iterations do not converge, the last iterate with a positive-definite
+covariance matrix is returned; if there is none, a zero orbit is returned.
 
 # Keyword arguments
 
 - `buffer::Union{Nothing, JTLSBuffer}`: pre-allocated memory (default: `nothing`).
 """
 function jtls(
-        od::OpticalODProblem{D, T, O}, orbit::AbstractOrbit,
+        od::AbstractODProblem{D, T}, orbit::AbstractOrbit,
         params::Parameters{T}, mode::Bool = true;
         buffer::Union{Nothing, AbstractJTLSBuffer{D, T}} = nothing
-    ) where {D, T <: Real, O <: AbstractOpticalVector{T}}
+    ) where {D, T <: Real}
     # Set jet transport variables
     Ndof = dof(od)
     Npar = numvars(Val(od.dynamics), params)
@@ -358,9 +494,9 @@ function jtls(
     # Unpack
     Qtol, Mtol = params.lsQtol, params.lsMtol
     covtype, covrtol = params.covtype, params.covrtol
-    @unpack jtlsorder, jtlsiter, outrej, jtlsmask, lspenalty, eph_su,
+    @unpack jtlsiter, jtlsMtol, jtlsbacktrack, outrej, lspenalty, eph_su,
             χ2_rec, χ2_rej, fudge, max_per = params
-    @unpack orbits, res, Qs, q00s, outs, prbuffer, lscache, orcache = buffer
+    @unpack orbits, res, Qs, q00s, prbuffer, lscache, orcache = buffer
     # Reference epoch [Julian days TDB]
     jd0 = meanepoch(od) + PE.J2000
     # Jet transport initial condition
@@ -370,52 +506,81 @@ function jtls(
     x0 = zeros(T, Npar)
     lsmethods = _lsmethods(res, x0, 1:Npar)
     e, penalty = lspenalty > 0 ? (zero(TaylorN{T}), zero(TaylorN{T})) : (nothing, nothing)
-    # Initial subset of astrometry for orbit fit
-    trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets)
+    # Initial subsets of astrometry for orbit fit
+    trksin, trksout, oidxs, radarin, radarout, ridxs = _initialsubsets(od, orbit)
+    # Astrometry fitted at the previous iteration and its true target function
+    # at the previous expansion point
+    snap, Qtrue = JTLSSnapshot(), T(Inf)
+    # Last iterate with a positive-definite covariance matrix
+    ivalid = 0
     # Jet Transport Least Squares
     TS.evaluate!(q0, x0, view(q00s, :, 1))
     for i in 1:jtlsiter
-        # Initial conditions
-        TS.constant_term!.(q0, view(q00s, :, i))
-        # Decide whether q0 is suitable for jtls
-        if jtlsmask
-            isjtlsfit(od, q0, jd0, params) || break
+        local bwd, fwd
+        # Accept the new expansion point iff the true target function of the
+        # previous fit does not increase; otherwise, backtrack
+        accepted = false
+        for j in 0:(i == 1 ? 0 : jtlsbacktrack)
+            # Halve the step from the previous expansion point
+            if j > 0
+                q1, q2 = view(q00s, :, i-1), view(q00s, :, i)
+                @. q2 = (q1 + q2) / 2
+            end
+            # Initial conditions
+            TS.constant_term!.(q0, view(q00s, :, i))
+            # Decide whether q0 is suitable for jtls
+            _isjtlsfit(od, q0, jd0, params) || continue
+            # Propagation & residuals
+            bwd, fwd = propres!(res, od, q0, jd0, params; buffer = prbuffer)
+            _isemptyres(res) && continue
+            # Eccentricity
+            if lspenalty > 0
+                _q0_ = equatorial2ecliptic(q0 - eph_su(jd0 - PE.J2000))
+                e = eccentricity(_q0_..., μ_S, zero(T))
+            end
+            # Sufficient decrease (up to roundoff) condition
+            if i == 1 || _truetarget(T, res, snap, e, lspenalty) <=
+                    Qtrue * (1 + sqrt(eps(T)))
+                accepted = true
+                break
+            end
         end
-        # Propagation & residuals
-        bwd, fwd = propres!(res, od, q0, jd0, params; buffer = prbuffer)
-        isempty(res) && break
+        accepted || break
+        # Astrometry fitted at the beginning of the iteration
+        snap0 = JTLSSnapshot(res, oidxs, ridxs)
         # Orbit fit
-        subres = view(res, oidxs)
+        subres = _subres(res, oidxs, ridxs)
         if lspenalty > 0
-            _q0_ = equatorial2ecliptic(q0 - eph_su(jd0 - PE.J2000))
-            e = eccentricity(_q0_..., μ_S, zero(T))
             penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
         end
         fit = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol,
             covtype, covrtol)
         !issuccess(fit) && break
         # Incrementally add observations to fit
-        oidxs, fit = addoptical!(Val(mode), oidxs, fit, lscache, lsmethods,
-                                 trksin, trksout, res, x0, params; e)
+        oidxs, ridxs, fit = _addobservations!(od, mode, oidxs, ridxs, fit, lscache,
+            lsmethods, trksin, trksout, radarin, radarout, res, x0, params; e)
+        subres = _subres(res, oidxs, ridxs)
+        # Fitted astrometry and its true target function at the expansion point
+        snap = JTLSSnapshot(res, oidxs, ridxs)
+        Qtrue = _truetarget(T, res, snap, e, lspenalty)
+        # Mahalanobis distance between the expansion point and the fit
+        d = _jtlsdistance(subres, fit.x)
+        # Covariance matrix in barycentric cartesian coordinates
         fit.Γ .= project(q0[variables], fit)
         # Outlier rejection
         if outrej
             mro = view(outliers(od), oidxs)
-            outlier_rejection!(view(res, oidxs), fit.x, fit.Γ, orcache;
+            outlier_rejection!(view(_opticalres(res), oidxs), fit.x, fit.Γ, orcache;
                 mro, χ2_rec, χ2_rej, fudge, max_per)
         end
         # Update orbit
-        orbits[i] = updateorbit(LeastSquaresOrbit(
-            od.dynamics, variables, od.optical[oidxs], trksin, nothing,
-            CustomWeights(od.weights, oidxs), bwd, fwd, res[oidxs], nothing, fit,
-            q00s[variables, 1:i], Qs[1:i]
-        ), lsmethods, params)
+        orbits[i] = updateorbit(_jtlsorbit(od, variables, oidxs, ridxs, trksin,
+            bwd, fwd, res, fit, q00s[variables, 1:i], Qs[1:i]), lsmethods, params)
         Qs[i] = orbits[i].Qs[end] = nrms(orbits[i])
-        if outrej
-            outs[i] = notout(orbits[i])
-        end
-        # Convergence conditions
-        if convergenceconditions(i, Qs, outs, params)
+        _isvalidjtls(orbits[i]) && (ivalid = i)
+        # Convergence conditions: the fitted astrometry did not change and the
+        # expansion point is statistically indistinguishable from the fit
+        if snap0 == JTLSSnapshot(res, oidxs, ridxs) && d < jtlsMtol
             any(isnan, sigmas(orbits[i])) && @warn "Final covariance matrix \
                 is not positive-definite"
             return orbits[i]
@@ -423,92 +588,10 @@ function jtls(
         # Update initial condition
         TS.evaluate!(q0, fit.x, view(q00s, :, i+1))
     end
-    return zero(eltype(orbits))
-end
-
-function jtls(
-        od::MixedODProblem{D, T, O, R}, orbit::AbstractOrbit,
-        params::Parameters{T}, mode::Bool = true;
-        buffer::Union{Nothing, AbstractJTLSBuffer{D, T}} = nothing
-    ) where {D, T <: Real, O <: AbstractOpticalVector{T}, R <: AbstractRadarVector{T}}
-    # Set jet transport variables
-    Ndof = dof(od)
-    Npar = numvars(Val(od.dynamics), params)
-    set_od_order(params, Npar)
-    # Buffer
-    if isnothing(buffer)
-        buffer = JTLSBuffer(od, orbit, params)
-    end
-    # Unpack
-    Qtol, Mtol = params.lsQtol, params.lsMtol
-    covtype, covrtol = params.covtype, params.covrtol
-    @unpack jtlsorder, jtlsiter, outrej, jtlsmask, lspenalty, eph_su,
-            χ2_rec, χ2_rej, fudge, max_per = params
-    @unpack orbits, res, Qs, q00s, outs, prbuffer, lscache, orcache = buffer
-    # Reference epoch [Julian days TDB]
-    jd0 = meanepoch(od) + PE.J2000
-    # Jet transport initial condition
-    variables = fittedvariables(Ndof, params)
-    q0 = jtinitialcondition(od, orbit, jd0, params)
-    # Least squares methods
-    x0 = zeros(T, Npar)
-    lsmethods = _lsmethods(res, x0, 1:Npar)
-    e, penalty = lspenalty > 0 ? (zero(TaylorN{T}), zero(TaylorN{T})) : (nothing, nothing)
-    # Initial subset of astrometry for orbit fit
-    trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets)
-    radarin, radarout, ridxs = _initialradar(od, orbit)
-    # Jet Transport Least Squares
-    TS.evaluate!(q0, x0, view(q00s, :, 1))
-    for i in 1:jtlsiter
-        # Initial conditions
-        TS.constant_term!.(q0, view(q00s, :, i))
-        # Decide whether q0 is suitable for jtls
-        # if jtlsmask
-        #     isjtlsfit(od, q0, jd0, params) || break
-        # end
-        # Propagation & residuals
-        bwd, fwd = propres!(res, od, q0, jd0, params; buffer = prbuffer)
-        any(isempty, res) && break
-        # Orbit fit
-        subres = (view(res[1], oidxs), view(res[2], ridxs))
-        if lspenalty > 0
-            _q0_ = equatorial2ecliptic(q0 - eph_su(jd0 - PE.J2000))
-            e = eccentricity(_q0_..., μ_S, zero(T))
-            penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
-        end
-        fit = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol,
-            covtype, covrtol)
-        !issuccess(fit) && break
-        # Incrementally add observations to fit
-        oidxs, ridxs, fit = addobservations!(od, oidxs, ridxs, fit, lscache, lsmethods,
-            trksin, trksout, radarin, radarout, res, x0, params; e)
-        fit.Γ .= project(q0[variables], fit)
-        # Outlier rejection
-        if outrej
-            mro = view(outliers(od), oidxs)
-            outlier_rejection!(view(res[1], oidxs), fit.x, fit.Γ, orcache;
-                mro, χ2_rec, χ2_rej, fudge, max_per)
-        end
-        # Update orbit
-        orbits[i] = updateorbit(LeastSquaresOrbit(
-            od.dynamics, variables, od.optical[oidxs], trksin, od.radar[ridxs],
-            CustomWeights(od.weights, oidxs), bwd, fwd, res[1][oidxs], res[2][ridxs],
-            fit, q00s[variables, 1:i], Qs[1:i]
-        ), lsmethods, params)
-        Qs[i] = orbits[i].Qs[end] = nrms(orbits[i])
-        if outrej
-            outs[i] = notout(orbits[i])
-        end
-        # Convergence conditions
-        if convergenceconditions(i, Qs, outs, params)
-            any(isnan, sigmas(orbits[i])) && @warn "Final covariance matrix \
-                is not positive-definite"
-            return orbits[i]
-        end
-        # Update initial condition
-        TS.evaluate!(q0, fit.x, view(q00s, :, i+1))
-    end
-    return zero(eltype(orbits))
+    # The iterations did not converge: return the last valid iterate (if any)
+    iszero(ivalid) && return zero(eltype(orbits))
+    @debug "jtls did not converge, returning iteration $ivalid"
+    return orbits[ivalid]
 end
 
 """

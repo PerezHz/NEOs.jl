@@ -1959,3 +1959,49 @@ end
     end
 
 end
+
+@testset "Jet transport least squares convergence" begin
+    using NEOs: JTLSSnapshot, notout, _truenms, _jtlsdistance
+    using TaylorSeries: TaylorSeries
+
+    # Default parameters
+    params = Parameters()
+    @test params.jtlsMtol == 0.1
+    @test params.jtlsbacktrack == 3
+
+    T = Float64
+    x = TaylorSeries.variables!(T, "dx"; order = 2, numvars = 2)
+    U = TaylorSeries.TaylorN{T}
+    W1 = SMatrix{2, 2, T, 4}(1.0, 0.0, 0.0, 1.0)
+    W2 = SMatrix{2, 2, T, 4}(4.0, 1.0, 1.0, 2.0)
+    res = [
+        OpticalResidual{T, U}(1.0 + x[1], 2.0 + x[2], W1, 0.0, 0.0, false),
+        OpticalResidual{T, U}(-1.0 + 2x[1], 0.5 - x[2] + x[1]^2, W2, 0.0, 0.0, false),
+        OpticalResidual{T, U}(3.0 + x[2], -1.0 + 0x[1], W1, 0.0, 0.0, true),
+    ]
+    # Snapshots of the fitted astrometry
+    s = JTLSSnapshot(res, [1, 2, 3], Int[])
+    @test s.omask == [false, false, true]
+    @test isempty(s.ridxs) && isempty(s.rmask)
+    @test notout(s) == 2
+    @test s == JTLSSnapshot(res, [1, 2, 3], Int[])
+    @test s != JTLSSnapshot(res, [1, 2], Int[])
+    res2 = copy(res)
+    res2[3] = OpticalResidual{T, U}(3.0 + x[2], -1.0 + 0x[1], W1, 0.0, 0.0, false)
+    @test s != JTLSSnapshot(res2, [1, 2, 3], Int[])
+    # True (constant term) normalized mean square: (5 + 3.5) / 4
+    @test _truenms(T, res, s) ≈ 2.125
+    @test _truenms(T, res, s) ≈ TaylorSeries.constant_term(NEOs.nms(res))
+    # The outlier flags are taken from the snapshot, not from the residuals
+    @test _truenms(T, res2, s) ≈ 2.125
+    @test _truenms(T, res2, JTLSSnapshot(res2, [1, 2, 3], Int[])) ≈ (8.5 + 10.0) / 6
+    # Mahalanobis distance of the jtls step: BᵀB = diag(5, 2)
+    reslin = [
+        OpticalResidual{T, U}(1.0 + x[1], 2.0 + x[2], W1, 0.0, 0.0, false),
+        OpticalResidual{T, U}(-1.0 + 2x[1], 0.5 - x[2], W1, 0.0, 0.0, false),
+    ]
+    @test _jtlsdistance(reslin, [0.3, -0.2]) ≈ sqrt((5 * 0.09 + 2 * 0.04) / 2)
+    @test iszero(_jtlsdistance(reslin, zeros(2)))
+    @test _jtlsdistance(view(reslin, 1:2), [0.3, -0.2]) ≈ _jtlsdistance(reslin, [0.3, -0.2])
+
+end
