@@ -91,6 +91,12 @@ nongravitational accelerations model:
     preliminary orbits in `jtls` (default: `true`).
 - `jtlsproject::Bool`: whether to project the orbits onto the admissible region
     (default: `false`).
+- `jtlsMtol::T`: `jtls` converges when an iteration neither adds astrometry nor
+    changes the outlier flags, and the Mahalanobis distance between the expansion
+    point and the least squares solution is below `jtlsMtol` (default: `0.1`).
+- `jtlsbacktrack::Int`: maximum number of times the step between consecutive
+    expansion points of `jtls` is halved when the true target function of the
+    previous fit increases (default: `3`).
 
 # Outlier Rejection
 
@@ -157,6 +163,8 @@ nongravitational accelerations model:
     significance::T = 0.99
     jtlsmask::Bool = true
     jtlsproject::Bool = false
+    jtlsMtol::T = 0.1
+    jtlsbacktrack::Int = 3
     # Outlier Rejection
     outrej::Bool = false
     χ2_rec::T = 7.0
