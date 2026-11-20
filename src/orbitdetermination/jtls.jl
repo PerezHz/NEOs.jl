@@ -159,6 +159,7 @@ function addoptical!(
     ) where {T <: Real}
     @unpack lspenalty = params
     Qtol, Mtol = params.lsQtol, params.lsMtol
+    covtype, covrtol = params.covtype, params.covrtol
     penalty = lspenalty > 0 ? zero(TaylorN{T}) : nothing
     while !isempty(trksout)
         extra = opticalindices(trksout[1])
@@ -166,7 +167,8 @@ function addoptical!(
         if lspenalty > 0
             penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
         end
-        fit_new = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol)
+        fit_new = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol,
+            covtype, covrtol)
         !issuccess(fit_new) && break
         fit = fit_new
         tracklet = popfirst!(trksout)
@@ -190,6 +192,7 @@ function addoptical!(
     ) where {T <: Real}
     @unpack lspenalty = params
     Qtol, Mtol = params.lsQtol, params.lsMtol
+    covtype, covrtol = params.covtype, params.covrtol
     penalty = lspenalty > 0 ? zero(TaylorN{T}) : nothing
     if critical_value(view(res, oidxs), fit) < params.significance && !isempty(trksout)
         extra = opticalindices(trksout[1])
@@ -197,7 +200,8 @@ function addoptical!(
         if lspenalty > 0
             penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
         end
-        fit_new = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol)
+        fit_new = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol,
+            covtype, covrtol)
         !issuccess(fit_new) && return oidxs, fit
         fit = fit_new
         tracklet = popfirst!(trksout)
@@ -220,6 +224,7 @@ function addobservations!(
     ) where {T <: Real}
     @unpack lspenalty = params
     Qtol, Mtol = params.lsQtol, params.lsMtol
+    covtype, covrtol = params.covtype, params.covrtol
     penalty = lspenalty > 0 ? zero(TaylorN{T}) : nothing
     # Add optical astrometry
     while !isempty(trksout)
@@ -228,7 +233,8 @@ function addobservations!(
         if lspenalty > 0
             penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
         end
-        fit_new = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol)
+        fit_new = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol,
+            covtype, covrtol)
         !issuccess(fit_new) && break
         fit = fit_new
         tracklet = popfirst!(trksout)
@@ -245,7 +251,8 @@ function addobservations!(
         if lspenalty > 0
             penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
         end
-        fit_new = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol)
+        fit_new = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol,
+            covtype, covrtol)
         !issuccess(fit_new) && break
         fit = fit_new
         radar = popfirst!(radarout)
@@ -287,11 +294,21 @@ function updateorbit(orbit::AbstractOrbit{D, T, TaylorN{T}}, lsmethods::Tuple,
         q1 = attributable2cartesian(SVector{6, T}(attr[1], attr[2], attr[3],
                 attr[4], ρ, v_ρ)) + params.eph_ea(t0)
         # New deltas and covariance matrix
+        # Note: the covariance matrix is projected onto barycentric cartesian
+        # coordinates, consistently with the rest of `jtls`
         @. fit.x = (q1 - cte(q0)) / scalingfactor(q0)
         for method in lsmethods
-            if typeof(method) == fit.routine
-                fit.Γ .= inv(normalmatrix(method, fit.x))
-            end
+            typeof(method) == fit.routine || continue
+            Γx, covtype, curvature = lscovariance(method, fit.x;
+                covtype = params.covtype, rtol = params.covrtol)
+            Γ = covtype == :singular ? Γx : project(q0, fit.x, Γx)
+            newfit = LeastSquaresFit(fit.success, fit.x, Γ, fit.routine, covtype,
+                                     curvature)
+            orbit = LeastSquaresOrbit(
+                orbit.dynamics, orbit.variables, orbit.optical, orbit.tracklets,
+                orbit.radar, orbit.weights, orbit.bwd, orbit.fwd, orbit.ores,
+                orbit.rres, newfit, orbit.qs, orbit.Qs
+            )
         end
     end
     # Evaluate deltas
@@ -340,6 +357,7 @@ function jtls(
     end
     # Unpack
     Qtol, Mtol = params.lsQtol, params.lsMtol
+    covtype, covrtol = params.covtype, params.covrtol
     @unpack jtlsorder, jtlsiter, outrej, jtlsmask, lspenalty, eph_su,
             χ2_rec, χ2_rej, fudge, max_per = params
     @unpack orbits, res, Qs, q00s, outs, prbuffer, lscache, orcache = buffer
@@ -373,7 +391,8 @@ function jtls(
             e = eccentricity(_q0_..., μ_S, zero(T))
             penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
         end
-        fit = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol)
+        fit = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol,
+            covtype, covrtol)
         !issuccess(fit) && break
         # Incrementally add observations to fit
         oidxs, fit = addoptical!(Val(mode), oidxs, fit, lscache, lsmethods,
@@ -422,6 +441,7 @@ function jtls(
     end
     # Unpack
     Qtol, Mtol = params.lsQtol, params.lsMtol
+    covtype, covrtol = params.covtype, params.covrtol
     @unpack jtlsorder, jtlsiter, outrej, jtlsmask, lspenalty, eph_su,
             χ2_rec, χ2_rej, fudge, max_per = params
     @unpack orbits, res, Qs, q00s, outs, prbuffer, lscache, orcache = buffer
@@ -456,7 +476,8 @@ function jtls(
             e = eccentricity(_q0_..., μ_S, zero(T))
             penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
         end
-        fit = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol)
+        fit = tryls(subres, x0, lscache, lsmethods; penalty, Qtol, Mtol,
+            covtype, covrtol)
         !issuccess(fit) && break
         # Incrementally add observations to fit
         oidxs, ridxs, fit = addobservations!(od, oidxs, ridxs, fit, lscache, lsmethods,

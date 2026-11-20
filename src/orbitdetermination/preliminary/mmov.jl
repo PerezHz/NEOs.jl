@@ -27,6 +27,7 @@ function mmov(
     ) where {D, T <: Real, O <: AbstractOpticalVector{T}}
     # Unpack
     Qtol, Mtol = params.lsQtol, params.lsMtol
+    covtype, covrtol = params.covtype, params.covrtol
     @unpack eph_su, mmoviter, mmovorder, mmovmode, mmovQtol, lspenalty, mmovproject,
             significance = params
     @unpack dynamics = od
@@ -99,7 +100,8 @@ function mmov(
             e = eccentricity(_q0_..., μ_S, zero(T))
             penalty = (lspenalty / notout(res)) * eccentricitypenalty(e)
         end
-        fit = tryls(res, x0, lscache, lsmethods; penalty, Qtol, Mtol)
+        fit = tryls(res, x0, lscache, lsmethods; penalty, Qtol, Mtol,
+            covtype, covrtol)
         !issuccess(fit) && break
         x1 .= fit.x
         # Current Q
@@ -107,9 +109,8 @@ function mmov(
         Q(x1) < 0 && break
         Qs[t] = Q(x1)
         # Covariance matrix
-        nobs = 2 * notout(res)
-        C = (nobs/2) * TS.hessian(Q, x1)
-        Γ = project(q, x1, inv(C))
+        Γx, _covtype_, _ = lscovariance(res, x1; covtype, rtol = covrtol)
+        Γ = _covtype_ == :singular ? Γx : project(q, x1, Γx)
         # Update orbit
         orbits[t] = evaldeltas(MMOVOrbit(
             dynamics, variables, optical, tracklets, bwd, fwd,

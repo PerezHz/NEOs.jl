@@ -151,7 +151,7 @@ function verifyvirtualimpactor(
     # Unpack
     @unpack orbit = IM
     @unpack t, σ, σimp, ip, a, domain = VI
-    @unpack lsiter, jtlsiter, lsQtol, lsMtol = params
+    @unpack lsiter, jtlsiter, lsQtol, lsMtol, covtype, covrtol = params
     # Set jet transport variables
     Npar = numvars(orbit)
     set_od_order(T, 2, Npar)
@@ -245,7 +245,8 @@ function verifyvirtualimpactor(
             SMatrix{2, 2, T, 4}(w_b, zero(T), zero(T), w_b), zero(T), zero(T), false)
         # Least squares fit
         update!(lsmethod, res, x0, lscache.idxs)
-        fit = leastsquares!(lsmethod, lscache; Qtol = lsQtol, Mtol = lsMtol)
+        fit = leastsquares!(lsmethod, lscache; Qtol = lsQtol, Mtol = lsMtol, covtype,
+                            covrtol)
         !issuccess(fit) && break
         # Update orbit
         Qs[i] = nrms(res(x0))

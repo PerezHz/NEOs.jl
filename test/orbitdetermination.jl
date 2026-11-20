@@ -1451,8 +1451,8 @@ end
         @test issorted(orbit1.Qs, rev = true)
         @test orbit1.Qs[end] == nrms(orbit1)
         # Compatibility with JPL
-        jpl_compatibility_tests(50430314, orbit1, params, (2.0E+01, 7.6E-01, 3.4E-07,
-            1.8E-8, 1.4E-09))
+        jpl_compatibility_tests(50430314, orbit1, params, (2.0E+01, 7.6E-01, 5.0E-07,
+            1.8E-8, 2.1E-09))
         # Absolute magnitude
         H, dH = absolutemagnitude(orbit1, params)
         @test H - dH ≤ 30.4 ≤ H + dH
@@ -1555,7 +1555,7 @@ end
         @test isa(string(orbit.fit), String)
         @test orbit.fit.success
         @test maximum(sigmas(orbit)) < 1.8E-02
-        @test minimum(snr(orbit)) > 7
+        @test minimum(snr(orbit)) > 6.9
         @test chi2(orbit) < 0.91
         @test nrms(orbit) < 0.28
         # Covariance matrix
@@ -1810,5 +1810,87 @@ end
         @test isnothing(print_mpec(orbit, params))
         println()
     end
+
+end
+
+@testset "Least squares covariance" begin
+
+    using NEOs: lscovariance
+    using TaylorSeries: TaylorSeries
+
+    # Jet transport variables
+    x = TaylorSeries.variables!(Float64, "dx"; order = 2, numvars = 3)
+    x0 = zeros(3)
+    # Linear model
+    A = [1.0 2.0 0.0; 0.0 1.0 1.0; 3.0 0.0 1.0; 1.0 1.0 1.0]
+    b = [0.1, -0.2, 0.3, 0.0]
+    V = [sum(A[k, j] * x[j] for j in 1:3) + b[k] for k in 1:4]
+
+    # Linear model: the Hessian and Gauss-Newton covariance matrices coincide
+    Γ, covtype, λ = lscovariance(V, x0)
+    @test covtype == :hessian
+    @test Γ ≈ inv(A' * A)
+    @test Γ == Γ'
+    @test maximum(abs, λ) < 1E-12
+
+    # Nonlinear model: inverse of the full Hessian of (N/2) Q = (V ⋅ V) / 2
+    W = V + [0.5 * x[1]^2, 0.0, -0.3 * x[2] * x[3], 0.0]
+    H = TaylorSeries.hessian(sum(w^2 for w in W) / 2, x0)
+    Γ, covtype, λ = lscovariance(W, x0)
+    @test covtype == :hessian
+    @test Γ ≈ inv(H)
+    @test Γ == Γ'
+    @test maximum(abs, λ) > 1E-3
+    # Gauss-Newton covariance matrix (the design matrix at x0 is A)
+    Γ, covtype, _ = lscovariance(W, x0; covtype = :gaussnewton)
+    @test covtype == :gaussnewton
+    @test Γ ≈ inv(A' * A)
+    # Subset of parameters
+    Γ, covtype, _ = lscovariance(W, x0, [1, 3])
+    @test covtype == :hessian
+    @test Γ ≈ inv(H[[1, 3], [1, 3]])
+    # Penalty term: (N/2) ∇²P is added to the Hessian
+    P = 0.25 * x[1]^2
+    Γ, covtype, _ = lscovariance(W, x0, 1:3, P)
+    @test covtype == :hessian
+    @test Γ ≈ inv(H + (length(W) / 2) * TaylorSeries.hessian(P, x0))
+
+    # Indefinite Hessian
+    Z = V + [-200.0 * x[1]^2, 0.0, 0.0, 0.0]
+    Γ, covtype, λ = lscovariance(Z, x0; covtype = :hessian)
+    @test covtype == :indefinite
+    @test all(isnan, Γ)
+    @test minimum(λ) < -1
+    Γ, covtype, _ = lscovariance(Z, x0)
+    @test covtype == :gaussnewton
+    @test Γ ≈ inv(A' * A)
+
+    # Ill-conditioned design matrix: the first residual has a much larger weight,
+    # so in the limit it becomes a constraint aᵀx = const, with a = A[1, :], and
+    # Γ → Γ₀ - Γ₀ a (aᵀ Γ₀ a)⁻¹ aᵀ Γ₀, where Γ₀ is the covariance matrix of
+    # the remaining residuals. Note that the condition number of Γ is the square
+    # of that of the design matrix (≈ 1E18 > 1 / eps), so its smallest eigenvalue
+    # (≈ 1E-18) is lost to roundoff and Γ is only positive semi-definite in
+    # floating point arithmetic; on the other hand, inverting the normal matrix
+    # directly gives meaningless results, e.g. negative variances
+    Y = copy(V)
+    Y[1] = 1E9 * Y[1]
+    Γ, covtype, λ = lscovariance(Y, x0)
+    @test covtype == :hessian
+    @test maximum(abs, λ) < 1E-6
+    a = A[1, :]
+    Γ₀ = inv(A[2:end, :]' * A[2:end, :])
+    @test Γ ≈ Γ₀ - (Γ₀ * a) * (Γ₀ * a)' / dot(a, Γ₀, a)
+    @test all(>(0), diag(Γ))
+    @test minimum(eigvals(Symmetric(Γ))) > -1E-14 * opnorm(Γ)
+
+    # Rank deficient design matrix
+    R = [x[1] + x[2], x[1] + x[2] + 0.1, 2 * (x[1] + x[2]), x[3]]
+    Γ, covtype, λ = lscovariance(R, x0)
+    @test covtype == :singular
+    @test all(isnan, Γ) && all(isnan, λ)
+
+    # Invalid covariance type
+    @test_throws ArgumentError lscovariance(V, x0; covtype = :foo)
 
 end
