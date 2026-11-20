@@ -770,7 +770,7 @@ end
         @test isapprox(Γ, Γ')
         # Convergence history
         @test size(orbit1.qs, 1) == 6
-        @test size(orbit1.qs, 2) == length(orbit1.Qs) <= 5
+        @test size(orbit1.qs, 2) == length(orbit1.Qs) <= 9
         @test issorted(orbit1.Qs, rev = true)
         @test orbit1.Qs[end] == nrms(orbit1)
         # Compatibility with JPL
@@ -936,7 +936,7 @@ end
         @test isa(string(orbit.fit), String)
         @test orbit.fit.success
         @test maximum(sigmas(orbit)) < 1.6E-03
-        @test minimum(snr(orbit)) > 17.3
+        @test minimum(snr(orbit)) > 17.1
         @test chi2(orbit) < 2.45
         @test nrms(orbit) < 0.32
         # Covariance matrix
@@ -946,7 +946,7 @@ end
         @test isapprox(Γ, Γ')
         # Convergence history
         @test size(orbit.qs, 1) == 6
-        @test size(orbit.qs, 2) == length(orbit.Qs) <= 11
+        @test size(orbit.qs, 2) == length(orbit.Qs) <= 17
         # @test issorted(orbit.Qs, rev = true)
         @test orbit.Qs[end] == nrms(orbit)
         # Compatibility with JPL
@@ -1565,7 +1565,7 @@ end
         @test isapprox(Γ, Γ')
         # Convergence history
         @test size(orbit.qs, 1) == 6
-        @test size(orbit.qs, 2) == length(orbit.Qs) <= 6
+        @test size(orbit.qs, 2) == length(orbit.Qs) <= 7
         # @test issorted(orbit.Qs, rev = true)
         @test orbit.Qs[end] == nrms(orbit)
         # Compatibility with JPL
@@ -1579,7 +1579,7 @@ end
         # Diameter
         Da, Db = minmax(diameter(H, 0.05), diameter(H, 0.25))
         Dc = diameter(orbit, params)
-        @test 558.7 < Da < Dc < Db < 1250.1
+        @test 558.6 < Da < Dc < Db < 1249.3
         # Mass
         Ma, Mb = minmax(mass(2_600, Da), mass(2_600, Db))
         Mc = mass(orbit, params)
@@ -1892,5 +1892,70 @@ end
 
     # Invalid covariance type
     @test_throws ArgumentError lscovariance(V, x0; covtype = :foo)
+
+end
+
+@testset "Safeguarded least squares steps" begin
+
+    using NEOs: trsubproblem, lsstep, isrejected, normalmatrix, Newton,
+          LevenbergMarquardt, OpticalResidual
+    using TaylorSeries: TaylorSeries
+
+    # Trust region subproblem
+    # Positive definite Hessian, Newton step inside the trust region
+    H = [2.0 0.0; 0.0 4.0]
+    g = [-2.0, -4.0]
+    @test trsubproblem(H, g, 10.0) ≈ [1.0, 1.0]
+    @test trsubproblem(H, g, Inf) ≈ [1.0, 1.0]
+    # Positive definite Hessian, Newton step outside the trust region
+    p = trsubproblem(H, g, 0.5)
+    @test norm(p) ≈ 0.5
+    @test dot(g, p) < 0
+    m(p) = dot(g, p) + dot(p, H, p) / 2
+    @test m(p) ≤ m(0.5 * [1.0, 1.0] / sqrt(2))
+    # Indefinite Hessian
+    H = [-1.0 0.0; 0.0 2.0]
+    g = [1.0, 1.0]
+    p = trsubproblem(H, g, 1.0)
+    @test norm(p) ≈ 1.0
+    @test m(p) < 0
+    @test all(θ -> m(p) ≤ m([cos(θ), sin(θ)]) + 1E-10, range(0, 2π, 721))
+    # Hard case: no gradient component along the negative curvature direction
+    g = [0.0, 1.0]
+    p = trsubproblem(H, g, 2.0)
+    @test norm(p) ≈ 2.0
+    @test m(p) < m([0.0, -0.5])
+    # Saddle point: move along the negative curvature direction
+    p = trsubproblem(H, [0.0, 0.0], 1.0)
+    @test norm(p) ≈ 1.0 && abs(p[1]) ≈ 1.0
+
+    # Newton and Levenberg-Marquardt steps with an indefinite Hessian
+    x = TaylorSeries.variables!(Float64, "dx"; order = 2, numvars = 2)
+    x0 = zeros(2)
+    W = SMatrix{2, 2, Float64, 4}(1.0, 0.0, 0.0, 1.0)
+    res = [OpticalResidual{Float64, TaylorSeries.TaylorN{Float64}}(
+        3.0 + x[1] - 0.25 * x[1]^2, 0.5 + x[2], W, 0.0, 0.0, false)]
+    Q = NEOs.nms(res)
+    # The Hessian is indefinite, so the classical Newton step goes to a saddle point
+    # where the target function increases
+    H = TaylorSeries.hessian(Q, x0)
+    @test H[1, 1] < 0
+    ΔxN = -H \ TaylorSeries.gradient(Q)(x0)
+    @test Q(x0 + ΔxN) > Q(x0)
+    for method in (Newton, LevenbergMarquardt)
+        ls = method(res, x0)
+        @test normalmatrix(ls, x0) ≈ [1.0 0.0; 0.0 1.0]
+        # Rejected steps shrink the trust region (increase the damping factor)
+        # until the target function decreases
+        Δx, flag = lsstep(ls, x0)
+        k = 1
+        while isrejected(ls, Δx) && k < 20
+            Δx, flag = lsstep(ls, x0)
+            k += 1
+        end
+        @test flag
+        @test !isrejected(ls, Δx)
+        @test 0 < Q(x0 + Δx) < Q(x0)
+    end
 
 end

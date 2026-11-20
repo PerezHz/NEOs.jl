@@ -51,6 +51,12 @@ Every least squares `method`:
 - defines `getid`, `lsstep`, `normalmatrix` and `update`,
 - has the fields `V::Vector{TaylorN{T}}` (normalized residuals) and `P::TaylorN{T}`
     (penalty term), used to compute the covariance matrix (see [`lscovariance`](@ref)).
+
+`lsstep(method, x)` returns a step `Δx` and a flag that is `false` if the step could
+not be computed; methods that may reject steps (i.e. return a null step that should
+not be considered for convergence) must also override `isrejected(method, Δx)`.
+`normalmatrix(method, x)` returns the Gauss-Newton normal matrix, which defines the
+Mahalanobis distance used in the convergence test of [`leastsquares!`](@ref).
 """
 abstract type AbstractLeastSquaresMethod{T} <: AbstractLeastSquares{T} end
 
@@ -158,6 +164,95 @@ function leastsquares(
     return fit
 end
 
+# Square-root factor R of the Gauss-Newton normal matrix BᵀB = RᵀR at x, where B is the
+# design matrix of the normalized residuals V with respect to x[idxs]. R = Σ Vᵀ is
+# computed from the singular value decomposition B = U Σ Vᵀ; singular values below
+# rtol times the largest one are raised to that threshold, so R is always invertible
+function gnfactor(V::AbstractVector{TaylorN{T}}, x::AbstractVector{T},
+                  idxs::AbstractVector{Int}; rtol::Real = 1E-12) where {T <: Real}
+    n, N = length(idxs), length(V)
+    B = zeros(T, max(N, n), n)
+    for (k, v) in enumerate(V), (j, l) in enumerate(idxs)
+        B[k, j] = TS.differentiate(v, l)(x)
+    end
+    F = svd(B)
+    s = F.S
+    smax = maximum(s; init = zero(T))
+    s = iszero(smax) ? ones(T, n) : max.(s, rtol * smax)
+    return Diagonal(s) * F.Vt
+end
+
+# Gradient and full Hessian of the target function Q in the whitened parameters
+# y = R x, scaled by N/2 so that the Gauss-Newton part of the whitened Hessian is
+# the identity
+function whitenedmodel(dQ::AbstractVector{T}, d2Q::AbstractMatrix{T},
+                       Rinv::AbstractMatrix{T}, nobs::Int) where {T <: Real}
+    g̃ = (nobs / 2) * (Rinv' * dQ)
+    H̃ = (nobs / 2) * (Rinv' * d2Q * Rinv)
+    return g̃, (H̃ + H̃') / 2
+end
+
+"""
+    trsubproblem(H̃, g̃, Δ)
+    trsubproblem(E::Eigen, g̃, Δ)
+
+Return the step `p` that minimizes the quadratic model `m(p) = g̃ᵀ p + pᵀ H̃ p / 2`
+subject to `‖p‖ ≤ Δ`, where `H̃` is a symmetric (possibly indefinite) matrix with
+eigen decomposition `E`. If `H̃` is positive definite and the Newton step `-H̃⁻¹ g̃`
+lies inside the trust region, return the Newton step; otherwise, return
+`p(μ) = -(H̃ + μ I)⁻¹ g̃` with `μ ≥ max(0, -λ_min(H̃))` such that `‖p(μ)‖ = Δ`,
+including the so-called hard case.
+
+!!! reference
+    See section 4.3 of:
+    - https://doi.org/10.1007/978-0-387-40065-5
+"""
+trsubproblem(H̃::AbstractMatrix, g̃::AbstractVector, Δ::Real) =
+    trsubproblem(eigen(Symmetric(Matrix(H̃))), g̃, Δ)
+
+function trsubproblem(E::Eigen, g̃::AbstractVector{T}, Δ::Real) where {T <: Real}
+    λ, Ev = E.values, E.vectors
+    # Components of the gradient in the eigenbasis
+    a = Ev' * g̃
+    iszero(norm(a)) && !(λ[1] < 0) && return zeros(T, length(g̃))
+    # Norm of p(μ)
+    φ(μ) = sqrt(sum(i -> (a[i] / (λ[i] + μ))^2, eachindex(a)))
+    # Newton step
+    if λ[1] > 0 && φ(zero(T)) ≤ Δ
+        return -(Ev * (a ./ λ))
+    end
+    # Lower bound of μ
+    μlo = max(zero(T), -λ[1])
+    # Hard case: the gradient has (almost) no component along the eigenvectors of
+    # the smallest eigenvalue, so ‖p(μ)‖ < Δ for all admissible μ
+    δ = sqrt(eps(T)) * max(one(T), abs(λ[1]))
+    hard = map(l -> l + μlo ≤ δ, λ)
+    if any(hard) && all(i -> !hard[i] || abs(a[i]) ≤ δ * norm(a), eachindex(a))
+        b = [hard[i] ? zero(T) : a[i] / (λ[i] + μlo) for i in eachindex(a)]
+        if norm(b) ≤ Δ
+            p = -(Ev * b)
+            τ = sqrt(max(zero(T), Δ^2 - norm(b)^2))
+            return p + τ * Ev[:, 1]
+        end
+    end
+    # Find μ such that ‖p(μ)‖ = Δ by bisection; φ is decreasing for μ > μlo
+    lo = μlo
+    hi = μlo + norm(a) / Δ + δ
+    while φ(hi) > Δ
+        hi = 2 * hi + δ
+    end
+    for _ in 1:200
+        mid = (lo + hi) / 2
+        if φ(mid) > Δ
+            lo = mid
+        else
+            hi = mid
+        end
+        (hi - lo) ≤ eps(T) * max(one(T), hi) && break
+    end
+    return -(Ev * (a ./ (λ .+ hi)))
+end
+
 """
     Newton(res, x0 [, idxs]; kwargs...)
 
@@ -165,6 +260,15 @@ Newton method for minimizing the normalized mean square of a set of
 O-C residuals `res`, starting from initial guess `x0`. If `idxs`
 (default: `eachindex(x0)`) is given, perform the minimization
 over a subset of the parameters.
+
+Each step uses the full Hessian of the target function, computed via jet
+transport, and is globalized with a trust region in the parameters whitened
+by the Gauss-Newton normal matrix at `x0` (see [`trsubproblem`](@ref)). If the
+Hessian is positive definite and the Newton step lies inside the trust region,
+the classical Newton step is taken; otherwise, the step minimizes the quadratic
+model within the trust region, which handles indefinite Hessians (e.g. far from
+the minimum). Steps that do not decrease the target function are rejected and
+the trust region is shrunk.
 
 See also [`leastsquares`](@ref).
 
@@ -176,10 +280,13 @@ See also [`leastsquares`](@ref).
 !!! reference
     See sections 5.2 and 5.3 of:
     - https://doi.org/10.1017/CBO9781139175371
+    See chapter 4 of:
+    - https://doi.org/10.1007/978-0-387-40065-5
 """
 mutable struct Newton{T} <: AbstractLeastSquaresMethod{T}
     nobs::Int
     npar::Int
+    idxs::Vector{Int}
     Q::TaylorN{T}
     GQ::Vector{TaylorN{T}}
     HQ::Matrix{TaylorN{T}}
@@ -187,10 +294,15 @@ mutable struct Newton{T} <: AbstractLeastSquaresMethod{T}
     d2Q::Matrix{T}
     V::Vector{TaylorN{T}}
     P::TaylorN{T}
+    R::Matrix{T}
+    Rinv::Matrix{T}
+    Δ::T
+    rejected::Bool
 end
 
 getid(::Newton) = "Newton"
 targetfunction(x::Newton) = x.Q
+isrejected(ls::Newton, Δx) = ls.rejected
 
 function Newton(
         res::AbstractResidualSet{T, TaylorN{T}},
@@ -217,38 +329,64 @@ function Newton(
     # Evaluate gradient and hessian
     dQ = evaluate(GQ, x0)
     d2Q = evaluate(HQ, x0)
-
     # Normalized residuals and penalty term
     V = normalized_residuals(res)
     P = isnothing(penalty) ? zero(Q) : penalty
+    # Square-root factor of the Gauss-Newton normal matrix
+    R = gnfactor(V, x0, idxs)
+    Rinv = inv(R)
 
-    return Newton{T}(nobs, npar, Q, GQ, HQ, dQ, d2Q, V, P)
+    return Newton{T}(nobs, npar, collect(idxs), Q, GQ, HQ, dQ, d2Q, V, P, R, Rinv,
+                     T(Inf), false)
 end
 
-function lsstep(ls::Newton, x::AbstractVector)
+function lsstep(ls::Newton{T}, x::AbstractVector) where {T <: Real}
     # Unpack
-    @unpack GQ, dQ, HQ, d2Q, nobs, npar = ls
+    @unpack GQ, dQ, HQ, d2Q, nobs, idxs, Q, Rinv = ls
     # Evaluate gradient and hessian
     evaluate!(GQ, x, dQ)
     evaluate!(HQ, x, d2Q)
-    # Invert hessian
-    lud2Q = lu!(d2Q; check = false)
-    !issuccess(lud2Q) && return empty(x), false
-    invd2Q = inv!(lud2Q)
-    # Newton update rule
-    Δx = -invd2Q * dQ
-    # Normal matrix
-    C = (nobs/2) * d2Q
-    # Squared Mahalanobis distance
-    M = dot(Δx, C, Δx) / npar
-    return Δx, M > 0
+    # Whitened gradient and Hessian
+    g̃, H̃ = whitenedmodel(dQ, d2Q, Rinv, nobs)
+    # Initial trust region radius: unbounded if the Hessian is positive definite,
+    # one Gauss-Newton sigma otherwise
+    E = eigen(Symmetric(H̃))
+    if !isfinite(ls.Δ) && !(E.values[1] > 0)
+        ls.Δ = one(T)
+    end
+    # Trust region step
+    p̃ = trsubproblem(E, g̃, ls.Δ)
+    Δx = Rinv * p̃
+    any(isnan, Δx) && return empty(x), false
+    # Predicted and actual reductions of the target function
+    pred = -(dot(dQ, Δx) + dot(Δx, d2Q, Δx) / 2)
+    y = collect(x)
+    y[idxs] .+= Δx
+    actual = Q(x) - Q(y)
+    # Converged: null step
+    if iszero(norm(p̃))
+        ls.rejected = false
+        return Δx, true
+    end
+    ρ = pred > 0 ? actual / pred : -one(T)
+    # Update trust region radius
+    np̃ = norm(p̃)
+    if ρ < 1 / 4
+        ls.Δ = np̃ / 4
+    elseif ρ > 3 / 4 && isfinite(ls.Δ) && np̃ ≥ 0.99 * ls.Δ
+        ls.Δ = 2 * ls.Δ
+    end
+    # Accept or reject the step; rejected steps always shrink the trust region
+    ls.rejected = !(ρ > 1E-4 && Q(y) > 0)
+    if ls.rejected
+        ls.Δ = min(ls.Δ, np̃ / 4)
+        Δx .= zero(T)
+    end
+    return Δx, true
 end
 
-function normalmatrix(ls::Newton, x::AbstractVector)
-    @unpack HQ, d2Q, nobs = ls
-    evaluate!(HQ, x, d2Q)
-    return (nobs / 2) * d2Q
-end
+# Gauss-Newton normal matrix (at the initial guess)
+normalmatrix(ls::Newton, x::AbstractVector) = ls.R' * ls.R
 
 function update!(
         ls::Newton{T}, res::AbstractResidualSet{T, TaylorN{T}},
@@ -257,6 +395,7 @@ function update!(
     ) where {T <: Real}
     # Number of observations and degrees of freedom
     ls.nobs, ls.npar = notoutobs(res), length(idxs)
+    ls.idxs = collect(idxs)
     # Mean square residual
     ls.Q = nms(res)
     if !isnothing(penalty)
@@ -277,6 +416,12 @@ function update!(
     # Evaluate gradient and hessian
     evaluate!(ls.GQ, x0, ls.dQ)
     evaluate!(ls.HQ, x0, ls.d2Q)
+    # Square-root factor of the Gauss-Newton normal matrix
+    ls.R = gnfactor(ls.V, x0, idxs)
+    ls.Rinv = inv(ls.R)
+    # Reset the trust region
+    ls.Δ = T(Inf)
+    ls.rejected = false
 
     return nothing
 end
@@ -458,6 +603,17 @@ of a set of O-C residuals `res`, starting from initial guess `x0`. If
 `idxs` (default: `eachindex(x0)`) is given, perform the minimization
 over a subset of the parameters.
 
+Each step solves `(H̃ + μ I) p̃ = -g̃`, where `g̃` and `H̃` are the gradient and full
+Hessian of the target function (computed via jet transport) in the parameters
+whitened by the Gauss-Newton normal matrix at `x0`, so the identity plays the role
+of Marquardt's diagonal scaling. The damping is `μ = λ + 2 max(0, -λ_min(H̃))`, where
+`λ` is the damping factor and `λ_min(H̃)` the smallest eigenvalue of `H̃`; hence, the
+eigenvalues of the shifted Hessian are at least `λ + |λ_min(H̃)|`, i.e. negative curvature
+directions are treated as positive ones with the same magnitude, and every step is a
+descent direction even if the Hessian is indefinite. If the Hessian is positive
+definite, this is the classical Levenberg-Marquardt step. The damping factor is
+decreased (increased) tenfold after successful (rejected) steps.
+
 See also [`leastsquares`](@ref).
 
 # Keyword arguments
@@ -468,6 +624,8 @@ See also [`leastsquares`](@ref).
 !!! reference
     See section 15.5.2 of:
     - https://numerical.recipes
+    See section 10.3 of:
+    - https://doi.org/10.1007/978-0-387-40065-5
 """
 mutable struct LevenbergMarquardt{T} <: AbstractLeastSquaresMethod{T}
     nobs::Int
@@ -481,11 +639,14 @@ mutable struct LevenbergMarquardt{T} <: AbstractLeastSquaresMethod{T}
     d2Q::Matrix{T}
     V::Vector{TaylorN{T}}
     P::TaylorN{T}
+    R::Matrix{T}
+    Rinv::Matrix{T}
+    rejected::Bool
 end
 
 getid(::LevenbergMarquardt) = "Levenberg-Marquardt"
 targetfunction(x::LevenbergMarquardt) = x.Q
-isrejected(::LevenbergMarquardt, Δx) = iszero(Δx)
+isrejected(ls::LevenbergMarquardt, Δx) = ls.rejected
 
 function LevenbergMarquardt(
         res::AbstractResidualSet{T, TaylorN{T}},
@@ -514,47 +675,51 @@ function LevenbergMarquardt(
     # Evaluate gradient and hessian
     dQ = evaluate(GQ, x0)
     d2Q = evaluate(HQ, x0)
-
     # Normalized residuals and penalty term
     V = normalized_residuals(res)
     P = isnothing(penalty) ? zero(Q) : penalty
+    # Square-root factor of the Gauss-Newton normal matrix
+    R = gnfactor(V, x0, idxs)
+    Rinv = inv(R)
 
-    return LevenbergMarquardt{T}(nobs, npar, idxs, λ, Q, GQ, HQ, dQ, d2Q, V, P)
+    return LevenbergMarquardt{T}(nobs, npar, collect(idxs), λ, Q, GQ, HQ, dQ, d2Q, V, P,
+                                 R, Rinv, false)
 end
 
-function lsstep(ls::LevenbergMarquardt, x::AbstractVector)
+function lsstep(ls::LevenbergMarquardt{T}, x::AbstractVector) where {T <: Real}
     # Unpack
-    @unpack GQ, dQ, HQ, d2Q, λ, idxs, Q = ls
+    @unpack GQ, dQ, HQ, d2Q, λ, idxs, Q, nobs, Rinv = ls
     # Evaluate gradient and hessian
     evaluate!(GQ, x, dQ)
     evaluate!(HQ, x, d2Q)
-    # Modified Hessian
-    for i in axes(d2Q, 1)
-        d2Q[i, i] +=  λ * abs(d2Q[i, i])
-    end
-    # Invert hessian
-    lud2Q = lu!(d2Q; check = false)
-    !issuccess(lud2Q) && return empty(x), false
-    invd2Q = inv!(lud2Q)
-    # Levenberg-Marquardt update rule
-    Δx = -invd2Q * dQ
-    y = deepcopy(x)
+    # Whitened gradient and Hessian
+    g̃, H̃ = whitenedmodel(dQ, d2Q, Rinv, nobs)
+    # Damping: λ plus twice the magnitude of the most negative eigenvalue, so the
+    # shifted Hessian is positive definite
+    E = eigen(Symmetric(H̃))
+    μ = λ + 2 * max(zero(T), -E.values[1])
+    # Levenberg-Marquardt step
+    p̃ = -(E.vectors * ((E.vectors' * g̃) ./ (E.values .+ μ)))
+    Δx = Rinv * p̃
+    any(isnan, Δx) && return empty(x), false
+    y = collect(x)
     y[idxs] .+= Δx
     # Update λ
     if 0 < Q(y) < Q(x)
         ls.λ /= 10
+        ls.rejected = false
+    elseif iszero(norm(p̃))
+        ls.rejected = false
     else
         ls.λ *= 10
-        Δx .= zero(eltype(x))
+        ls.rejected = true
+        Δx .= zero(T)
     end
     return Δx, true
 end
 
-function normalmatrix(ls::LevenbergMarquardt, x::AbstractVector)
-    @unpack HQ, d2Q, nobs = ls
-    evaluate!(HQ, x, d2Q)
-    return (nobs / 2) * d2Q
-end
+# Gauss-Newton normal matrix (at the initial guess)
+normalmatrix(ls::LevenbergMarquardt, x::AbstractVector) = ls.R' * ls.R
 
 function update!(
         ls::LevenbergMarquardt{T}, res::AbstractResidualSet{T, TaylorN{T}},
@@ -563,6 +728,7 @@ function update!(
     ) where {T <: Real}
     # Number of observations and degrees of freedom
     ls.nobs, ls.npar = notoutobs(res), length(idxs)
+    ls.idxs = collect(idxs)
     # Damping factor
     ls.λ = T(0.001)
     # Mean square residual
@@ -585,6 +751,10 @@ function update!(
     # Evaluate gradient and hessian
     evaluate!(ls.GQ, x0, ls.dQ)
     evaluate!(ls.HQ, x0, ls.d2Q)
+    # Square-root factor of the Gauss-Newton normal matrix
+    ls.R = gnfactor(ls.V, x0, idxs)
+    ls.Rinv = inv(ls.R)
+    ls.rejected = false
 
     return nothing
 end
