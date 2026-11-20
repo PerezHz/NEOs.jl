@@ -197,13 +197,11 @@ function gaussmethod(od::OpticalODProblem{D, T, O}, params::Parameters{T}) where
             # Propagation and residuals
             bwd, fwd, res = propres(od, q0, jd0, params)
             isempty(res) && continue
-            # Current Q
-            Q = nms(res)
             # Covariance matrix
             x0 = zeros(T, 6)
-            nobs = 2 * notout(res)
-            C = (nobs/2) * TS.hessian(Q)
-            Γ = project(q0, x0, inv(C))
+            Γx, covtype, _ = lscovariance(res, x0; covtype = params.covtype,
+                                          rtol = params.covrtol)
+            Γ = covtype == :singular ? Γx : project(q0, x0, Γx)
             # Update orbit
             push!(orbits,
                 evaldeltas(GaussOrbit(

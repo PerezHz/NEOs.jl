@@ -77,6 +77,13 @@ which replaces the parameters above whenever the orbit is evaluated or propagate
 - `lsiter::Int`: maximum number of iterations for `leastsquares` (default: `10`).
 - `lsQtol::T`: target function absolute tolerance (default: `1E-3`).
 - `lsMtol::T`: Mahalanobis distance tolerance (default: `1E-3`).
+- `covtype::Symbol`: covariance matrix of least squares fits: `:hessian` (inverse of the
+    full Hessian), `:gaussnewton` (inverse of the Gauss-Newton normal matrix) or `:auto`
+    (`:hessian` if the full Hessian is positive definite, `:gaussnewton` otherwise)
+    (default: `:auto`). See [`lscovariance`](@ref).
+- `covrtol::T`: relative tolerance for the singular values of the design matrix and
+    threshold for the eigenvalues of the whitened Hessian in [`lscovariance`](@ref)
+    (default: `1E-12`).
 
 # Jet Transport Least Squares
 
@@ -145,6 +152,8 @@ which replaces the parameters above whenever the orbit is evaluated or propagate
     lsiter::Int = 10
     lsQtol::T = 1E-3
     lsMtol::T = 1E-3
+    covtype::Symbol = :auto
+    covrtol::T = 1E-12
     # Jet Transport Least Squares
     jtlsiter::Int = 5
     jtlsorder::Int = 2

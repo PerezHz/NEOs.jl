@@ -48,7 +48,9 @@ Supertype for the least squares methods interface.
 Every least squares `method`:
 - is a mutable subtype of `AbstractLeastSquaresMethod{T}`,
 - has a `method(res, x0 [, idxs])` constructor,
-- defines `getid`, `lsstep`, `normalmatrix` and `update`.
+- defines `getid`, `lsstep`, `normalmatrix` and `update`,
+- has the fields `V::Vector{TaylorN{T}}` (normalized residuals) and `P::TaylorN{T}`
+    (penalty term), used to compute the covariance matrix (see [`lscovariance`](@ref)).
 """
 abstract type AbstractLeastSquaresMethod{T} <: AbstractLeastSquares{T} end
 
@@ -64,9 +66,15 @@ containers in `cache` to save intermediate results.
 
 - `Qtol::Real`: target function absolute tolerance (default: `1E-3`).
 - `Mtol::Real`: Mahalanobis distance tolerance (default: `1E-3`).
+- `covtype::Symbol`: type of covariance matrix (default: `:auto`).
+- `covrtol::Real`: relative tolerance for the covariance matrix (default: `1E-12`).
+- `covariance::Bool`: whether to compute the covariance matrix (default: `true`).
+
+See also [`lscovariance`](@ref).
 """
 function leastsquares!(ls::AbstractLeastSquaresMethod{T}, cache::LeastSquaresCache{T};
-                       Qtol::T = 1E-3, Mtol::T = 1E-3) where {T <: Real}
+                       Qtol::T = 1E-3, Mtol::T = 1E-3, covtype::Symbol = :auto,
+                       covrtol::Real = 1E-12, covariance::Bool = true) where {T <: Real}
     # Allocate memory for least squares fit
     fit = LeastSquaresFit(T, typeof(ls))
     # Unfold
@@ -98,14 +106,15 @@ function leastsquares!(ls::AbstractLeastSquaresMethod{T}, cache::LeastSquaresCac
     end
     # Choose best iteration
     i = argmin(Qs)
-    # Normal matrix
-    C = normalmatrix(ls, xs[:, i])
+    # Skip the covariance matrix
+    if !covariance
+        return LeastSquaresFit(true, xs[:, i], Matrix{T}(undef, 0, 0), typeof(ls), :none,
+                               Vector{T}(undef, 0))
+    end
     # Covariance matrix
-    # TO DO: use pinv for badly conditioned normal matrices
-    luC = lu!(C; check = false)
-    if issuccess(luC)
-        Γ = inv!(luC)
-        fit = LeastSquaresFit(true, xs[:, i], Γ, typeof(ls))
+    Γ, kind, curvature = lscovariance(ls, xs[:, i], idxs; covtype, rtol = covrtol)
+    if kind != :singular
+        fit = LeastSquaresFit(true, xs[:, i], Γ, typeof(ls), kind, curvature)
     end
     return fit
 end
@@ -125,6 +134,10 @@ subset of the parameters.
 - `maxiter::Int`: maximum number of iterations (default: `25`).
 - `Qtol::Real`: target function absolute tolerance (default: `1E-3`).
 - `Mtol::Real`: Mahalanobis distance tolerance (default: `1E-3`).
+- `covtype::Symbol`: type of covariance matrix (default: `:auto`).
+- `covrtol::Real`: relative tolerance for the covariance matrix (default: `1E-12`).
+
+See also [`lscovariance`](@ref).
 """
 function leastsquares(
         method::Type{<:AbstractLeastSquaresMethod{T}},
@@ -132,7 +145,8 @@ function leastsquares(
         x0::AbstractVector{T},
         idxs::AbstractVector{Int} = eachindex(x0);
         penalty::Union{Nothing, TaylorN{T}} = nothing,
-        maxiter::Int = 25, Qtol::T = 1E-3, Mtol::T = 1E-3
+        maxiter::Int = 25, Qtol::T = 1E-3, Mtol::T = 1E-3,
+        covtype::Symbol = :auto, covrtol::Real = 1E-12
     ) where {T <: Real}
     # Consistency checks
     @assert length(idxs) ≤ length(x0) == get_numvars()
@@ -140,7 +154,7 @@ function leastsquares(
     ls = method(res, x0, idxs; penalty)
     cache = LeastSquaresCache(x0, idxs, maxiter)
     # Main loop
-    fit = leastsquares!(ls, cache; Qtol, Mtol)
+    fit = leastsquares!(ls, cache; Qtol, Mtol, covtype, covrtol)
     return fit
 end
 
@@ -171,6 +185,8 @@ mutable struct Newton{T} <: AbstractLeastSquaresMethod{T}
     HQ::Matrix{TaylorN{T}}
     dQ::Vector{T}
     d2Q::Matrix{T}
+    V::Vector{TaylorN{T}}
+    P::TaylorN{T}
 end
 
 getid(::Newton) = "Newton"
@@ -202,7 +218,11 @@ function Newton(
     dQ = evaluate(GQ, x0)
     d2Q = evaluate(HQ, x0)
 
-    return Newton{T}(nobs, npar, Q, GQ, HQ, dQ, d2Q)
+    # Normalized residuals and penalty term
+    V = normalized_residuals(res)
+    P = isnothing(penalty) ? zero(Q) : penalty
+
+    return Newton{T}(nobs, npar, Q, GQ, HQ, dQ, d2Q, V, P)
 end
 
 function lsstep(ls::Newton, x::AbstractVector)
@@ -242,6 +262,9 @@ function update!(
     if !isnothing(penalty)
         ls.Q += penalty
     end
+    # Normalized residuals and penalty term
+    ls.V = normalized_residuals(res)
+    ls.P = isnothing(penalty) ? zero(ls.Q) : penalty
     # Gradient and Hessian
     TS.zero!.(ls.GQ)
     TS.zero!.(ls.HQ)
@@ -285,6 +308,8 @@ mutable struct DifferentialCorrections{T} <: AbstractLeastSquaresMethod{T}
     C::Matrix{TaylorN{T}}
     Dx::Vector{T}
     Cx::Matrix{T}
+    V::Vector{TaylorN{T}}
+    P::TaylorN{T}
 end
 
 getid(::DifferentialCorrections) = "Differential Corrections"
@@ -303,15 +328,17 @@ function DifferentialCorrections(
     if !isnothing(penalty)
         Q += penalty
     end
-    # D matrix and normal matrix C
-    D, C, _, _ = DCVB(res, idxs)
+    # D matrix, normal matrix C and normalized residuals V
+    D, C, V, _ = DCVB(res, idxs)
     # Deprecated term
     # C -> C + ξTH(res, V, B, idxs)
     # Evaluate D and C matrices
     Dx = evaluate(D, x0)
     Cx = evaluate(C, x0)
+    # Penalty term
+    P = isnothing(penalty) ? zero(Q) : penalty
 
-    return DifferentialCorrections{T}(nobs, npar, Q, D, C, Dx, Cx)
+    return DifferentialCorrections{T}(nobs, npar, Q, D, C, Dx, Cx, V, P)
 end
 
 function lsstep(ls::DifferentialCorrections, x::AbstractVector)
@@ -349,8 +376,10 @@ function update!(
     if !isnothing(penalty)
         ls.Q += penalty
     end
-    # D matrix and normal matrix C
-    ls.D, ls.C, _, _ = DCVB(res, idxs)
+    # D matrix, normal matrix C and normalized residuals V
+    ls.D, ls.C, ls.V, _ = DCVB(res, idxs)
+    # Penalty term
+    ls.P = isnothing(penalty) ? zero(ls.Q) : penalty
     # Deprecated term
     # C -> C + ξTH(res, V, B, idxs)
     # Evaluate D and C matrices
@@ -450,6 +479,8 @@ mutable struct LevenbergMarquardt{T} <: AbstractLeastSquaresMethod{T}
     HQ::Matrix{TaylorN{T}}
     dQ::Vector{T}
     d2Q::Matrix{T}
+    V::Vector{TaylorN{T}}
+    P::TaylorN{T}
 end
 
 getid(::LevenbergMarquardt) = "Levenberg-Marquardt"
@@ -484,7 +515,11 @@ function LevenbergMarquardt(
     dQ = evaluate(GQ, x0)
     d2Q = evaluate(HQ, x0)
 
-    return LevenbergMarquardt{T}(nobs, npar, idxs, λ, Q, GQ, HQ, dQ, d2Q)
+    # Normalized residuals and penalty term
+    V = normalized_residuals(res)
+    P = isnothing(penalty) ? zero(Q) : penalty
+
+    return LevenbergMarquardt{T}(nobs, npar, idxs, λ, Q, GQ, HQ, dQ, d2Q, V, P)
 end
 
 function lsstep(ls::LevenbergMarquardt, x::AbstractVector)
@@ -535,6 +570,9 @@ function update!(
     if !isnothing(penalty)
         ls.Q += penalty
     end
+    # Normalized residuals and penalty term
+    ls.V = normalized_residuals(res)
+    ls.P = isnothing(penalty) ? zero(ls.Q) : penalty
     # Gradient and Hessian
     TS.zero!.(ls.GQ)
     TS.zero!.(ls.HQ)
@@ -580,10 +618,23 @@ function _tryls(fit, res, x0, cache, methods::Tuple; penalty, kwargs...)
 end
 
 # Main entry point
+# Note: the covariance matrix is computed only once, for the best fit
 function tryls(res::AbstractResidualSet, x0::AbstractVector,
-               cache::LeastSquaresCache, methods::Tuple; kwargs...)
-    fit = zero(LeastSquaresFit{eltype(x0)})
-    return _tryls(fit, res, x0, cache, methods; kwargs...)
+               cache::LeastSquaresCache, methods::Tuple; covtype::Symbol = :auto,
+               covrtol::Real = 1E-12, kwargs...)
+    T = eltype(x0)
+    fit = zero(LeastSquaresFit{T})
+    fit = _tryls(fit, res, x0, cache, methods; covariance = false, kwargs...)
+    !issuccess(fit) && return fit
+    # Covariance matrix of the best fit
+    for method in methods
+        typeof(method) == fit.routine || continue
+        Γ, kind, curvature = lscovariance(method, fit.x, cache.idxs; covtype,
+                                          rtol = covrtol)
+        kind == :singular && return LeastSquaresFit(T, fit.routine)
+        return LeastSquaresFit(true, fit.x, Γ, fit.routine, kind, curvature)
+    end
+    return LeastSquaresFit(T, fit.routine)
 end
 
 """
@@ -604,6 +655,10 @@ See also [`LeastSquaresCache`](@ref), [`AbstractLeastSquaresMethod`](@ref),
 - `maxiter::Int`: maximum number of iterations (default: `25`).
 - `Qtol::Real`: target function absolute tolerance (default: `1E-3`).
 - `Mtol::Real`: Mahalanobis distance tolerance (default: `1E-3`).
+- `covtype::Symbol`: type of covariance matrix (default: `:auto`).
+- `covrtol::Real`: relative tolerance for the covariance matrix (default: `1E-12`).
+
+See also [`lscovariance`](@ref).
 """
 function tryls(
         res::AbstractResidualSet{T, TaylorN{T}},
@@ -611,8 +666,9 @@ function tryls(
         idxs::AbstractVector{Int} = eachindex(x0);
         penalty::Union{Nothing, TaylorN{T}} = nothing,
         maxiter::Int = 25, Qtol::T = 1E-3, Mtol::T = 1E-3,
+        covtype::Symbol = :auto, covrtol::Real = 1E-12
     ) where {T <: Real}
     cache = LeastSquaresCache(x0, idxs, maxiter)
     methods = _lsmethods(res, x0, idxs; penalty)
-    return tryls(res, x0, cache, methods; penalty, Qtol, Mtol)
+    return tryls(res, x0, cache, methods; penalty, Qtol, Mtol, covtype, covrtol)
 end

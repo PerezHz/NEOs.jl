@@ -9,21 +9,30 @@ A least squares fit.
 - `x::Vector{T}`: deltas that minimize the objective function.
 - `Γ::Matrix{T}`: covariance matrix.
 - `routine::Type{<:AbstractLeastSquaresMethod}`: minimization routine.
+- `covtype::Symbol`: type of covariance matrix, i.e. one of `:hessian`, `:gaussnewton`,
+    `:indefinite`, `:singular` or `:none` (not computed).
+- `curvature::Vector{T}`: curvature eigenvalues.
+
+See also [`lscovariance`](@ref).
 """
 @auto_hash_equals struct LeastSquaresFit{T} <: AbstractLeastSquares{T}
     success::Bool
     x::Vector{T}
     Γ::Matrix{T}
     routine::Type{<:AbstractLeastSquaresMethod}
+    covtype::Symbol
+    curvature::Vector{T}
 end
 
 # Outer constructor
 LeastSquaresFit(::Type{T}, method::Type{<:AbstractLeastSquaresMethod}) where {T <: Real} =
-    LeastSquaresFit(false, Vector{T}(undef, 0), Matrix{T}(undef, 0, 0), method)
+    LeastSquaresFit(false, Vector{T}(undef, 0), Matrix{T}(undef, 0, 0), method, :none,
+                    Vector{T}(undef, 0))
 
 # Definition of zero LeastSquaresFit{T}
 zero(::Type{LeastSquaresFit{T}}) where {T <: Real} = LeastSquaresFit(false,
-    Vector{T}(undef, 0), Matrix{T}(undef, 0, 0), AbstractLeastSquaresMethod)
+    Vector{T}(undef, 0), Matrix{T}(undef, 0, 0), AbstractLeastSquaresMethod, :none,
+    Vector{T}(undef, 0))
 iszero(x::LeastSquaresFit{T}) where {T} = x == zero(LeastSquaresFit{T})
 
 issuccess(x::LeastSquaresFit) = x.success
