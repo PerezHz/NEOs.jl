@@ -98,7 +98,8 @@ export gm, frame, elements, iscircular, iselliptic, isparabolic, ishyperbolic,
 export curvature
 export apparentmagnitude, absolutemagnitude
 export bwdfwdeph, propres, propres!
-export leastsquares, leastsquares!, tryls, outlier_rejection!, project, critical_value
+export leastsquares, leastsquares!, tryls, lscovariance, outlier_rejection!, project,
+       critical_value
 export variables, designation, epoch, firsttime, lasttime, noptical, nradar, minmaxdates,
        optical, radar, sigmas, snr, keplerian, equinoctial, attributable, uncertaintyparameter,
        diameter, mass, shiftepoch, meandate, meanepoch, earthmoid, print_mpec_residuals,

@@ -182,10 +182,10 @@ function LeastSquaresOrbit(od::OpticalODProblem{D, T, O}, q00::Vector{T}, jd0::T
     bwd, fwd, res = propres(od, q0, jd0, params)
     # Least squares fit
     x0 = zeros(T, Npar)
-    Q = nms(res)
-    C = (notoutobs(res) / 2) * TS.hessian(Q, x0)
-    Γ = project(q0[variables], x0, inv(C))
-    fit = LeastSquaresFit{T}(true, x0, Γ, Newton{T})
+    Γx, covtype, curvature = lscovariance(res, x0, 1:Npar; covtype = params.covtype,
+                                          rtol = params.covrtol)
+    Γ = covtype == :singular ? Γx : project(q0[variables], x0, Γx)
+    fit = LeastSquaresFit{T}(true, x0, Γ, Newton{T}, covtype, curvature)
     # History of initial conditions and target function
     qs = reshape(q00[variables], Npar, 1)
     Qs = [nrms(res, fit)]
@@ -217,10 +217,10 @@ function LeastSquaresOrbit(od::MixedODProblem{D, T, O, R}, q00::Vector{T}, jd0::
     bwd, fwd, res = propres(od, q0, jd0, params)
     # Least squares fit
     x0 = zeros(T, Npar)
-    Q = nms(res)
-    C = (notoutobs(res) / 2) * TS.hessian(Q, x0)
-    Γ = project(q0[variables], x0, inv(C))
-    fit = LeastSquaresFit{T}(true, x0, Γ, Newton{T})
+    Γx, covtype, curvature = lscovariance(res, x0, 1:Npar; covtype = params.covtype,
+                                          rtol = params.covrtol)
+    Γ = covtype == :singular ? Γx : project(q0[variables], x0, Γx)
+    fit = LeastSquaresFit{T}(true, x0, Γ, Newton{T}, covtype, curvature)
     # History of initial conditions and target function
     qs = reshape(q00[variables], Npar, 1)
     Qs = [nrms(res, fit)]
@@ -355,7 +355,8 @@ function shiftepoch(orbit::LeastSquaresOrbit{D, T, T, O, R, RR}, jdnew::T,
     prop = propagate(dynamics, q0, epoch(orbit) + PE.J2000, nyears, params)
     x0 = zeros(T, Npar)
     Γ = project(prop(tnew)[variables], x0, covariance(orbit))
-    fit = LeastSquaresFit{T}(issuccess(orbit.fit), x0, Γ, orbit.fit.routine)
+    fit = LeastSquaresFit{T}(issuccess(orbit.fit), x0, Γ, orbit.fit.routine,
+                             orbit.fit.covtype, copy(orbit.fit.curvature))
 
     return LeastSquaresOrbit(
         dynamics, variables, optical, tracklets, radar, orbit.weights, bwd, fwd,
