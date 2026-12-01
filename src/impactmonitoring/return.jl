@@ -15,7 +15,7 @@ approach within the same time window (shower).
 end
 
 # Abbreviations
-const ReturnT1{T} = Return{T, Taylor1{T}}
+const ReturnT1{T} = Union{Return{T, Taylor1{T}}, Return{T, Taylor1S{N, T}}} where {N}
 
 numtypes(::Return{T, U}) where {T, U} = T, U
 
@@ -33,7 +33,7 @@ closeapproaches(x::Return) = x.CAs
 sigma(x::Return) = (lbound(x) + ubound(x)) / 2
 nominaltime(x::Return) = mean(nominaltime, x.CAs)
 
-TaylorSeries.order(x::Return{T, U}) where {T, U <: AbstractSeries} =
+TaylorSeries.order(x::Return{T, U}) where {T, U <: TaylorLOV} =
     TaylorSeries.order(x[1])
 
 getindex(x::Return, i::Int) = x.CAs[i]

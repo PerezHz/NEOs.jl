@@ -27,7 +27,8 @@ close approach with respect to a planet.
 end
 
 # Abbreviations
-const CloseApproachT1{T} = CloseApproach{T, Taylor1{T}}
+const CloseApproachT1{T} = Union{CloseApproach{T, Taylor1{T}},
+    CloseApproach{T, Taylor1S{N, T}}} where {N}
 
 # Outer constructors
 function CloseApproach(σ::T, domain::NTuple{2, T}, t::U, a::U, x::U, y::U, z::U,
@@ -57,7 +58,7 @@ nominalstate(x::CloseApproach) = [cte(x.x), cte(x.y), cte(x.z)]
 
 difft(x::CloseApproach, y::CloseApproach) = abs(nominaltime(x) - nominaltime(y))
 
-TaylorSeries.order(x::CloseApproach{T, U}) where {T, U <: AbstractSeries} =
+TaylorSeries.order(x::CloseApproach{T, U}) where {T, U <: TaylorLOV} =
     TaylorSeries.order(x.t)
 
 domain_radius(x::CloseApproach) = max(ubound(x) - sigma(x), sigma(x) - lbound(x))
@@ -66,6 +67,10 @@ convergence_radius(x::NumberNotSeries, ctol::Real) = ctol / zero(x)
 
 convergence_radius(x::AbstractSeries, ctol::Real) =
     (ctol / norm(x[end], Inf))^(1 / TaylorSeries.order(x))
+
+# Taylor1S <: Real, so it must not fall into the `NumberNotSeries` method
+convergence_radius(x::Taylor1S, ctol::Real) =
+    (ctol / norm(getcoeff(x, TaylorSeries.order(x)), Inf))^(1 / TaylorSeries.order(x))
 
 function convergence_radius(x::CloseApproach, ctol::Real)
     return min(
@@ -108,15 +113,15 @@ end
 function radialvelocity(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     n = TaylorSeries.order(x)
-    ξ, ζ, b = x.x[end], x.y[end], x.z[end]
+    ξ, ζ, b = getcoeff(x.x, n), getcoeff(x.y, n), getcoeff(x.z, n)
     dξ, dζ, db = zero(ξ), zero(ζ), zero(b)
     for i in n-1:-1:0
         dξ = ξ + dσ * dξ
         dζ = ζ + dσ * dζ
         db = b + dσ * db
-        ξ = x.x[i] + dσ * ξ
-        ζ = x.y[i] + dσ * ζ
-        b = x.z[i] + dσ * b
+        ξ = getcoeff(x.x, i) + dσ * ξ
+        ζ = getcoeff(x.y, i) + dσ * ζ
+        b = getcoeff(x.z, i) + dσ * b
     end
     r = hypot(ξ, ζ)
     rv = ξ*dξ + ζ*dζ
@@ -126,10 +131,10 @@ end
 function concavity(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     n = TaylorSeries.order(x)
-    ξ = x.x[end-1] + dσ * x.x[end]
-    ζ = x.y[end-1] + dσ * x.y[end]
-    b = x.z[end-1] + dσ * x.z[end]
-    dξ, dζ, db = x.x[end], x.y[end], x.z[end]
+    ξ = getcoeff(x.x, n-1) + dσ * getcoeff(x.x, n)
+    ζ = getcoeff(x.y, n-1) + dσ * getcoeff(x.y, n)
+    b = getcoeff(x.z, n-1) + dσ * getcoeff(x.z, n)
+    dξ, dζ, db = getcoeff(x.x, n), getcoeff(x.y, n), getcoeff(x.z, n)
     d2ξ, d2ζ, d2b = zero(ξ), zero(ζ), zero(b)
     for i in n-2:-1:0
         d2ξ = 2dξ + dσ * d2ξ
@@ -138,9 +143,9 @@ function concavity(x::CloseApproachT1, σ::Real)
         dξ = ξ + dσ * dξ
         dζ = ζ + dσ * dζ
         db = b + dσ * db
-        ξ = x.x[i] + dσ * ξ
-        ζ = x.y[i] + dσ * ζ
-        b = x.z[i] + dσ * b
+        ξ = getcoeff(x.x, i) + dσ * ξ
+        ζ = getcoeff(x.y, i) + dσ * ζ
+        b = getcoeff(x.z, i) + dσ * b
     end
     r = hypot(ξ, ζ)
     rv = ξ*dξ + ζ*dζ
@@ -242,13 +247,28 @@ list of parameters see the `Propagation` section of  [`Parameters`](@ref).
 - `nrabstol::Real`: allowed tolerance for the Newton-Raphson process
     (default: `eps()`).
 - `buffer::Union{Nothing, CloseApproachesBuffer}`: pre-allocated memory
-    (default: `nothing`).
+    (default: `nothing`). The number type of `buffer` must be the number type
+    `U` of `VA`, e.g. `Taylor1S{N, T}`, `Taylor1{T}` or `TaylorN{T}`; `VA` is
+    then propagated with `Taylor1{U}` series.
 """
 function closeapproaches(
         IM::AbstractIMProblem{D, T}, VA::VirtualAsteroid{T, U},
         nyears::T, params::Parameters{T}; R_TP::T = 0.2,
         ctol::T = T(Inf), newtoniter::Int = 25, nrabstol::T = eps(T),
         buffer::Union{Nothing, CloseApproachesBuffer{T, U}} = nothing
+    ) where {D, T <: Real, U <: Number}
+    # Close approaches buffer
+    if isnothing(buffer)
+        buffer = CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
+    end
+    return _closeapproaches(IM, VA, nyears, params, buffer; R_TP, ctol,
+                            newtoniter, nrabstol)
+end
+
+function _closeapproaches(
+        IM::AbstractIMProblem{D, T}, VA::VirtualAsteroid{T, U},
+        nyears::T, params::Parameters{T}, buffer::CloseApproachesBuffer{T, U};
+        R_TP::T, ctol::T, newtoniter::Int, nrabstol::T
     ) where {D, T <: Real, U <: Number}
     # Unpack problem and parameters
     @unpack target = IM
@@ -261,10 +281,6 @@ function closeapproaches(
     # Initial conditions
     t0, tmax = zero(T), nyears * yr
     q0 = initialcondition(VA)
-    # Close approaches buffer
-    if isnothing(buffer)
-        buffer = CloseApproachesBuffer(IM, q0, nyears, params)
-    end
     @unpack prop, root = buffer
     # Unpack propagation buffer
     @unpack cache, dparams = prop

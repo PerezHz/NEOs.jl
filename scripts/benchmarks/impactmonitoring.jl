@@ -1,5 +1,5 @@
 using ArgParse, NEOs, PlanetaryEphemeris, TaylorSeries, Dates, JLD2, Printf, BenchmarkTools
-using NEOs: ImpactMonitoringBuffer, radius
+using NEOs: CloseApproachesBuffer, initialcondition, radius
 
 function parse_commandline()
     s = ArgParseSettings()
@@ -87,14 +87,14 @@ function main()
     # Close approaches
     ctol = 1.0
     jd0 = epoch(lov) + PE.J2000
-    nyears = ( datetime2julian(DateTime(2100, 1, 1, 12)) - jd0 ) / yr
-    q0 = orbit() .+ 1E-8 * Taylor1(vaorder)
-    buffer = ImpactMonitoringBuffer(IM, q0, nyears, params)
+    nyears = ( datetime2julian(DateTime(2100, 1, 1)) - jd0 ) / yr
+    buffer = CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
     # Compilation run
     closeapproaches(IM, VA, nyears, params; R_TP, ctol, buffer)
     # Benchmark
     b = @benchmark closeapproaches($IM, $VA, $nyears, $params; R_TP = $R_TP, ctol = $ctol, buffer = $buffer) samples = samples seconds = seconds
     show(stdout, "text/plain", b)
+    println()
 
     # Save results
     BenchmarkTools.save(output, b)
