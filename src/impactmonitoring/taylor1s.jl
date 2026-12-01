@@ -450,7 +450,7 @@ end
 _t1s_constant(x0::T, ::Val{N}) where {T, N} = ntuple(i -> i == 1 ? x0 : zero(x0), Val(N))
 
 # k-th coefficient (k ≥ 1) of the square of `a`, as in `sqr!`
-@inline function _t1s_sqrcoeff(a::NTuple{N, T}, k::Int) where {N, T}
+@inline function _t1s_sqrcoeff(a::Tuple{T, Vararg{T}}, k::Int) where {T}
     kodd = k % 2
     kend = (k - 2 + kodd) >> 1
     acc = zero(T)
