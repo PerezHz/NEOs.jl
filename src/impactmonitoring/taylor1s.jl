@@ -648,18 +648,24 @@ function taylorembed!(c::Taylor1{Taylor1S{N, T}}, a::Taylor1{T}, k::Int) where {
 end
 
 # Earth's orientation matrix (only the constant Taylor1S terms are non-zero)
-function PE.t2c_jpl_de430!(M::Array{Taylor1{Taylor1S{N, T}}, 3}, ea::Int,
-        dsj2k::Taylor1{T}, ::Taylor1{Taylor1S{N, T}},
-        rotatBuf::RetAlloc{Taylor1{T}}) where {N, T <: Real}
-    PE.c2t_jpl_de430!(dsj2k, rotatBuf)
-    for j in axes(M, 2)
-        for i in axes(M, 1)
-            for ord in eachindex(M[i, j, ea])
-                M[i, j, ea][ord] = Taylor1S{N, T}(rotatBuf.v2[12][j, i][ord])
+for (t2c, c2t, idx) in (
+        (:t2c_jpl_de430!, :c2t_jpl_de430!, 12),
+        (:t2c_jpl_de440!, :c2t_jpl_de440!, 5)
+    )
+    @eval function PE.$t2c(
+            M::Array{Taylor1{Taylor1S{N, T}}, 3}, ea::Int, dsj2k::Taylor1{T},
+            ::Taylor1{Taylor1S{N, T}}, rotatBuf::RetAlloc{Taylor1{T}}
+        ) where {N, T <: Real}
+        PE.$c2t(dsj2k, rotatBuf)
+        for j in axes(M, 2)
+            for i in axes(M, 1)
+                for ord in eachindex(M[i, j, ea])
+                    M[i, j, ea][ord] = Taylor1S{N, T}(rotatBuf.v2[$idx][j, i][ord])
+                end
             end
         end
+        return M
     end
-    return M
 end
 
 # Evaluation of a dense `TaylorSolution` at a `Taylor1S` time, which is not covered
