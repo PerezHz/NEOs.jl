@@ -138,19 +138,20 @@ end
 # Initial condition and jet transport perturbation
 function initialcondition(q00::AbstractVector, variables::AbstractVector{Int},
                           Ndof::Int, params::Parameters)
+    @assert !isempty(q00) "Initial condition `q00` must be non empty"
     @unpack marsden_coeffs = params
     if length(q00) == Ndof
         return q00
     elseif length(q00) < Ndof
-        q0 = zeros(eltype(q00), Ndof)
+        q0 = [zero(q00[1]) for _ in 1:Ndof]
         q0[variables] .= q00
         for i in 7:9
-            q0[i] = iszero(q0[i]) ? marsden_coeffs[i-6] : q0[i]
+            q0[i] = iszero(q0[i]) ? marsden_coeffs[i-6] * one(q0[i]) : q0[i]
         end
         return q0
     else
         throw(ArgumentError("The number of degrees of freedom `Ndof` cannot be smaller \
-            than the length of the preliminary initial condition `q00`"))
+            than the length of the initial condition `q00`"))
     end
 end
 
