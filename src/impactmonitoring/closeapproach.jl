@@ -280,7 +280,7 @@ function _closeapproaches(
     dynamics = dynamicalmodel(IM)
     # Initial conditions (full state vector)
     t0, tmax = zero(T), nyears * yr
-    q0 = fullstate(IM, initialcondition(VA), params)
+    q0 = initialcondition(IM, initialcondition(VA), params)
     @unpack prop, root = buffer
     # Unpack propagation buffer
     @unpack cache, dparams = prop
@@ -349,7 +349,8 @@ function _closeapproaches(
             # Asteroid's planetocentric state vector
             xap = kep(t_CA + MJD2000)
             # Asteroid's planetocentric semimajor axis
-            a = semimajoraxis(xap..., gm(target), zero(T))
+            a = semimajoraxis(xap[1], xap[2], xap[3], xap[4], xap[5], xap[6],
+                              gm(target), zero(T))
             if a < 0
                 # Planet's heliocentric state vector
                 xps = target(t_CA) - eph_su(t_CA)
@@ -377,7 +378,8 @@ function _closeapproaches(
             # Asteroid's planetocentric state vector (cartesian components only)
             xap = [xold[i](dt_nr) for i in 1:6] - target(t_CA)
             # Asteroid's planetocentric semimajor axis
-            a = semimajoraxis(xap..., gm(target), zero(T))
+            a = semimajoraxis(xap[1], xap[2], xap[3], xap[4], xap[5], xap[6],
+                              gm(target), zero(T))
             if a < 0
                 # Planet's heliocentric state vector
                 xps = target(t_CA) - eph_su(t_CA)

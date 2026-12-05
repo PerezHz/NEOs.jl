@@ -34,12 +34,12 @@ variables(x::IMProblem) = variables(x.orbit)
 numvars(x::IMProblem) = numvars(x.orbit)
 epoch(x::IMProblem) = epoch(x.orbit)
 
-# Embed a vector `q` of fitted parameters (length `numvars(IM)`, e.g. `orbit()`, a point
+# Expand a vector `q` of fitted parameters (length `numvars(IM)`, e.g. `orbit()`, a point
 # of the line of variations or the initial condition of a virtual asteroid) into the full
 # state vector propagated by `dynamicalmodel(IM)` (length `dof(IM)`). The entries that
 # are not fitted are taken from `params.marsden_coeffs`, so `params` must be consistent
 # with the one used to compute `IM.orbit`. Full-length vectors are returned unchanged.
-fullstate(IM::AbstractIMProblem, q::AbstractVector, params::Parameters) =
+initialcondition(IM::AbstractIMProblem, q::AbstractVector, params::Parameters) =
     initialcondition(q, variables(IM), dof(IM), params)
 
 noptical(x::IMProblem) = length(x.orbit.optical)

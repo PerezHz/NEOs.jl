@@ -68,7 +68,7 @@ end
 # nongravitational coefficient) is passed through unchanged
 function lovtransform(t::Real, x::AbstractVector, sun::AbstractVector, from::Val, to::Val)
     length(x) == 6 && return _lovtransform(t, x, sun, from, to)
-    return vcat(_lovtransform(t, x[1:6], sun, from, to), x[7:end])
+    return vcat(_lovtransform(t, view(x, 1:6), sun, from, to), view(x, 7:length(x)))
 end
 
 _lovtransform(::Real, x::AbstractVector, ::AbstractVector, ::Val{:cartesian},
@@ -109,7 +109,7 @@ function covariance(
     car00 = lovtransform(mjd0, coord00, sun, Val(coord), Val(:cartesian))
     car = car00 + L * TaylorSeries.variables(T, order)
     # TaylorN propagation and residuals (full state vector)
-    propres!(res, IM, fullstate(IM, car, params), jd0, params; buffer = propres)
+    propres!(res, IM, initialcondition(IM, car, params), jd0, params; buffer = propres)
     # Covariance matrix in residuals space
     Q = nms(res)
     C_res = notout(res) * TS.hessianmatrix(Q)
@@ -261,8 +261,9 @@ function lineofvariations(
                         cache, lovparams; maxsteps = lovsteps)
     fwd = TaylorSolution(collect(_fwd_.t), collect(_fwd_.p))
     # The positive sigma direction is given by the semimajor axis
-    q0T1 = lovtransform(mjd0, fwd.p[1, :], sun, Val(coord), Val(:cartesian))[1:6] - sun
-    a = semimajoraxis(q0T1..., μ_S, 0.0)
+    q0T1 = lovtransform(mjd0, fwd.p[1, :], sun, Val(coord), Val(:cartesian))
+    a = semimajoraxis(q0T1[1] - sun[1], q0T1[2] - sun[2], q0T1[3] - sun[3],
+                      q0T1[4] - sun[4], q0T1[5] - sun[5], q0T1[6] - sun[6], μ_S, 0.0)
     if differentiate(1, a) < 0
         bwd, fwd = flipsign(fwd), flipsign(bwd)
     end

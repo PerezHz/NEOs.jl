@@ -188,7 +188,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
     end
 
     @testset "Nongravitational parameters" begin
-        using NEOs: jtperturbation, set_od_order, fullstate
+        using NEOs: jtperturbation, set_od_order
 
         params = Parameters(marsden_coeffs = (1E-14, 2E-14, 3E-14))
         q00 = collect(1.0:6.0)
