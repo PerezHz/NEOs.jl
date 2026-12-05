@@ -7,14 +7,16 @@ Pre-allocated memory for [`lineofvariations`](@ref).
 
 - `t0::T`: reference epoch [TDB days since J2000].
 - `sun::Vector{T}`: Sun barycentric cartesian state vector at `t0` [au, au/day].
-- `scalings::Vector{T}`: covariance matrix scaling factors.
+- `L/Linv::Matrix{T}`: jet transport scaling matrix and its inverse, i.e. the fitted
+    parameters are expanded as `x = x₀ + L * dx` (see [`lovscalings`](@ref)).
 - `res::Vector{OpticalResidual{T, TaylorN{T}}}`: vector of residuals.
 - `propres::PropresBuffer{T, TaylorN{T}, T, P}`: buffer for [`propres`](@ref).
 """
 struct LineOfVariationsBuffer{T <: Real, P <: Val} <: AbstractBuffer
     t0::T
     sun::Vector{T}
-    scalings::Vector{T}
+    L::Matrix{T}
+    Linv::Matrix{T}
     res::Vector{OpticalResidual{T, TaylorN{T}}}
     propres::PropresBuffer{T, TaylorN{T}, T, P}
 end
@@ -23,7 +25,62 @@ TaylorSeries.order(x::LineOfVariationsBuffer) =
     TaylorSeries.order(x.propres.prop.cache.x[1][0])
 
 """
-    LineOfVariationsBuffer(IM, lovorder, params)
+    lovscalings(orbit, params; lovscaling = :covariance)
+
+Return the jet transport scaling matrix `L` and its inverse `Linv` used to expand the
+fitted parameters of `orbit` as `x = x₀ + L * dx` in [`lineofvariations`](@ref). The
+scaling cancels out in the covariance matrices of the LOV; it only controls the size of
+the jet transport coefficients and, hence, the conditioning of the normal matrix and the
+step size control of the propagation. Each value of `lovscaling` selects one of the
+following methods:
+- `:covariance` (default): `L = V Λ^{1/2}`, where `Γ = V Λ Vᵀ` is the covariance matrix
+    of `orbit`. The unit ball in `dx` is the `1σ` confidence ellipsoid and the normal
+    matrix with respect to `dx` is the identity at the nominal solution. If `Γ` is not
+    positive definite, fall back to `:sigmas`.
+- `:sigmas`: `L = diag(σ)`, where `σ` are the uncertainties of `orbit`. Parameters with
+    no valid uncertainty fall back to `1E-8` (cartesian components) or the corresponding
+    entry of `params.marsden_scalings` (nongravitational coefficients).
+"""
+function lovscalings(
+        orbit::AbstractOrbit{D, T, T}, params::Parameters{T};
+        lovscaling::Symbol = :covariance
+    ) where {D, T <: Real}
+    @assert lovscaling in (:covariance, :sigmas) "`lovscaling` must be either \
+        `:covariance` or `:sigmas`"
+    Npar = numvars(orbit)
+    # Square root of the covariance matrix
+    if lovscaling == :covariance
+        Γ = covariance(orbit)
+        if size(Γ) == (Npar, Npar) && all(isfinite, Γ)
+            E = eigen(Symmetric(Γ))
+            if all(>(0), E.values)
+                sqrtλ = sqrt.(E.values)
+                L = E.vectors * Diagonal(sqrtλ)
+                Linv = Diagonal(inv.(sqrtλ)) * transpose(E.vectors)
+                return Matrix{T}(L), Matrix{T}(Linv)
+            end
+        end
+        @warn "The covariance matrix of the orbit is not positive definite; \
+            falling back to `lovscaling = :sigmas`"
+    end
+    # Uncertainties of the fitted parameters
+    @unpack marsden_scalings = params
+    σs = sigmas(orbit)
+    s = Vector{T}(undef, Npar)
+    for (k, i) in enumerate(variables(orbit))
+        if k ≤ length(σs) && isfinite(σs[k]) && σs[k] > 0
+            s[k] = σs[k]
+        else
+            s[k] = i ≤ 6 ? T(1E-8) : T(marsden_scalings[i-6])
+            iszero(s[k]) && throw(ArgumentError("The uncertainty of the fitted parameter \
+                $i is not available; set a non-zero `marsden_scalings` in `params`"))
+        end
+    end
+    return Matrix{T}(Diagonal(s)), Matrix{T}(Diagonal(inv.(s)))
+end
+
+"""
+    LineOfVariationsBuffer(IM, lovorder, params; kwargs...)
 
 Return a `LineOfVariationsBuffer` object with pre-allocated
 memory for [`lineofvariations`](@ref).
@@ -33,37 +90,41 @@ memory for [`lineofvariations`](@ref).
 - `IM::IMProblem`: impact monitoring problem.
 - `lovorder::Int`: order of Taylor expansions with respect to LOV index.
 - `params::Parameters`: see the `Propagation` section of [`Parameters`](@ref).
+
+# Keyword arguments
+
+- `lovscaling::Symbol`: jet transport scaling method, see [`lovscalings`](@ref)
+    (default: `:covariance`).
+
+!!! warning
+    This function changes the (global) `TaylorSeries` variables to one variable per
+    fitted parameter of `IM.orbit`.
 """
 function LineOfVariationsBuffer(
         IM::AbstractIMProblem{D, T}, lovorder::Int,
-        params::Parameters{T}
+        params::Parameters{T}; lovscaling::Symbol = :covariance
     ) where {D, T <: Real}
     # Unpack
     @unpack orbit = IM
     @unpack eph_su = params
-    # Set jet transport order
-    Ndof = dof(IM)
-    set_od_order(T, lovorder, Ndof)
+    # Set jet transport variables (one per fitted parameter)
+    set_od_order(T, lovorder, numvars(IM))
     # Refence epoch [julian date TDB]
     t0 = epoch(orbit)
     jd0 = t0 + PE.J2000
     # Sun's state vector at jd0
     sun = eph_su(t0)
-    # Covariance matrix scaling factors
-    scalings = fill(1E-8, 6)
-    if Ndof == 9
-        scalings = vcat(scalings, params.marsden_scalings...)
-    end
-    # Initial condition
-    q00 = orbit()
-    q0TN = q00 + sigmas(orbit) .* TaylorSeries.variables(T, lovorder)
+    # Jet transport scaling matrix
+    L, Linv = lovscalings(orbit, params; lovscaling)
+    # Initial condition (full state vector)
+    q0TN = fullstate(IM, orbit() + L * TaylorSeries.variables(T, lovorder), params)
     # Vector of residuals
     res = init_optical_residuals(TaylorN{T}, IM)
     # Propagation and residuals buffer
     propres = PropresBuffer(IM, q0TN, jd0, params)
 
     P = typeof(propres.prop.cache.parse_eqs)
-    return LineOfVariationsBuffer{T, P}(t0, sun, scalings, res, propres)
+    return LineOfVariationsBuffer{T, P}(t0, sun, L, Linv, res, propres)
 end
 
 """
@@ -149,9 +210,11 @@ memory for [`closeapproaches`](@ref).
 # Arguments
 
 - `IM::IMProblem`: impact monitoring problem.
-- `q0::Vector{<:Number}`: initial condition; its element type `U` sets the arithmetic
-    of the propagation and must be the number type of the virtual asteroids propagated
-    with the buffer, e.g. `Taylor1S{N, T}`, `Taylor1{T}` or `TaylorN{T}`.
+- `q0::Vector{<:Number}`: initial condition, either the fitted parameters (length
+    `numvars(IM)`) or the full state vector (length `dof(IM)`); its element type `U`
+    sets the arithmetic of the propagation and must be the number type of the virtual
+    asteroids propagated with the buffer, e.g. `Taylor1S{N, T}`, `Taylor1{T}` or
+    `TaylorN{T}`.
 - `nyears::Real`: number of years.
 - `params::Parameters`: see the `Propagation` section of [`Parameters`](@ref).
 """
@@ -162,6 +225,8 @@ function CloseApproachesBuffer(
     # Unpack
     @unpack orbit, target = IM
     @unpack order, maxsteps = params
+    # Full state vector
+    q0 = fullstate(IM, q0, params)
     # Propagation buffer
     jd0 = epoch(orbit) + PE.J2000
     tlim = (epoch(orbit), epoch(orbit) + nyears * yr)
@@ -217,17 +282,23 @@ memory for [`verifyvirtualimpactor`](@ref).
 
 - `IM::IMProblem`: impact monitoring problem.
 - `params::Parameters`: see the `Propagation` section of [`Parameters`](@ref).
+
+!!! warning
+    This function may change the (global) `TaylorSeries` variables.
 """
 function VirtualImpactorsBuffer(
         IM::AbstractIMProblem{D, T}, params::Parameters{T}
     ) where {D, T <: Real}
     # Unpack
     @unpack orbit = IM
+    # Set jet transport variables (one per fitted parameter)
+    set_od_order(T, 2, numvars(IM))
     # Vector of residuals
     res = init_optical_residuals(TaylorN{T}, IM; iobs = true)
     # Propagation and residuals buffer
     jd0 = epoch(orbit) + PE.J2000
-    q0 = orbit() + 1E-8 * sigmas(orbit) .* TaylorSeries.variables(T, 2)
+    q0 = fullstate(IM, orbit() + 1E-8 * sigmas(orbit) .* TaylorSeries.variables(T, 2),
+                   params)
     propres = PropresBuffer(IM, q0, jd0, params)
     # Close approaches buffer
     nyears = ( datetime2julian(MAXDTTDB) - jd0 ) / yr

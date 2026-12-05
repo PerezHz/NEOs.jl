@@ -164,9 +164,10 @@ function verifyvirtualimpactor(
     subres = view(res, 1:length(res)-1)
     # Reference epoch [Julian days TDB]
     jd0 = epoch(lov) + PE.J2000
-    # Jet transport initial condition
-    q00 = lov(σ)
-    q0 = q00 + 1E-8 * sigmas(orbit) .* TaylorSeries.variables(T, 2)
+    # Jet transport initial condition (full state vector)
+    q0 = fullstate(IM, lov(σ) + 1E-8 * sigmas(orbit) .* TaylorSeries.variables(T, 2),
+                   params)
+    q00 = constant_term.(q0)
     # Least squares method
     x0 = zeros(T, Npar)
     lsmethod = Newton(res, x0)

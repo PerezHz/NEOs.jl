@@ -58,7 +58,7 @@ function bopik(xae::AbstractVector{U}, xes::AbstractVector{U};
     # Asteroid geocentric range at closest approach [au]
     rae = sqrt(xae[1]^2 + xae[2]^2 + xae[3]^2)
     # Osculating semimajor axis at closest approach (negative since hyperbolic)
-    a = semimajoraxis(xae..., μ, 0.0)
+    a = semimajoraxis(xae[1:6]..., μ, 0.0)
     # Asymptotic inbound velocity v_\infty (au/day)
     # See equation (1) in page 2 of https://doi.org/10.1007/s10569-019-9914-4
     v_infty = sqrt(μ / (-a))
@@ -70,9 +70,9 @@ function bopik(xae::AbstractVector{U}, xes::AbstractVector{U};
     # \vec{e} = (\vec{v} × \vec{h})/μ - \vec{r}/r
     evec = cross(xae[4:6], hvec) / μ - xae[1:3]/rae
     # Osculating eccentricity
-    e = eccentricity(xae..., μ, 0.0)
+    e = eccentricity(xae[1:6]..., μ, 0.0)
     # Osculating inclination
-    i = inclination(xae...)
+    i = inclination(xae[1:6]...)
     # Periapsis position (unit vector) and periapsis velocity (unit vector)
     # See first sentence below equation (3) in page 2 of
     # https://doi.org/10.1007/s10569-019-9914-4

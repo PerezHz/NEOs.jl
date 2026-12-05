@@ -136,6 +136,10 @@ function fittedvariables(Ndof::Int, params::Parameters)
 end
 
 # Initial condition and jet transport perturbation
+
+# Expand a vector `q00` of fitted `variables` into a full state vector of length `Ndof`;
+# the entries that are not fitted (i.e. not in `variables`) are the nongravitational
+# coefficients set by the user in `params.marsden_coeffs`
 function initialcondition(q00::AbstractVector, variables::AbstractVector{Int},
                           Ndof::Int, params::Parameters)
     @assert !isempty(q00) "Initial condition `q00` must be non empty"
@@ -143,10 +147,13 @@ function initialcondition(q00::AbstractVector, variables::AbstractVector{Int},
     if length(q00) == Ndof
         return q00
     elseif length(q00) < Ndof
+        @assert length(q00) == length(variables) "The length of the initial condition \
+            `q00` must match the number of fitted `variables`"
         q0 = [zero(q00[1]) for _ in 1:Ndof]
         q0[variables] .= q00
-        for i in 7:9
-            q0[i] = iszero(q0[i]) ? marsden_coeffs[i-6] * one(q0[i]) : q0[i]
+        for i in 7:Ndof
+            i in variables && continue
+            q0[i] = marsden_coeffs[i-6] * one(q0[i])
         end
         return q0
     else
@@ -172,6 +179,9 @@ function initialcondition(orbit::AbstractOrbit, jd::Real, Ndof::Int, params::Par
     return initialcondition(q00, variables(orbit), Ndof, params)
 end
 
+# Jet transport perturbation of the fitted `variables` in a state vector of length `Ndof`;
+# `sigmas[k]` is the scaling of the `k`-th fitted variable, i.e. of state component
+# `variables[k]` (missing or `NaN` entries fall back to the default scalings)
 function jtperturbation(sigmas::AbstractVector, variables::AbstractVector{Int},
                         Ndof::Int, order::Int, params::Parameters)
     @unpack marsden_scalings = params
@@ -181,8 +191,8 @@ function jtperturbation(sigmas::AbstractVector, variables::AbstractVector{Int},
     for i in eachindex(dq)
         !(i in variables) && continue
         scaling = 1 ≤ i ≤ 6 ? 1E-8 : marsden_scalings[i-6]
-        if i ≤ length(sigmas) && !isnan(sigmas[i])
-            scaling = sigmas[i]
+        if k ≤ length(sigmas) && !isnan(sigmas[k])
+            scaling = sigmas[k]
         end
         dq[i] = scaling * vars[k]
         k += 1
@@ -190,8 +200,19 @@ function jtperturbation(sigmas::AbstractVector, variables::AbstractVector{Int},
     return dq
 end
 
-jtperturbation(orbit::AbstractOrbit, variables::AbstractVector{Int}, Ndof::Int, order::Int,
-    params::Parameters) = jtperturbation(sigmas(orbit), variables, Ndof, order, params)
+# The uncertainties of `orbit` are rearranged to match `variables`, which may differ
+# from the variables fitted in `orbit` (e.g. when adding a nongravitational parameter)
+function jtperturbation(orbit::AbstractOrbit, variables::AbstractVector{Int}, Ndof::Int,
+                        order::Int, params::Parameters)
+    σs = sigmas(orbit)
+    σv = fill(convert(eltype(σs), NaN), length(variables))
+    for (k, i) in enumerate(variables)
+        j = findfirst(==(i), orbit.variables)
+        (isnothing(j) || j > length(σs)) && continue
+        σv[k] = σs[j]
+    end
+    return jtperturbation(σv, variables, Ndof, order, params)
+end
 
 function jtinitialcondition(od::ODProblem, orbit::AbstractOrbit, jd0::Real,
                             params::Parameters)
