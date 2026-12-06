@@ -8,7 +8,9 @@ A segment of the line of variations (LOV).
 - `epoch::T`: reference epoch [days since J2000 TDB].
 - `σ::T`: LOV index.
 - `domain::NTuple{2, T}`: segment of the line of variations.
-- `q0::Vector{U}`: barycentric initial condition [au, au/day].
+- `q0::Vector{U}`: barycentric initial condition [au, au/day]; either the fitted
+    parameters of the orbit (as returned by the line of variations) or the full state
+    vector propagated by the dynamical model.
 """
 struct VirtualAsteroid{T, U <: Number} <: AbstractLineOfVariations{T}
     epoch::T

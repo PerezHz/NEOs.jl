@@ -3,6 +3,7 @@
 using NEOs
 using Dates
 using Distributions
+using LinearAlgebra
 using TaylorSeries
 using PlanetaryEphemeris
 using Test
@@ -173,6 +174,55 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test lovtransform(mjd0, eqn, sun, Val(:equinoctial), Val(:cartesian)) ≈ car
         attr = lovtransform(mjd0, car, sun, Val(:cartesian), Val(:attributable))
         @test lovtransform(mjd0, attr, sun, Val(:attributable), Val(:cartesian)) ≈ car
+
+        # Additional fitted parameters (e.g. the Yarkovsky coefficient A2) must be
+        # passed through unchanged
+        carA2 = vcat(car, -2.9E-14)
+        for coord in (:cartesian, :equinoctial, :keplerian, :attributable)
+            y = lovtransform(mjd0, carA2, sun, Val(:cartesian), Val(coord))
+            @test length(y) == 7 && y[7] == carA2[7]
+            @test y[1:6] == lovtransform(mjd0, car, sun, Val(:cartesian), Val(coord))
+            z = lovtransform(mjd0, y, sun, Val(coord), Val(:cartesian))
+            @test z[1:6] ≈ car && z[7] == carA2[7]
+        end
+    end
+
+    @testset "Nongravitational parameters" begin
+        using NEOs: jtperturbation, set_od_order
+
+        params = Parameters(marsden_coeffs = (1E-14, 2E-14, 3E-14))
+        q00 = collect(1.0:6.0)
+        # Non-fitted coefficients are taken from `marsden_coeffs`
+        @test initialcondition(q00, collect(1:6), 9, params) ==
+            vcat(q00, 1E-14, 2E-14, 3E-14)
+        # Fitted coefficients are never overwritten, even if they are zero
+        @test initialcondition(vcat(q00, 0.0), [1:6; 7], 9, params) ==
+            vcat(q00, 0.0, 2E-14, 3E-14)
+        @test initialcondition(vcat(q00, 5E-14), [1:6; 8], 9, params) ==
+            vcat(q00, 1E-14, 5E-14, 3E-14)
+        @test initialcondition(vcat(q00, 4E-14, 5E-14), [1:6; 7; 9], 9, params) ==
+            vcat(q00, 4E-14, 2E-14, 5E-14)
+        # Full state vectors are returned unchanged
+        q = vcat(q00, 0.0, 0.0, 0.0)
+        @test initialcondition(q, collect(1:6), 9, params) === q
+        @test initialcondition(q00, collect(1:6), 6, params) === q00
+        # The length of the initial condition must match the fitted variables
+        @test_throws AssertionError initialcondition(q00[1:5], collect(1:6), 9, params)
+        # Polynomial initial conditions
+        dσ = NEOs.Taylor1S(Float64, Val(3))
+        q0 = initialcondition(vcat(q00, 5E-14) .+ 1E-8 * dσ, [1:6; 8], 9, params)
+        @test eltype(q0) == typeof(dσ)
+        @test q0[7] == 1E-14 && q0[9] == 3E-14 && q0[8] == 5E-14 + 1E-8 * dσ
+
+        # Jet transport perturbation: `sigmas[k]` scales the `k`-th fitted variable
+        set_od_order(Float64, 1, 7)
+        params = Parameters(params; marsden_scalings = (0.0, 1E-15, 0.0))
+        dq = jtperturbation(vcat(fill(1E-6, 6), 4E-13), [1:6; 8], 9, 1, params)
+        @test iszero(dq[7]) && iszero(dq[9])
+        @test getcoeff(dq[8], [0, 0, 0, 0, 0, 0, 1]) == 4E-13
+        # Missing uncertainties fall back to `marsden_scalings`
+        dq = jtperturbation(fill(1E-6, 6), [1:6; 8], 9, 1, params)
+        @test getcoeff(dq[8], [0, 0, 0, 0, 0, 0, 1]) == 1E-15
     end
 
     @testset "BPlane" begin
@@ -227,6 +277,17 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test lov(0.5, (0.0, 1.5), Val(3)) ==
             [t1s(Taylor1(x.coeffs[1:3], 2)) for x in lov(0.5 + Taylor1(lovorder))]
         @test isa(string(lov), String)
+        # The jet transport scaling cancels out in the LOV: both scaling methods must
+        # agree to a small fraction of the nominal uncertainty
+        @test NEOs.numvars(IM) == 6 && NEOs.variables(IM) == collect(1:6)
+        L, Linv = NEOs.lovscalings(orbit, params)
+        @test L * Linv ≈ I(6) && L * L' ≈ NEOs.covariance(orbit)
+        Ls, Lsinv = NEOs.lovscalings(orbit, params; lovscaling = :sigmas)
+        @test Ls ≈ Diagonal(sigmas(orbit)) && Ls * Lsinv ≈ I(6)
+        lovs = lineofvariations(IM, params; σmax, lovorder, lovtol, lovscaling = :sigmas)
+        @test lovs.domain == lov.domain
+        @test all(σ -> maximum(abs, Linv * (lovs(σ) - lov(σ))) < 1E-3,
+                  (-σmax, -1.0, 0.0, 1.0, σmax))
 
         @test lov.domain == (-σmax, σmax)
         @test lbound(lov) == -σmax
