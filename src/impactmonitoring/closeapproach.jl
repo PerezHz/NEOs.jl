@@ -27,8 +27,7 @@ close approach with respect to a planet.
 end
 
 # Abbreviations
-const CloseApproachT1{T} = Union{CloseApproach{T, Taylor1{T}},
-    CloseApproach{T, Taylor1S{N, T}}} where {N}
+const CloseApproachT1{T} = CloseApproach{T, U} where {U <: TaylorLOV1{T}}
 
 # Outer constructors
 function CloseApproach(σ::T, domain::NTuple{2, T}, t::U, a::U, x::U, y::U, z::U,

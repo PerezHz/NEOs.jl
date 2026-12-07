@@ -12,7 +12,7 @@ using NEOs: dynamicalmodel, opticalindices, numtypes, nominaltime, radius,
       initialcondition, nominalstate, difft, domain_radius, convergence_radius,
       convergence_domain, isconvergent, timeofca, distance, radialvelocity,
       concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity,
-      trusted_domain, tpderivatives, distancederivatives, linkstatus, holes
+      trusted_domain, tpderivatives, distancederivatives, linkstatus, holes, segments
 
 const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
@@ -164,6 +164,60 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test length.(closeapproaches.(RTs)) == [2, 1]
         RTs = showersnreturns([w, x, CA(0.2, (0.1, 0.3); t0 = 1100.0)])
         @test length.(closeapproaches.(RTs)) == [2, 1]
+        # Segments: a single segment covers a linked return
+        ctol = 1E-3
+        RT = only(showersnreturns([w, x, y]; ctol))
+        S = only(segments(RT))
+        @test RT.ctol == ctol && RT.ltol == 10.0
+        @test S.idxs == 1:3
+        @test S.domain == (convergence_domain(w, ctol)[1], convergence_domain(y, ctol)[2])
+        @test isconvergent(RT)
+        @test length(S.cuts) == length(S.hws) == 2
+        @test all(S.cuts .- S.hws .> [sigma(w), sigma(x)])
+        @test all(S.cuts .+ S.hws .< [sigma(x), sigma(y)])
+        # Outside the blending windows, the owner polynomial is evaluated exactly
+        for (c, σ) in ((w, -0.2), (x, 0.0), (y, 0.2))
+            @test distance(RT, S, σ) == distance(c, σ) == distance(RT, σ)
+            @test targetplane(RT, σ) == targetplane(c, σ)
+            @test timeofca(RT, σ) == timeofca(c, σ)
+            @test distancederivatives(RT, σ) == distancederivatives(c, σ)
+        end
+        # Within a blending window, the result is smooth and consistent
+        σ, ε = S.cuts[1] + S.hws[1] / 2, 1E-6
+        @test distance(RT, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ)) - 2
+        @test radialvelocity(RT, σ) ≈ (distance(RT, σ + ε) - distance(RT, σ - ε)) / 2ε rtol = 1E-6
+        @test concavity(RT, σ) ≈
+            (radialvelocity(RT, σ + ε) - radialvelocity(RT, σ - ε)) / 2ε rtol = 1E-6
+        @test_throws AssertionError distance(RT, S, 1.0)
+        @test_throws ArgumentError distance(RT, 1.0)
+        # Gaps split the return and leave holes uncovered
+        RTg = only(showersnreturns([w, x, y]; ctol = 1E-12))
+        Ss = segments(RTg)
+        @test length(Ss) == 3
+        @test [S.idxs for S in Ss] == [1:1, 2:2, 3:3]
+        @test [S.domain for S in Ss] == convergence_domain.([w, x, y], 1E-12)
+        @test !isconvergent(RTg)
+        @test_throws ArgumentError distance(RTg, -0.1)
+        # Mismatched close approaches leave their overlap uncovered
+        ym = CA(0.2, (0.1, 0.3); Δ = 1.0)
+        dx, dy = convergence_domain(x, ctol), convergence_domain(ym, ctol)
+        RTm = only(showersnreturns([x, ym]; ctol, ltol = 1E-3))
+        @test [S.domain for S in segments(RTm)] == [(dx[1], dy[1]), (dx[2], dy[2])]
+        @test length(segments(only(showersnreturns([x, ym]; ctol)))) == 1
+        # Virtual impactors: shift ξ so that the trace crosses the planet where ζ = 0
+        σz = -sqrt(50 / 2000)
+        Δ = -fξ(σz, 0.0)
+        RTv = only(showersnreturns([CA(σ, (σ - 0.1, σ + 0.1); Δ) for σ in (-0.2, 0.0, 0.2)];
+                                   ctol))
+        VIs = virtualimpactors(RTv)
+        @test length(VIs) == 1
+        VI = VIs[1]
+        @test VI.domain[1] < σz < VI.domain[2] && width(VI) < 0.01
+        @test distance(RTv, VI.domain[1]) ≈ 0 atol = 1E-8
+        @test distance(RTv, VI.domain[2]) ≈ 0 atol = 1E-8
+        @test virtualimpactors([RTv, RTv]) == VIs
+        @test isempty(virtualimpactors(RTv; σmax = 0.1))
+        @test isempty(virtualimpactors(RTv; trange = (0.0, 999.0)))
     end
 
     @testset "Common" begin
@@ -441,7 +495,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test isa(string(CA), String)
 
         # Returns
-        RTs = showersnreturns(CAs)
+        RTs = showersnreturns(CAs; ctol)
         @test length(RTs) == 1
         RT = RTs[1]
 
@@ -459,23 +513,23 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
 
         @test 0.0 in RT
         @test TaylorSeries.order(RT) == TaylorSeries.order(CA)
-        @test nominaltime(RT, ctol) == timeofca(RT, 0.0, ctol) ≈ nominaltime(CA)
-        @test nominalstate(RT, ctol) == targetplane(RT, 0.0, ctol) ≈ nominalstate(CA)
-        @test convergence_domain(RT, ctol) == convergence_domain(CA, ctol)
-        @test isconvergent(RT, ctol)
+        @test timeofca(RT, 0.0) ≈ nominaltime(CA)
+        @test targetplane(RT, 0.0) ≈ nominalstate(CA)
+        @test only(segments(RT)).domain == convergence_domain(CA, ctol)
+        @test isconvergent(RT)
 
-        @test distance(CA, 0.0) ≈ distance(RT, 0.0, ctol) < 0
-        @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0, ctol)
-        @test concavity(CA, 0.0) ≈ concavity(RT, 0.0, ctol) > 0
+        @test distance(CA, 0.0) ≈ distance(RT, 0.0) < 0
+        @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0)
+        @test concavity(CA, 0.0) ≈ concavity(RT, 0.0) > 0
 
         # Virtual impactors
-        VIs = virtualimpactors(IM, lov, RTs, params; ctol)
+        VIs = virtualimpactors(IM, lov, RTs, params)
         @test length(VIs) == 1
         VI1 = VIs[1]
 
         σ = sigma(VI1)
         domain = (σ, σ)
-        subVI2 = VirtualImpactor(RT, σ, 0.0, domain, ctol)
+        subVI2 = VirtualImpactor(RT, σ, 0.0, domain)
         VI2 = verifyvirtualimpactor(IM, lov, subVI2, params)
 
         @test round(date(VI1), Minute) == round(date(VI2), Minute) == DateTime(2018, 06, 02, 16, 48)
@@ -654,7 +708,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test isa(string(CA), String)
 
         # Returns
-        RTs = showersnreturns(CAs)
+        RTs = showersnreturns(CAs; ctol)
         @test length(RTs) == 1
         RT = RTs[1]
 
@@ -672,23 +726,23 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
 
         @test 0.0 in RT
         @test TaylorSeries.order(RT) == TaylorSeries.order(CA)
-        @test nominaltime(RT, ctol) == timeofca(RT, 0.0, ctol) ≈ nominaltime(CA)
-        @test nominalstate(RT, ctol) == targetplane(RT, 0.0, ctol) ≈ nominalstate(CA)
-        @test convergence_domain(RT, ctol) == convergence_domain(CA, ctol)
-        @test isconvergent(RT, ctol)
+        @test timeofca(RT, 0.0) ≈ nominaltime(CA)
+        @test targetplane(RT, 0.0) ≈ nominalstate(CA)
+        @test only(segments(RT)).domain == convergence_domain(CA, ctol)
+        @test isconvergent(RT)
 
-        @test distance(CA, 0.0) ≈ distance(RT, 0.0, ctol) > 0
-        @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0, ctol)
-        @test concavity(CA, 0.0) ≈ concavity(RT, 0.0, ctol) > 0
+        @test distance(CA, 0.0) ≈ distance(RT, 0.0) > 0
+        @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0)
+        @test concavity(CA, 0.0) ≈ concavity(RT, 0.0) > 0
 
         # Virtual impactors
-        VIs = virtualimpactors(IM, lov, RTs, params; ctol)
+        VIs = virtualimpactors(IM, lov, RTs, params)
         @test isempty(VIs)
 
         σ = 0.0
         domain1, domain2 = (-σmax, σmax), (0.0, 0.0)
-        subVI1 = VirtualImpactor(RT, σ, 0.0, domain1, ctol)
-        subVI2 = VirtualImpactor(RT, σ, 0.0, domain2, ctol)
+        subVI1 = VirtualImpactor(RT, σ, 0.0, domain1)
+        subVI2 = VirtualImpactor(RT, σ, 0.0, domain2)
         VI1 = verifyvirtualimpactor(IM, lov, subVI1, params)
         VI2 = verifyvirtualimpactor(IM, lov, subVI2, params)
 

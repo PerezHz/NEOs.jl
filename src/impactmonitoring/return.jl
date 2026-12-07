@@ -26,6 +26,35 @@ not covered by the convergence domain of any of its close approaches.
 end
 
 """
+    Segment{T <: Real}
+
+A segment of the line of variations covered by a chain of linked close
+approaches of a [`Return`](@ref).
+
+# Fields
+
+- `domain::NTuple{2, T}`: covered segment of the line of variations.
+- `idxs::UnitRange{Int}`: indices of the linked close approaches in the return.
+- `cuts::Vector{T}`: LOV indices where each close approach takes over from the
+    previous one.
+- `hws::Vector{T}`: half-widths of the blending windows centered at `cuts`.
+"""
+@auto_hash_equals struct Segment{T <: Real}
+    domain::NTuple{2, T}
+    idxs::UnitRange{Int}
+    cuts::Vector{T}
+    hws::Vector{T}
+end
+
+lbound(x::Segment) = x.domain[1]
+ubound(x::Segment) = x.domain[2]
+in(σ::Real, x::Segment) = lbound(x) ≤ σ ≤ ubound(x)
+
+# Print method for Segment
+show(io::IO, x::Segment) = print(io, "Segment with ", length(x.idxs),
+    " VAs covering ", x.domain)
+
+"""
     Return{T, U <: Number} <: AbstractLineOfVariations{T}
 
 A set of virtual asteroids with contiguous LOV indices that have a close
@@ -35,21 +64,31 @@ approach within the same time window (shower).
 
 - `domain::NTuple{2, T}`: segment of the line of variations.
 - `CAs::Vector{CloseApproach{T, U}}`: vector of close approaches, sorted by LOV index.
-- `holes::Vector{Hole{T}}`: segments of `domain` not covered by `CAs` (empty
-    until the return is refined).
+- `ctol::T`: convergence tolerance [planet radii].
+- `ltol::T`: link tolerance [planet radii], see [`linkstatus`](@ref).
+- `segments::Vector{Segment{T}}`: segments of `domain` covered by chains of linked
+    close approaches.
+- `holes::Vector{Hole{T}}`: segments of `domain` not covered by `CAs`.
 """
 @auto_hash_equals struct Return{T, U <: Number} <: AbstractLineOfVariations{T}
     domain::NTuple{2, T}
     CAs::Vector{CloseApproach{T, U}}
+    ctol::T
+    ltol::T
+    segments::Vector{Segment{T}}
     holes::Vector{Hole{T}}
 end
 
 # Outer constructors
-Return(domain::NTuple{2, T}, CAs::Vector{CloseApproach{T, U}}) where {T, U} =
-    Return{T, U}(domain, CAs, Hole{T}[])
+function Return(CAs::Vector{CloseApproach{T, U}}, ctol::Real,
+                ltol::Real) where {T <: Real, U <: Number}
+    domain = (minimum(lbound, CAs), maximum(ubound, CAs))
+    Ss = _segments(CAs, T(ctol), T(ltol))
+    return Return{T, U}(domain, CAs, T(ctol), T(ltol), Ss, Hole{T}[])
+end
 
 # Abbreviations
-const ReturnT1{T} = Union{Return{T, Taylor1{T}}, Return{T, Taylor1S{N, T}}} where {N}
+const ReturnT1{T} = Return{T, U} where {U <: TaylorLOV1{T}}
 
 numtypes(::Return{T, U}) where {T, U} = T, U
 
@@ -64,6 +103,7 @@ end
 
 # AbstractLineOfVariations interface
 closeapproaches(x::Return) = x.CAs
+segments(x::Return) = x.segments
 holes(x::Return) = x.holes
 sigma(x::Return) = (lbound(x) + ubound(x)) / 2
 nominaltime(x::Return) = mean(nominaltime, x.CAs)
@@ -76,34 +116,119 @@ getindex(x::Return, idxs::AbstractVector{Int}) = x.CAs[idxs]
 firstindex(x::Return) = firstindex(x.CAs)
 lastindex(x::Return) = lastindex(x.CAs)
 
-isconvergent(x::Return, ctol::Real) = all(Base.Fix2(isconvergent, ctol), x.CAs)
+isconvergent(x::Return) = any(S -> lbound(S) ≤ lbound(x) && ubound(x) ≤ ubound(S),
+    segments(x))
 
-function convergence_domain(x::Return, ctol::Real)
-    ds = convergence_domain.(x.CAs, ctol)
-    return (minimum(first, ds), maximum(last, ds))
+# Each cut is the midpoint of the overlap of two consecutive convergence domains,
+# restricted to the interval between their LOV indices; each blending window spans
+# half of that overlap or a eighth of the interval, whichever is smaller
+function Segment(CAs::AbstractVector{CloseApproach{T, U}}, idxs::UnitRange{Int},
+                 domain::NTuple{2, T}, ctol::T) where {T <: Real, U <: Number}
+    N = length(idxs)
+    cuts, hws = Vector{T}(undef, N - 1), Vector{T}(undef, N - 1)
+    for (n, i) in enumerate(first(idxs):last(idxs)-1)
+        x, y = CAs[i], CAs[i+1]
+        a = max(convergence_domain(y, ctol)[1], sigma(x))
+        b = min(convergence_domain(x, ctol)[2], sigma(y))
+        cuts[n] = (a + b) / 2
+        hws[n] = min((b - a) / 2, (sigma(y) - sigma(x)) / 4) / 2
+    end
+    return Segment{T}(domain, idxs, cuts, hws)
 end
 
-function exponential_weights(x::CloseApproach, σ::Real, ctol::Real)
-    dσ = deltasigma(x, σ) / convergence_radius(x, ctol)
-    w = 1 / 1000^(abs(dσ) - 1)
-    return w
+# Divide a vector of close approaches, sorted by LOV index, into the segments of the
+# line of variations covered by chains of linked close approaches; gaps and the
+# overlaps of mismatched close approaches are left uncovered, and segments with an
+# empty domain are omitted
+function _segments(CAs::AbstractVector{<:CloseApproachT1}, ctol::T,
+                   ltol::T) where {T <: Real}
+    Ss = Vector{Segment{T}}(undef, 0)
+    i, lo = firstindex(CAs), convergence_domain(CAs[1], ctol)[1]
+    for j in eachindex(CAs)
+        if j == lastindex(CAs)
+            hi, next = convergence_domain(CAs[j], ctol)[2], zero(T)
+        else
+            linkstatus(CAs[j], CAs[j+1], ctol, ltol) == :linked && continue
+            dj, dk = convergence_domain(CAs[j], ctol), convergence_domain(CAs[j+1], ctol)
+            hi, next = min(dj[2], dk[1]), max(dj[2], dk[1])
+        end
+        lo < hi && push!(Ss, Segment(CAs, i:j, (lo, hi), ctol))
+        i, lo = j + 1, next
+    end
+    return Ss
 end
 
-for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(distance),
-    :(radialvelocity), :(concavity))
-    @eval begin
-        function $f(x::ReturnT1, σ::Real, ctol::Real)
-            d = convergence_domain(x, ctol)
-            @assert d[1] ≤ σ ≤ d[2] "`σ` is outside the convergence domain of `x`"
-            ws = @. exponential_weights(x.CAs, σ, ctol)
-            fs = @. $f(x.CAs, σ)
-            return mean(fs, weights(ws))
+# Without polynomials, no segment of the line of variations is covered
+_segments(::AbstractVector{<:CloseApproach}, ::T, ::T) where {T <: Real} = Segment{T}[]
+
+# Segment of `x` that covers `σ` (binary search)
+function _segment(x::Return, σ::Real)
+    Ss = segments(x)
+    k, lo, hi = 0, 1, length(Ss)
+    while lo ≤ hi
+        m = (lo + hi) >>> 1
+        if lbound(Ss[m]) ≤ σ
+            k, lo = m, m + 1
+        else
+            hi = m - 1
         end
     end
+    (k > 0 && σ ≤ ubound(Ss[k])) ||
+        throw(ArgumentError("`σ` is not covered by any segment of `x`"))
+    return Ss[k]
 end
 
-nominaltime(x::ReturnT1, ctol::Real) = timeofca(x, sigma(x), ctol)
-nominalstate(x::ReturnT1, ctol::Real) = targetplane(x, sigma(x), ctol)
+# Index `k` of the close approach of `x` that owns `σ` within the segment `S` and,
+# within a blending window (`blend == true`), the weight `φ` of `x.CAs[k+1]` and its
+# first two derivatives (quintic smoothstep)
+function _owner(x::Return{T}, S::Segment{T}, σ::Real) where {T <: Real}
+    @assert σ in S "`σ` is outside the domain of `S`"
+    i = searchsortedlast(S.cuts, σ) + 1
+    for n in (i - 1, i)
+        (1 ≤ n ≤ length(S.cuts) && S.hws[n] > 0) || continue
+        w = 2 * S.hws[n]
+        s = (σ - S.cuts[n]) / w + one(T) / 2
+        if 0 < s < 1
+            φ = s^3 * (10 - 15s + 6s^2)
+            dφ = 30 * s^2 * (1 - s)^2 / w
+            d2φ = 60 * s * (1 - s) * (1 - 2s) / w^2
+            return first(S.idxs) + n - 1, true, φ, dφ, d2φ
+        end
+    end
+    return first(S.idxs) + i - 1, false, zero(T), zero(T), zero(T)
+end
+
+# Evaluate a function `f(::CloseApproach, σ)` on the segment `S` of `x`
+function _blend(f::Function, x::Return, S::Segment, σ::Real)
+    k, blend, φ, _, _ = _owner(x, S, σ)
+    blend || return f(x.CAs[k], σ)
+    return (1 - φ) * f(x.CAs[k], σ) + φ * f(x.CAs[k+1], σ)
+end
+
+# The derivatives include those of the blending weight, so that `radialvelocity`
+# and `concavity` are the exact derivatives of `distance`
+function distancederivatives(x::ReturnT1, S::Segment, σ::Real)
+    k, blend, φ, dφ, d2φ = _owner(x, S, σ)
+    blend || return distancederivatives(x.CAs[k], σ)
+    f0, f1, f2 = distancederivatives(x.CAs[k], σ)
+    g0, g1, g2 = distancederivatives(x.CAs[k+1], σ)
+    return (1 - φ) * f0 + φ * g0,
+           (1 - φ) * f1 + φ * g1 + dφ * (g0 - f0),
+           (1 - φ) * f2 + φ * g2 + 2dφ * (g1 - f1) + d2φ * (g0 - f0)
+end
+
+radialvelocity(x::ReturnT1, S::Segment, σ::Real) = distancederivatives(x, S, σ)[2]
+concavity(x::ReturnT1, S::Segment, σ::Real) = distancederivatives(x, S, σ)[3]
+
+for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(distance))
+    @eval $f(x::ReturnT1, S::Segment, σ::Real) = _blend($f, x, S, σ)
+end
+
+# Evaluation on a return, through the segment that covers `σ`
+for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(distance),
+          :(distancederivatives), :(radialvelocity), :(concavity))
+    @eval $f(x::ReturnT1, σ::Real) = $f(x, _segment(x, σ), σ)
+end
 
 issamereturn(x::CloseApproach, y::CloseApproach, Δt::Real) = (x.tp == y.tp) &&
     ubound(x) == lbound(y) && difft(x, y) < Δt
@@ -134,16 +259,17 @@ function bestmatch(CAs::AbstractVector{<:CloseApproach}, alive::BitVector,
 end
 
 """
-    showersnreturns(CAs [, Δt])
+    showersnreturns(CAs [, Δt]; ctol = 1.0, ltol = 10.0)
 
-Aggregate a vector of close approaches into a vector of returns
-given a time window `Δt` [days] (default: `45.0`).
+Aggregate a vector of close approaches into a vector of returns given a time
+window `Δt` [days] (default: `45.0`), a convergence tolerance `ctol` and a link
+tolerance `ltol` [planet radii]; see [`linkstatus`](@ref).
 
 When a virtual asteroid has several close approaches that can continue a return,
 the one whose target plane coordinates best match at the shared boundary is chosen.
 """
-function showersnreturns(x::AbstractVector{CloseApproach{T, U}},
-                         Δt::Real = 45.0) where {T <: Real, U <: Number}
+function showersnreturns(x::AbstractVector{CloseApproach{T, U}}, Δt::Real = 45.0;
+                         ctol::Real = 1.0, ltol::Real = 10.0) where {T <: Real, U <: Number}
     CAs = sort!(deepcopy(x), by = nominaltime)
     # Close approaches indexed by their lower (upper) bound
     bylb, byub = Dict{T, Vector{Int}}(), Dict{T, Vector{Int}}()
@@ -174,19 +300,17 @@ function showersnreturns(x::AbstractVector{CloseApproach{T, U}},
             alive[j] = false
             push!(idxs, j)
         end
-        RT = CAs[idxs]
-        domain = (lbound(first(RT)), ubound(last(RT)))
-        push!(RTs, Return(domain, RT))
+        push!(RTs, Return(CAs[idxs], ctol, ltol))
     end
     sort!(RTs, by = nominaltime)
 
     return RTs
 end
 
-function showersnreturns(x::Vector{Vector{CloseApproach{T, U}}},
-                         Δt::Real = 45.0) where {T <: Real, U <: Number}
+function showersnreturns(x::Vector{Vector{CloseApproach{T, U}}}, Δt::Real = 45.0;
+                         ctol::Real = 1.0, ltol::Real = 10.0) where {T <: Real, U <: Number}
     CAs = reduce(vcat, x)
     sort!(CAs, by = nominaltime)
-    RTs = showersnreturns(CAs, Δt)
+    RTs = showersnreturns(CAs, Δt; ctol, ltol)
     return RTs
 end
