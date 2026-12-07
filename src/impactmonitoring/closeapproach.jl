@@ -63,14 +63,23 @@ TaylorSeries.order(x::CloseApproach{T, U}) where {T, U <: TaylorLOV} =
 
 domain_radius(x::CloseApproach) = max(ubound(x) - sigma(x), sigma(x) - lbound(x))
 
-convergence_radius(x::NumberNotSeries, ctol::Real) = ctol / zero(x)
+convergence_radius(x::Number, ctol::Real) = ctol / zero(x)
 
-convergence_radius(x::AbstractSeries, ctol::Real) =
-    (ctol / norm(x[end], Inf))^(1 / TaylorSeries.order(x))
+# Coefficient of degree `k`; a `HomogeneousPolynomial` for `TaylorN`, which has
+# no `getcoeff(::TaylorN, ::Int)` method
+_coeff(x::AbstractSeries, k::Int) = x[k]
+_coeff(x::Taylor1S, k::Int) = getcoeff(x, k)
 
-# Taylor1S <: Real, so it must not fall into the `NumberNotSeries` method
-convergence_radius(x::Taylor1S, ctol::Real) =
-    (ctol / norm(getcoeff(x, TaylorSeries.order(x)), Inf))^(1 / TaylorSeries.order(x))
+# Radius at which the term of degree `k` of `x` reaches `ctol`
+_coeffradius(x::TaylorLOV, k::Int, ctol::Real) = (ctol / norm(_coeff(x, k), Inf))^(1 / k)
+
+# The convergence radius is estimated from the last two coefficients, as in the
+# step size control of TaylorIntegration
+function convergence_radius(x::TaylorLOV, ctol::Real)
+    n = TaylorSeries.order(x)
+    r = _coeffradius(x, n, ctol)
+    return n > 1 ? min(r, _coeffradius(x, n - 1, ctol)) : r
+end
 
 function convergence_radius(x::CloseApproach, ctol::Real)
     return min(
@@ -84,6 +93,12 @@ function convergence_domain(x::CloseApproach, ctol::Real)
     d = domain_radius(x)
     r = convergence_radius(x, ctol)
     return (sigma(x) - r*d, sigma(x) + r*d)
+end
+
+# Convergence domain of `x` clipped to `domain`, e.g. the domain of the LOV
+function trusted_domain(x::CloseApproach, ctol::Real, domain::NTuple{2, <:Real})
+    a, b = convergence_domain(x, ctol)
+    return (max(a, domain[1]), min(b, domain[2]))
 end
 
 isconvergent(x, ctol::Real) = convergence_radius(x, ctol) > 1
@@ -110,47 +125,63 @@ function distance(x::CloseApproachT1, σ::Real)
     return hypot(x.x(dσ), x.y(dσ)) - x.z(dσ)
 end
 
-function radialvelocity(x::CloseApproachT1, σ::Real)
-    dσ = deltasigma(x, σ)
-    n = TaylorSeries.order(x)
-    ξ, ζ, b = getcoeff(x.x, n), getcoeff(x.y, n), getcoeff(x.z, n)
-    dξ, dζ, db = zero(ξ), zero(ζ), zero(b)
+# Value and first two derivatives of the polynomial `p` at `dx` (Horner's rule)
+function _horner2(p, dx::Number)
+    n = TaylorSeries.order(p)
+    v = getcoeff(p, n) + zero(dx)
+    d1, d2 = zero(v), zero(v)
     for i in n-1:-1:0
-        dξ = ξ + dσ * dξ
-        dζ = ζ + dσ * dζ
-        db = b + dσ * db
-        ξ = getcoeff(x.x, i) + dσ * ξ
-        ζ = getcoeff(x.y, i) + dσ * ζ
-        b = getcoeff(x.z, i) + dσ * b
+        d2 = d2 * dx + 2d1
+        d1 = d1 * dx + v
+        v = v * dx + getcoeff(p, i)
     end
-    r = hypot(ξ, ζ)
-    rv = ξ*dξ + ζ*dζ
-    return (rv/r - db) / domain_radius(x)
+    return v, d1, d2
 end
 
-function concavity(x::CloseApproachT1, σ::Real)
-    dσ = deltasigma(x, σ)
-    n = TaylorSeries.order(x)
-    ξ = getcoeff(x.x, n-1) + dσ * getcoeff(x.x, n)
-    ζ = getcoeff(x.y, n-1) + dσ * getcoeff(x.y, n)
-    b = getcoeff(x.z, n-1) + dσ * getcoeff(x.z, n)
-    dξ, dζ, db = getcoeff(x.x, n), getcoeff(x.y, n), getcoeff(x.z, n)
-    d2ξ, d2ζ, d2b = zero(ξ), zero(ζ), zero(b)
-    for i in n-2:-1:0
-        d2ξ = 2dξ + dσ * d2ξ
-        d2ζ = 2dζ + dσ * d2ζ
-        d2b = 2db + dσ * d2b
-        dξ = ξ + dσ * dξ
-        dζ = ζ + dσ * dζ
-        db = b + dσ * db
-        ξ = getcoeff(x.x, i) + dσ * ξ
-        ζ = getcoeff(x.y, i) + dσ * ζ
-        b = getcoeff(x.z, i) + dσ * b
-    end
+# Value and first two derivatives, with respect to the LOV index, of the target plane
+# coordinates (`x`, `y`), impact cross section (`z`) and time (`t`) of `x` at `σ`
+function tpderivatives(x::CloseApproachT1, σ::Real)
+    d, dσ = domain_radius(x), deltasigma(x, σ)
+    f = p -> (v = _horner2(p, dσ); (v[1], v[2] / d, v[3] / d^2))
+    return (x = f(x.x), y = f(x.y), z = f(x.z), t = f(x.t))
+end
+
+# Value and first two derivatives of `distance(x, σ)` with respect to the LOV index
+function distancederivatives(x::CloseApproachT1, σ::Real)
+    D = tpderivatives(x, σ)
+    (ξ, dξ, d2ξ), (ζ, dζ, d2ζ), (b, db, d2b) = D.x, D.y, D.z
     r = hypot(ξ, ζ)
-    rv = ξ*dξ + ζ*dζ
-    ra = ξ*d2ξ + dξ^2 + ζ*d2ζ + dζ^2
-    return ( ra / r - rv^2 / r^3 - d2b) / domain_radius(x)^2
+    rv = ξ * dξ + ζ * dζ
+    ra = ξ * d2ξ + dξ^2 + ζ * d2ζ + dζ^2
+    return r - b, rv / r - db, ra / r - rv^2 / r^3 - d2b
+end
+
+radialvelocity(x::CloseApproachT1, σ::Real) = distancederivatives(x, σ)[2]
+
+concavity(x::CloseApproachT1, σ::Real) = distancederivatives(x, σ)[3]
+
+"""
+    linkstatus(x, y, ctol, ltol)
+
+Classify the link between two close approaches `x` and `y`, with `sigma(x) < sigma(y)`,
+given a convergence tolerance `ctol` and a link tolerance `ltol` [planet radii]:
+- `:linked`: the convergence domains overlap and, at the endpoints and midpoint of
+    the overlap (restricted to `[sigma(x), sigma(y)]`), the target plane coordinates
+    and impact cross sections differ by at most `ltol`.
+- `:mismatch`: the convergence domains overlap, but the above condition fails or the
+    target planes are of different type.
+- `:gap`: the convergence domains do not overlap.
+"""
+function linkstatus(x::CloseApproachT1, y::CloseApproachT1, ctol::Real, ltol::Real)
+    @assert sigma(x) < sigma(y) "`x` must precede `y` on the line of variations"
+    dx, dy = convergence_domain(x, ctol), convergence_domain(y, ctol)
+    dx[2] < dy[1] && return :gap
+    targetplane(x) == targetplane(y) || return :mismatch
+    a, b = max(dy[1], sigma(x)), min(dx[2], sigma(y))
+    for σ in (a, (a + b) / 2, b)
+        maximum(abs, targetplane(x, σ) - targetplane(y, σ)) > ltol && return :mismatch
+    end
+    return :linked
 end
 
 # Root-finding function for `closeapproaches`

@@ -11,7 +11,8 @@ using Test
 using NEOs: dynamicalmodel, opticalindices, numtypes, nominaltime, radius,
       initialcondition, nominalstate, difft, domain_radius, convergence_radius,
       convergence_domain, isconvergent, timeofca, distance, radialvelocity,
-      concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity
+      concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity,
+      trusted_domain, tpderivatives, distancederivatives, linkstatus
 
 const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
@@ -100,6 +101,52 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         TaylorSeries.set_taylor1_varname("t")
         Y = Taylor1([t1s(Taylor1([0.0, 0.1], 1)), t1s(Taylor1([-2.0, -0.3], 1))], 1)
         @test sprint(show, Y) == "  0.1 σ + 𝒪(σ²) + ( - 2.0 - 0.3 σ + 𝒪(σ²)) t + 𝒪(t²)"
+    end
+
+    @testset "Close approaches" begin
+        T1S = NEOs.Taylor1S{5, Float64}
+        # Convergence radius from the last two coefficients
+        X = T1S((1.0, 0.0, 0.0, 1E-3, 0.0))
+        @test convergence_radius(X, 1.0) ≈ 10.0
+        @test convergence_radius(t1(X), 1.0) == convergence_radius(X, 1.0)
+        @test isinf(convergence_radius(T1S((1.0, 2.0, 0.0, 0.0, 0.0)), 1.0))
+        # Synthetic close approaches: expansions around σ over (σ - h, σ + h) of a
+        # smooth target plane trace with a pole of ξ at σ = 2
+        fξ(s, Δ) = 10.0 + 100.0 * s + 1.0 / (2.0 - s) + Δ
+        fζ(s) = -50.0 + 2000.0 * s^2
+        TP = BPlane{T1S}
+        function CA(σ, h; Δ = 0.0, tp = TP)
+            s = σ + h * NEOs.Taylor1S(Float64, Val(5))
+            return CloseApproach(σ, (σ - h, σ + h), 1000.0 + 3.0 * s, -0.01 + 0.0 * s,
+                                 fξ(s, Δ), fζ(s), 2.0 + 0.0 * s, tp)
+        end
+        x, y = CA(0.0, 0.1), CA(0.2, 0.1)
+        # Trusted domain
+        a, b = convergence_domain(x, 1E-3)
+        @test trusted_domain(x, 1E-3, (-5.0, 5.0)) == (a, b)
+        @test trusted_domain(x, 1E-3, (0.0, 0.05)) == (0.0, 0.05)
+        # Derivatives with respect to the LOV index
+        σ = 0.05
+        D = tpderivatives(x, σ)
+        @test D.x[1] ≈ fξ(σ, 0.0) && D.y[1] ≈ fζ(σ) && D.z[1] ≈ 2 && D.t[1] ≈ 1000 + 3σ
+        @test D.x[2] ≈ 100 + 1 / (2 - σ)^2 rtol = 1E-6
+        @test D.x[3] ≈ 2 / (2 - σ)^3 rtol = 1E-3
+        @test D.y[2] ≈ 4000σ && D.y[3] ≈ 4000 && D.t[2] ≈ 3
+        @test D.t[3] ≈ 0 atol = 1E-10
+        d0, d1, d2 = distancederivatives(x, σ)
+        ε = 1E-5
+        @test d0 == distance(x, σ)
+        @test d1 == radialvelocity(x, σ)
+        @test d2 == concavity(x, σ)
+        @test d1 ≈ (distance(x, σ + ε) - distance(x, σ - ε)) / 2ε rtol = 1E-6
+        @test d2 ≈ (radialvelocity(x, σ + ε) - radialvelocity(x, σ - ε)) / 2ε rtol = 1E-6
+        # Links
+        @test linkstatus(x, y, 1E-3, 1E-3) == :linked
+        @test linkstatus(x, CA(0.2, 0.1; Δ = 1.0), 1E-3, 1E-3) == :mismatch
+        @test linkstatus(x, CA(0.2, 0.1; tp = MTP{T1S}), 1E-3, 1E-3) == :mismatch
+        @test linkstatus(x, y, 1E-12, 1E-3) == :gap
+        @test linkstatus(x, y, Inf, 1E-3) == :linked
+        @test_throws AssertionError linkstatus(y, x, 1E-3, 1E-3)
     end
 
     @testset "Common" begin
@@ -336,7 +383,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
 
         # Close approaches
         nyears = 0.4 / yr
-        ctol = 0.01
+        ctol = 1.0
         CAs = closeapproaches(IM, VA, nyears, params; ctol)
         # Serial and multi-threaded close approaches must agree exactly
         @test params.threads
@@ -549,7 +596,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
 
         # Close approaches
         nyears = 26 / yr
-        ctol = 0.01
+        ctol = 1.0
         CAs = closeapproaches(IM, VA, nyears, params; ctol)
         # Serial and multi-threaded close approaches must agree exactly
         @test params.threads
