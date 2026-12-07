@@ -12,7 +12,7 @@ using NEOs: dynamicalmodel, opticalindices, numtypes, nominaltime, radius,
       initialcondition, nominalstate, difft, domain_radius, convergence_radius,
       convergence_domain, isconvergent, timeofca, distance, radialvelocity,
       concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity,
-      trusted_domain, tpderivatives, distancederivatives, linkstatus
+      trusted_domain, tpderivatives, distancederivatives, linkstatus, holes
 
 const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
@@ -103,24 +103,24 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test sprint(show, Y) == "  0.1 σ + 𝒪(σ²) + ( - 2.0 - 0.3 σ + 𝒪(σ²)) t + 𝒪(t²)"
     end
 
-    @testset "Close approaches" begin
+    @testset "Close approaches and returns" begin
         T1S = NEOs.Taylor1S{5, Float64}
         # Convergence radius from the last two coefficients
         X = T1S((1.0, 0.0, 0.0, 1E-3, 0.0))
         @test convergence_radius(X, 1.0) ≈ 10.0
         @test convergence_radius(t1(X), 1.0) == convergence_radius(X, 1.0)
         @test isinf(convergence_radius(T1S((1.0, 2.0, 0.0, 0.0, 0.0)), 1.0))
-        # Synthetic close approaches: expansions around σ over (σ - h, σ + h) of a
-        # smooth target plane trace with a pole of ξ at σ = 2
+        # Synthetic close approaches: expansions around σ over `dom` of a smooth
+        # target plane trace with a pole of ξ at σ = 2
         fξ(s, Δ) = 10.0 + 100.0 * s + 1.0 / (2.0 - s) + Δ
         fζ(s) = -50.0 + 2000.0 * s^2
         TP = BPlane{T1S}
-        function CA(σ, h; Δ = 0.0, tp = TP)
-            s = σ + h * NEOs.Taylor1S(Float64, Val(5))
-            return CloseApproach(σ, (σ - h, σ + h), 1000.0 + 3.0 * s, -0.01 + 0.0 * s,
-                                 fξ(s, Δ), fζ(s), 2.0 + 0.0 * s, tp)
+        function CA(σ, dom; Δ = 0.0, tp = TP, t0 = 1000.0)
+            s = σ + max(dom[2] - σ, σ - dom[1]) * NEOs.Taylor1S(Float64, Val(5))
+            return CloseApproach(σ, dom, t0 + 3.0 * s, -0.01 + 0.0 * s, fξ(s, Δ),
+                                 fζ(s), 2.0 + 0.0 * s, tp)
         end
-        x, y = CA(0.0, 0.1), CA(0.2, 0.1)
+        x, y = CA(0.0, (-0.1, 0.1)), CA(0.2, (0.1, 0.3))
         # Trusted domain
         a, b = convergence_domain(x, 1E-3)
         @test trusted_domain(x, 1E-3, (-5.0, 5.0)) == (a, b)
@@ -142,11 +142,28 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test d2 ≈ (radialvelocity(x, σ + ε) - radialvelocity(x, σ - ε)) / 2ε rtol = 1E-6
         # Links
         @test linkstatus(x, y, 1E-3, 1E-3) == :linked
-        @test linkstatus(x, CA(0.2, 0.1; Δ = 1.0), 1E-3, 1E-3) == :mismatch
-        @test linkstatus(x, CA(0.2, 0.1; tp = MTP{T1S}), 1E-3, 1E-3) == :mismatch
+        @test linkstatus(x, CA(0.2, (0.1, 0.3); Δ = 1.0), 1E-3, 1E-3) == :mismatch
+        @test linkstatus(x, CA(0.2, (0.1, 0.3); tp = MTP{T1S}), 1E-3, 1E-3) == :mismatch
         @test linkstatus(x, y, 1E-12, 1E-3) == :gap
         @test linkstatus(x, y, Inf, 1E-3) == :linked
         @test_throws AssertionError linkstatus(y, x, 1E-3, 1E-3)
+        # Returns: the last virtual asteroid has two close approaches that can continue
+        # the return; `z` is earlier in time, but `y` matches at the shared boundary
+        w = CA(-0.2, (-0.3, -0.1))
+        z = CA(0.2, (0.1, 0.3); Δ = 100.0, t0 = 999.6)
+        CAs = [y, z, x, w]
+        RTs = showersnreturns(CAs)
+        @test RTs == showersnreturns([[w, x], [y, z]])
+        @test length(RTs) == 2
+        @test closeapproaches(RTs[1]) == [w, x, y]
+        @test closeapproaches(RTs[2]) == [z]
+        @test RTs[1].domain == (-0.3, 0.3) && RTs[2].domain == (0.1, 0.3)
+        @test isempty(holes(RTs[1])) && isempty(holes(RTs[2]))
+        # Different target planes or times out of the window split the return
+        RTs = showersnreturns([w, x, CA(0.2, (0.1, 0.3); tp = MTP{T1S})])
+        @test length.(closeapproaches.(RTs)) == [2, 1]
+        RTs = showersnreturns([w, x, CA(0.2, (0.1, 0.3); t0 = 1100.0)])
+        @test length.(closeapproaches.(RTs)) == [2, 1]
     end
 
     @testset "Common" begin
