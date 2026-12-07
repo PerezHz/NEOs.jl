@@ -12,7 +12,8 @@ using NEOs: dynamicalmodel, opticalindices, numtypes, nominaltime, radius,
       initialcondition, nominalstate, difft, domain_radius, convergence_radius,
       convergence_domain, isconvergent, timeofca, distance, radialvelocity,
       concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity,
-      trusted_domain, tpderivatives, distancederivatives, linkstatus, holes, segments
+      trusted_domain, tpderivatives, distancederivatives, linkstatus, holes, segments,
+      coverage, unresolvedprobability, iscandidate, lovdensity
 
 const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
@@ -112,12 +113,12 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test isinf(convergence_radius(T1S((1.0, 2.0, 0.0, 0.0, 0.0)), 1.0))
         # Synthetic close approaches: expansions around σ over `dom` of a smooth
         # target plane trace with a pole of ξ at σ = 2
-        fξ(s, Δ) = 10.0 + 100.0 * s + 1.0 / (2.0 - s) + Δ
+        fξ(s, Δ, a1 = 100.0) = 10.0 + a1 * s + 1.0 / (2.0 - s) + Δ
         fζ(s) = -50.0 + 2000.0 * s^2
         TP = BPlane{T1S}
-        function CA(σ, dom; Δ = 0.0, tp = TP, t0 = 1000.0)
+        function CA(σ, dom; Δ = 0.0, tp = TP, t0 = 1000.0, a1 = 100.0)
             s = σ + max(dom[2] - σ, σ - dom[1]) * NEOs.Taylor1S(Float64, Val(5))
-            return CloseApproach(σ, dom, t0 + 3.0 * s, -0.01 + 0.0 * s, fξ(s, Δ),
+            return CloseApproach(σ, dom, t0 + 3.0 * s, -0.01 + 0.0 * s, fξ(s, Δ, a1),
                                  fζ(s), 2.0 + 0.0 * s, tp)
         end
         x, y = CA(0.0, (-0.1, 0.1)), CA(0.2, (0.1, 0.3))
@@ -204,6 +205,38 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         RTm = only(showersnreturns([x, ym]; ctol, ltol = 1E-3))
         @test [S.domain for S in segments(RTm)] == [(dx[1], dy[1]), (dx[2], dy[2])]
         @test length(segments(only(showersnreturns([x, ym]; ctol)))) == 1
+        # Holes: none in a linked return covered beyond its extended domain
+        @test isempty(holes(RT))
+        @test coverage(RT) == 1
+        # Holes of a return with gaps
+        Hs = holes(RTg)
+        cw, cx, cy = convergence_domain.((w, x, y), 1E-12)
+        lo, hi = lbound(w) - domain_radius(w), ubound(y) + domain_radius(y)
+        @test [H.kind for H in Hs] == [:head, :gap, :gap, :tail]
+        @test [H.domain for H in Hs] ==
+            [(lo, cw[1]), (cw[2], cx[1]), (cx[2], cy[1]), (cy[2], hi)]
+        @test all(H -> H.status == :pending && iszero(H.nprobes), Hs)
+        @test coverage(RTg) < 1E-3
+        # Gap between w and x: probability bound from the minimum stretching
+        H = Hs[2]
+        a, b = H.domain
+        Dw, Dx = tpderivatives(w, a), tpderivatives(x, b)
+        Smin = min(hypot(Dw.x[2], Dw.y[2]), hypot(Dx.x[2], Dx.y[2]))
+        @test H.ipbound ≈ min(impact_probability(a, b), 2 * 2 * lovdensity(b) / Smin)
+        @test !H.tip
+        # Second-order extrapolation of the trace into the gap
+        dtrue = minimum(σ -> hypot(fξ(σ, 0.0), fζ(σ)) - 2, range(a, b, length = 10_000))
+        @test H.dmin ≈ dtrue atol = 0.1
+        @test iscandidate(H, 1E-7, 100.0) && !iscandidate(H, 1E-7, 1.0)
+        @test iszero(unresolvedprobability([RTg]))
+        @test unresolvedprobability([RTg]; status = (:pending,)) ≈ sum(H -> H.ipbound, Hs)
+        # Mismatched close approaches leave a hole over their overlap
+        Hm = only(holes(RTm))
+        @test Hm.kind == :mismatch && Hm.domain == (dy[1], dx[2])
+        # Tip: the stretching vanishes at σ = 0, within the tail of a singleton
+        Ht = holes(only(showersnreturns([CA(-0.1, (-0.2, 0.0); a1 = -0.25)]; ctol = 1E-12)))
+        @test [H.kind for H in Ht] == [:head, :tail]
+        @test !Ht[1].tip && Ht[2].tip
         # Virtual impactors: shift ξ so that the trace crosses the planet where ζ = 0
         σz = -sqrt(50 / 2000)
         Δ = -fξ(σz, 0.0)

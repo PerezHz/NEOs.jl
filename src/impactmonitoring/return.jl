@@ -9,10 +9,14 @@ not covered by the convergence domain of any of its close approaches.
 - `domain::NTuple{2, T}`: uncovered segment of the line of variations.
 - `kind::Symbol`: either `:gap`, `:mismatch`, `:head` or `:tail`.
 - `ipbound::T`: upper bound of the impact probability of a virtual impactor
-    within the hole.
-- `dmin::T`: predicted minimum distance to the planet [planet radii].
-- `tip::Bool`: whether the stretching vanishes within the hole.
-- `status::Symbol`: either `:negligible`, `:linked`, `:broken` or `:unresolved`.
+    within the hole, i.e. the minimum between the probability of `domain` and
+    `2 b p / S`, where `b` is the impact cross section, `p` the maximum LOV density
+    in `domain` and `S` the minimum stretching at the boundaries of the hole.
+- `dmin::T`: minimum distance to the planet [planet radii] predicted by a
+    second-order extrapolation of the target plane trace into the hole.
+- `tip::Bool`: whether the stretching, extrapolated into the hole, vanishes.
+- `status::Symbol`: either `:pending`, `:negligible`, `:linked`, `:broken`
+    or `:unresolved`.
 - `nprobes::Int`: number of probes.
 """
 @auto_hash_equals struct Hole{T <: Real}
@@ -68,7 +72,9 @@ approach within the same time window (shower).
 - `ltol::T`: link tolerance [planet radii], see [`linkstatus`](@ref).
 - `segments::Vector{Segment{T}}`: segments of `domain` covered by chains of linked
     close approaches.
-- `holes::Vector{Hole{T}}`: segments of `domain` not covered by `CAs`.
+- `holes::Vector{Hole{T}}`: segments of the line of variations not covered by
+    `segments`, between the boundaries of `domain` extended by the half-width of
+    the first (last) virtual asteroid.
 """
 @auto_hash_equals struct Return{T, U <: Number} <: AbstractLineOfVariations{T}
     domain::NTuple{2, T}
@@ -84,7 +90,8 @@ function Return(CAs::Vector{CloseApproach{T, U}}, ctol::Real,
                 ltol::Real) where {T <: Real, U <: Number}
     domain = (minimum(lbound, CAs), maximum(ubound, CAs))
     Ss = _segments(CAs, T(ctol), T(ltol))
-    return Return{T, U}(domain, CAs, T(ctol), T(ltol), Ss, Hole{T}[])
+    Hs = _holes(CAs, Ss, T(ctol))
+    return Return{T, U}(domain, CAs, T(ctol), T(ltol), Ss, Hs)
 end
 
 # Abbreviations
@@ -160,6 +167,110 @@ end
 
 # Without polynomials, no segment of the line of variations is covered
 _segments(::AbstractVector{<:CloseApproach}, ::T, ::T) where {T <: Real} = Segment{T}[]
+
+# Geometry of a hole of width `w` as seen from the close approach `c` at the boundary
+# `σe`, with the hole towards `dir` (±1): stretching, impact cross section, whether the
+# stretching vanishes within the hole, and the minimum distance predicted by a
+# second-order extrapolation of the target plane trace
+function _holeside(c::CloseApproachT1, σe::T, dir::Int, w::T) where {T <: Real}
+    D = tpderivatives(c, σe)
+    (ξ, dξ, d2ξ), (ζ, dζ, d2ζ), b = D.x, D.y, D.z[1]
+    S = hypot(dξ, dζ)
+    tip = iszero(S) || S + dir * w * (dξ * d2ξ + dζ * d2ζ) / S ≤ 0
+    dmin = T(Inf)
+    for λ in Base.range(zero(T), w, length = 101)
+        μ = dir * λ
+        ρ = hypot(ξ + μ * dξ + μ^2 * d2ξ / 2, ζ + μ * dζ + μ^2 * d2ζ / 2)
+        dmin = min(dmin, ρ - b)
+    end
+    return S, b, tip, dmin
+end
+
+# Hole over `domain`, seen from each `(c, dir)` in `sides`; within the overlap of two
+# mismatched close approaches, both polynomials are also evaluated
+function _hole(kind::Symbol, domain::NTuple{2, T}, sides) where {T <: Real}
+    a, b = domain
+    w = b - a
+    P = impact_probability(a, b)
+    isempty(sides) && return Hole{T}(domain, kind, P, T(-Inf), false, :pending, 0)
+    Smin, bmax, tip, dmin = T(Inf), zero(T), false, T(Inf)
+    for (c, dir) in sides
+        S, bc, t, d = _holeside(c, dir > 0 ? a : b, dir, w)
+        Smin, bmax, tip, dmin = min(Smin, S), max(bmax, bc), tip || t, min(dmin, d)
+    end
+    if kind == :mismatch
+        for σ in Base.range(a, b, length = 101), (c, _) in sides
+            dmin = min(dmin, distance(c, σ))
+        end
+    end
+    p = lovdensity(clamp(zero(T), a, b))
+    ipbound = min(P, 2 * bmax * p / Smin)
+    return Hole{T}(domain, kind, ipbound, dmin, tip, :pending, 0)
+end
+
+# Holes of a vector of close approaches, sorted by LOV index, given its segments: the
+# complement of the segments between the boundaries of the domain of the close
+# approaches, extended by the half-width of the first (last) virtual asteroid
+function _holes(CAs::AbstractVector{<:CloseApproachT1}, Ss::Vector{Segment{T}},
+                ctol::T) where {T <: Real}
+    Hs = Vector{Hole{T}}(undef, 0)
+    lo = minimum(lbound, CAs) - domain_radius(first(CAs))
+    hi = maximum(ubound, CAs) + domain_radius(last(CAs))
+    σ = lo
+    for (n, S) in enumerate(Ss)
+        if lbound(S) > σ
+            if isone(n)
+                push!(Hs, _hole(:head, (σ, lbound(S)), ((CAs[first(S.idxs)], -1),)))
+            else
+                j, k = last(Ss[n-1].idxs), first(S.idxs)
+                overlaps = convergence_domain(CAs[j], ctol)[2] ≥
+                    convergence_domain(CAs[k], ctol)[1]
+                kind = (k == j + 1 && overlaps) ? :mismatch : :gap
+                push!(Hs, _hole(kind, (σ, lbound(S)), ((CAs[j], 1), (CAs[k], -1))))
+            end
+        end
+        σ = max(σ, ubound(S))
+    end
+    if σ < hi
+        if isempty(Ss)
+            push!(Hs, _hole(:gap, (σ, hi), ()))
+        else
+            push!(Hs, _hole(:tail, (σ, hi), ((CAs[last(Ss[end].idxs)], 1),)))
+        end
+    end
+    return Hs
+end
+
+# Without polynomials, the holes are unknown
+_holes(::AbstractVector{<:CloseApproach}, ::Vector{Segment{T}}, ::T) where {T <: Real} =
+    Hole{T}[]
+
+"""
+    coverage(x::Return)
+
+Return the fraction of the probability of the domain of `x` covered by its segments.
+"""
+function coverage(x::Return)
+    a, b = x.domain
+    C = sum(segments(x); init = zero(a)) do S
+        max(zero(a), impact_probability(max(a, lbound(S)), min(b, ubound(S))))
+    end
+    return C / impact_probability(a, b)
+end
+
+iscandidate(x::Hole, ipmin::Real, dprobe::Real) =
+    (x.ipbound ≥ ipmin || x.tip) && x.dmin < dprobe
+
+"""
+    unresolvedprobability(RTs; status = (:negligible, :unresolved))
+
+Return the sum of the impact probability bounds of the holes of the returns `RTs`
+whose status is in `status`.
+"""
+unresolvedprobability(RTs::AbstractVector{<:Return{T}};
+                      status = (:negligible, :unresolved)) where {T <: Real} =
+    sum(H.ipbound for RT in RTs for H in holes(RT) if H.status in status;
+        init = zero(T))
 
 # Segment of `x` that covers `σ` (binary search)
 function _segment(x::Return, σ::Real)
