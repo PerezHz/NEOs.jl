@@ -77,6 +77,10 @@ abstract type AbstractVirtualImpactor{T <: Real} <: AbstractImpactMonitoring end
 overlap(a::NTuple{2, T}, b::NTuple{2, T}) where {T <: Real} =
     (a[1] ≤ b[2]) && (b[1] ≤ a[2])
 
+# Intersection of two domains; it is empty if its first endpoint exceeds the second
+intersection(a::NTuple{2, Real}, b::NTuple{2, Real}) =
+    promote(max(a[1], b[1]), min(a[2], b[2]))
+
 isspurious(::AbstractVirtualImpactor) = false
 
 # Print methods for AbstractVirtualImpactor

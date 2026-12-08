@@ -228,8 +228,11 @@ end
 const EARTH_ORIENTATION_MODEL = earthorientationmodel(SSEPHMODEL)
 const allocate_c2t_earth, t2c_earth! = earthorientationfunctions(SSEPHMODEL)
 
-const MINDTTDB::DateTime = julian2datetime(firsttime(sseph) + JD_J2000)
-const MAXDTTDB::DateTime = julian2datetime(lasttime(sseph) + JD_J2000)
+# First and last times covered by the solar system ephemeris [days since J2000 TDB]
+const MINDAYSTDB, MAXDAYSTDB = minmax(firsttime(sseph), lasttime(sseph))
+
+const MINDTTDB::DateTime = julian2datetime(MINDAYSTDB + JD_J2000)
+const MAXDTTDB::DateTime = julian2datetime(MAXDAYSTDB + JD_J2000)
 
 """
     print_sseph_summary()

@@ -20,6 +20,8 @@ end
 
 # Abbreviations
 const TaylorLOV = Union{AbstractSeries, Taylor1S}
+# Univariate polynomials, i.e. those that can be evaluated at a LOV index
+const TaylorLOV1{T} = Union{Taylor1{T}, Taylor1S{N, T} where {N}}
 
 # Outer constructors
 Taylor1S(c::Tuple{T, Vararg{T}}) where {T <: Real} = Taylor1S{length(c), T}(c)
