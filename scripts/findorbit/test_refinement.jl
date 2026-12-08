@@ -18,6 +18,11 @@ function jtls(od, orbit, params; kwargs...)
     return popfirst!(results)
 end
 
+function gaussiod(od, params)
+    push!(calls, (; method=:gaussiod, params, od))
+    return popfirst!(results)
+end
+
 function propres(od, q0, jd0, params)
     return nothing, nothing, [testresidual(100.0) for _ in od.optical]
 end
@@ -97,6 +102,33 @@ end
             covariance[1,1] = entry
             @test !hasvalidcovariance(testorbit(8,0.5; covariance))
         end
+    end
+
+    @testset "Single-apparition tracklet holdouts" begin
+        # Four pairs on four nights, so each omission leaves three tracklets.
+        obs = NEOs.parse_optical_mpc80(join(map(1:8) do i
+            line = chomp(observations[i].source)
+            string(line[1:15], @sprintf("2000 01 %09.6f", cld(i,2)+i/1000),
+                   line[33:end], "\n")
+        end))
+        fits = [testorbit(6, 0.1; optical=obs[includedindices(8,opticalindices(t))],
+                          excluded=Int[]) for t in reduce_tracklets(obs)]
+        prepare!()
+        @test isnothing(trackletholdoutseed(obs, Parameters(params; max_per=10.0), overrides))
+        @test isempty(calls)
+        # Two successful omissions must not be decided on RMS.
+        prepare!(fits[1], emptyorbit, fits[3], emptyorbit)
+        @test isnothing(trackletholdoutseed(obs, params, overrides))
+        @test length(calls) == 4
+        @test all(c -> !c.params.outrej && c.params.χ2_rej == params.χ2_rej, calls)
+
+        NEOs.set_od_order(Float64, 1, 6)
+        x = NEOs.TaylorSeries.variables(Float64, 1)
+        r = NEOs.OpticalResidual{Float64,eltype(x)}(5+x[1], x[2], 1.0, 1.0, 0.0, 0.0, 0.5)
+        x0 = zeros(6)
+        @test predictionchi2(r, x0, zeros(6,6)) ≈ 25/(1-0.5^2)
+        @test predictionchi2(r, x0, 4.0 * Matrix(I,6,6)) ≈ 25/(5-0.5^2/5)
+        @test isnan(predictionchi2(r, x0, fill(NaN,6,6)))
     end
 
     @testset "Tracklet RMS is unweighted and includes outliers" begin

@@ -686,6 +686,53 @@ function singleapparition(apps::AbstractApparitionVector, params::Parameters,
 end
 
 """
+    trackletholdoutseed(optical, params, obs_sigmas)
+
+After a failed single-apparition fit, try Gauss with one tracklet left out at a
+time. Return a seed only if exactly one omission fits every remaining position
+and every omitted position disagrees with its prediction, including uncertainty.
+"""
+function trackletholdoutseed(optical::AbstractOpticalVector, params::Parameters, obs_sigmas)
+    tracklets = reduce_tracklets(optical)
+    # Keep at least three tracklets for Gauss and bound the number of retries.
+    4 <= length(tracklets) <= 8 || return nothing
+    max_drop = round(Int, params.max_per * length(optical) / 100)
+    trial = Parameters(params; outrej = false, verbose = false)
+    candidate = nothing
+    held = Int[]
+    nvalid = 0
+    for trk in tracklets
+        idxs = opticalindices(trk)
+        length(idxs) <= max_drop || continue
+        keep = includedindices(length(optical), idxs)
+        od = overriddenod(newtonian!, optical[keep], obs_sigmas)
+        count(t -> nobs(t) >= 2, od.tracklets) >= 3 || continue
+        seed = gaussiod(od, trial)
+        valid = isodvalid(od, seed, trial) && hasvalidcovariance(seed) &&
+                nfitoptical(seed) == length(keep) && nrms(seed) < MAX_ACCEPTABLE_NRMS
+        println("• Gauss without ", observatory(trk).code, " at ", date(trk), ": ",
+                valid ? "fits all $(length(keep)) remaining observations" : "no accepted fit")
+        valid || continue
+        nvalid += 1
+        candidate, held = seed, idxs
+    end
+    nvalid > 1 && println("• More than one tracklet omission fits; not selecting an orbit")
+    nvalid == 1 || return nothing
+
+    od = overriddenod(newtonian!, optical, obs_sigmas)
+    q0 = postfitinitialcondition(candidate, params; jet = true)
+    _, _, res = propres(od, q0, epoch(candidate) + PE.J2000, params; idxs = held)
+    length(res) == length(held) || return nothing
+    x0 = zeros(length(NEOs.variables(candidate)))
+    scores = [predictionchi2(r, x0, NEOs.covariance(candidate)) for r in res]
+    cutoff = params.χ2_rej + NEOs.carpino_smoothing(nfitoptical(candidate), params.fudge)
+    all(s -> isfinite(s) && s > cutoff, scores) || return nothing
+    @printf("• Omitting %s tracklet: minimum held-out χ² %.2f (threshold %.2f)\n",
+            observatory(optical[first(held)]).code, minimum(scores), cutoff)
+    return candidate
+end
+
+"""
     reusefit(f, fits, orbit, optical, params; kwargs...)
 
 Reuse a completed fit only for the same starting orbit, observations, parameters
@@ -1192,6 +1239,18 @@ function residualchi(res::NEOs.OpticalResidual)
     return sqrt((ξα^2 + ξδ^2 - 2ρ * ξα * ξδ) / (1 - ρ^2))
 end
 
+# A held-out observation is independent of the fit: add the prediction
+# covariance to the measurement covariance in the same normalized RA/Dec units.
+function predictionchi2(res::NEOs.OpticalResidual, x0, covariance)
+    ρ = corr(res)
+    abs(ρ) < 1 || return NaN
+    tangent = [ra(res), dec(res)]
+    Γ = Symmetric(NEOs.project(tangent, x0, covariance) + [1 ρ; ρ 1])
+    all(isfinite, Γ) && isposdef(Γ) || return NaN
+    ξ = NEOs.cte.(tangent)
+    return dot(ξ, Γ \ ξ)
+end
+
 function printexcludedresiduals(optical::AbstractOpticalVector,
                                 ores::AbstractVector{<:NEOs.OpticalResidual},
                                 excluded::AbstractVector{Int})
@@ -1404,9 +1463,7 @@ function ephemerisgeometry(t::Real, xa::AbstractVector, params::Parameters)
     )
 end
 
-function postfitpropagation(orbit::LeastSquaresOrbit, tmin::Real, tmax::Real,
-                            params::Parameters; jet::Bool = false)
-    t0 = epoch(orbit)
+function postfitinitialcondition(orbit::LeastSquaresOrbit, params::Parameters; jet::Bool)
     variables = NEOs.variables(orbit)
     Ndof = NEOs.dof(orbit)
     q0 = NEOs.initialcondition(orbit, epoch(orbit) + PE.J2000, Ndof, params)
@@ -1415,6 +1472,13 @@ function postfitpropagation(orbit::LeastSquaresOrbit, tmin::Real, tmax::Real,
         NEOs.set_od_order(T, 1, length(variables))
         q0 += NEOs.jtperturbation(ones(T, Ndof), variables, Ndof, 1, params)
     end
+    return q0
+end
+
+function postfitpropagation(orbit::LeastSquaresOrbit, tmin::Real, tmax::Real,
+                            params::Parameters; jet::Bool = false)
+    t0 = epoch(orbit)
+    q0 = postfitinitialcondition(orbit, params; jet)
     margin = 0.1
     tlo = min(tmin, t0) - margin
     thi = max(tmax, t0) + margin
@@ -2169,6 +2233,9 @@ such as `["X05=0.1"]`. `epoch` is a Julian Date in TDB. `max_rej_perc` sets the
 maximum automatic rejection percentage (0 to 100) throughout the fit, including
 preliminary orbits and linkage refinement. It does not change rejection thresholds
 or the observations explicitly excluded with `exclude_fit`.
+If a single apparition with four to eight tracklets has no preliminary orbit,
+try leaving out one tracklet within the rejection budget. Only a unique fit
+with inconsistent held-out positions is accepted. `force_all_fit` skips this retry.
 
 Progress and warnings are printed, but the final report and orbit saving are separate:
 use `printreport(result)` and `saveorbit(filename, result)`. Repeated calls in the
@@ -2333,14 +2400,24 @@ function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}
     (; orbit, reference) = orbitapptype(apps, params, obs_sigmas;
                          all_seeds, cometary_nongravs, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                          max_rms_jump_factor, max_rms_jump_arcsec)
-    iszero(orbit) && error(
-        "Unable to determine a preliminary orbit from the fitted observations"
-    )
     # The reference-based gravity fit already tested all additions. Do not undo
     # its selection by repeating the same full-arc attempt during final refinement.
     refinement_optical = !isnothing(reference) && !force_all_fit &&
                          final_dynamics === gravityonly! ? orbit.optical : fit_optical
-    orbit = finalrefinement(final_dynamics, orbit, refinement_optical, params, obs_sigmas;
+    refinement_params = params
+    if iszero(orbit) && length(apps) == 1 && !force_all_fit && max_rej_perc > 0
+        seed = trackletholdoutseed(fit_optical, params, obs_sigmas)
+        if !isnothing(seed)
+            orbit = seed
+            refinement_optical = seed.optical
+            # Count the omitted tracklet against the same total rejection budget.
+            n = length(fit_optical)
+            remaining = round(Int, params.max_per * n / 100) - (n - noptical(seed))
+            refinement_params = Parameters(params; max_per = 100 * remaining / noptical(seed))
+        end
+    end
+    iszero(orbit) && error("Unable to determine a preliminary orbit from the fitted observations")
+    orbit = finalrefinement(final_dynamics, orbit, refinement_optical, refinement_params, obs_sigmas;
                             marsden_scalings = nongrav_scalings,
                             reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
                             force_all_fit, max_rms_jump_factor, max_rms_jump_arcsec,
