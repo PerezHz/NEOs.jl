@@ -14,9 +14,10 @@ not covered by the convergence domain of any of its close approaches.
     in `domain` and `S` the minimum stretching at the boundaries of the hole.
 - `dmin::T`: minimum distance to the planet [planet radii] predicted by a
     second-order extrapolation of the target plane trace into the hole.
+- `σmin::T`: LOV index of `dmin`.
 - `tip::Bool`: whether the stretching, extrapolated into the hole, vanishes.
-- `status::Symbol`: either `:pending`, `:negligible`, `:linked`, `:broken`
-    or `:unresolved`.
+- `status::Symbol`: either `:pending` (before refinement), `:negligible`, `:linked`,
+    `:broken` or `:unresolved`; see [`refinereturns`](@ref).
 - `nprobes::Int`: number of probes.
 """
 @auto_hash_equals struct Hole{T <: Real}
@@ -24,10 +25,19 @@ not covered by the convergence domain of any of its close approaches.
     kind::Symbol
     ipbound::T
     dmin::T
+    σmin::T
     tip::Bool
     status::Symbol
     nprobes::Int
 end
+
+lbound(x::Hole) = x.domain[1]
+ubound(x::Hole) = x.domain[2]
+width(x::Hole) = width(x.domain)
+
+# Copy of `x` with another status and number of probes
+Hole(x::Hole{T}, status::Symbol, nprobes::Int) where {T <: Real} = Hole{T}(x.domain,
+    x.kind, x.ipbound, x.dmin, x.σmin, x.tip, status, nprobes)
 
 """
     Segment{T <: Real}
@@ -52,6 +62,7 @@ end
 
 lbound(x::Segment) = x.domain[1]
 ubound(x::Segment) = x.domain[2]
+width(x::Segment) = width(x.domain)
 in(σ::Real, x::Segment) = lbound(x) ≤ σ ≤ ubound(x)
 
 # Print method for Segment
@@ -96,6 +107,8 @@ end
 
 # Abbreviations
 const ReturnT1{T} = Return{T, U} where {U <: TaylorLOV1{T}}
+const Shower{T, U} = AbstractVector{Return{T, U}}
+const ShowerT1{T} = Shower{T, U} where {U <: TaylorLOV1{T}}
 
 numtypes(::Return{T, U}) where {T, U} = T, U
 
@@ -135,8 +148,8 @@ function Segment(CAs::AbstractVector{CloseApproach{T, U}}, idxs::UnitRange{Int},
     cuts, hws = Vector{T}(undef, N - 1), Vector{T}(undef, N - 1)
     for (n, i) in enumerate(first(idxs):last(idxs)-1)
         x, y = CAs[i], CAs[i+1]
-        a = max(convergence_domain(y, ctol)[1], sigma(x))
-        b = min(convergence_domain(x, ctol)[2], sigma(y))
+        dx, dy = convergence_domain(x, ctol), convergence_domain(y, ctol)
+        a, b = intersection(intersection(dx, dy), (sigma(x), sigma(y)))
         cuts[n] = (a + b) / 2
         hws[n] = min((b - a) / 2, (sigma(y) - sigma(x)) / 4) / 2
     end
@@ -171,19 +184,19 @@ _segments(::AbstractVector{<:CloseApproach}, ::T, ::T) where {T <: Real} = Segme
 # Geometry of a hole of width `w` as seen from the close approach `c` at the boundary
 # `σe`, with the hole towards `dir` (±1): stretching, impact cross section, whether the
 # stretching vanishes within the hole, and the minimum distance predicted by a
-# second-order extrapolation of the target plane trace
+# second-order extrapolation of the target plane trace, with its LOV index
 function _holeside(c::CloseApproachT1, σe::T, dir::Int, w::T) where {T <: Real}
     D = tpderivatives(c, σe)
     (ξ, dξ, d2ξ), (ζ, dζ, d2ζ), b = D.x, D.y, D.z[1]
     S = hypot(dξ, dζ)
     tip = iszero(S) || S + dir * w * (dξ * d2ξ + dζ * d2ζ) / S ≤ 0
-    dmin = T(Inf)
+    dmin, σmin = T(Inf), σe
     for λ in Base.range(zero(T), w, length = 101)
         μ = dir * λ
-        ρ = hypot(ξ + μ * dξ + μ^2 * d2ξ / 2, ζ + μ * dζ + μ^2 * d2ζ / 2)
-        dmin = min(dmin, ρ - b)
+        d = hypot(ξ + μ * dξ + μ^2 * d2ξ / 2, ζ + μ * dζ + μ^2 * d2ζ / 2) - b
+        d < dmin && ((dmin, σmin) = (d, σe + μ))
     end
-    return S, b, tip, dmin
+    return S, b, tip, dmin, σmin
 end
 
 # Hole over `domain`, seen from each `(c, dir)` in `sides`; within the overlap of two
@@ -192,20 +205,23 @@ function _hole(kind::Symbol, domain::NTuple{2, T}, sides) where {T <: Real}
     a, b = domain
     w = b - a
     P = impact_probability(a, b)
-    isempty(sides) && return Hole{T}(domain, kind, P, T(-Inf), false, :pending, 0)
-    Smin, bmax, tip, dmin = T(Inf), zero(T), false, T(Inf)
+    isempty(sides) &&
+        return Hole{T}(domain, kind, P, T(-Inf), (a + b) / 2, false, :pending, 0)
+    Smin, bmax, tip, dmin, σmin = T(Inf), zero(T), false, T(Inf), (a + b) / 2
     for (c, dir) in sides
-        S, bc, t, d = _holeside(c, dir > 0 ? a : b, dir, w)
-        Smin, bmax, tip, dmin = min(Smin, S), max(bmax, bc), tip || t, min(dmin, d)
+        S, bc, t, d, σd = _holeside(c, dir > 0 ? a : b, dir, w)
+        Smin, bmax, tip = min(Smin, S), max(bmax, bc), tip || t
+        d < dmin && ((dmin, σmin) = (d, σd))
     end
     if kind == :mismatch
         for σ in Base.range(a, b, length = 101), (c, _) in sides
-            dmin = min(dmin, distance(c, σ))
+            d = distance(c, σ)
+            d < dmin && ((dmin, σmin) = (d, σ))
         end
     end
     p = lovdensity(clamp(zero(T), a, b))
     ipbound = min(P, 2 * bmax * p / Smin)
-    return Hole{T}(domain, kind, ipbound, dmin, tip, :pending, 0)
+    return Hole{T}(domain, kind, ipbound, dmin, σmin, tip, :pending, 0)
 end
 
 # Holes of a vector of close approaches, sorted by LOV index, given its segments: the
@@ -251,11 +267,10 @@ _holes(::AbstractVector{<:CloseApproach}, ::Vector{Segment{T}}, ::T) where {T <:
 Return the fraction of the probability of the domain of `x` covered by its segments.
 """
 function coverage(x::Return)
-    a, b = x.domain
-    C = sum(segments(x); init = zero(a)) do S
-        max(zero(a), impact_probability(max(a, lbound(S)), min(b, ubound(S))))
+    C = sum(segments(x); init = zero(lbound(x))) do S
+        max(zero(lbound(x)), impact_probability(intersection(x.domain, S.domain)...))
     end
-    return C / impact_probability(a, b)
+    return C / impact_probability(lbound(x), ubound(x))
 end
 
 iscandidate(x::Hole, ipmin::Real, dprobe::Real) =
@@ -267,7 +282,7 @@ iscandidate(x::Hole, ipmin::Real, dprobe::Real) =
 Return the sum of the impact probability bounds of the holes of the returns `RTs`
 whose status is in `status`.
 """
-unresolvedprobability(RTs::AbstractVector{<:Return{T}};
+unresolvedprobability(RTs::Shower{T};
                       status = (:negligible, :unresolved)) where {T <: Real} =
     sum(H.ipbound for RT in RTs for H in holes(RT) if H.status in status;
         init = zero(T))
@@ -344,26 +359,29 @@ end
 issamereturn(x::CloseApproach, y::CloseApproach, Δt::Real) = (x.tp == y.tp) &&
     ubound(x) == lbound(y) && difft(x, y) < Δt
 
-# Distance between the target plane coordinates of `x` and `y` at their shared boundary;
-# without polynomials, every candidate ties and the earliest one is chosen
-function boundarymismatch(x::CloseApproachT1, y::CloseApproachT1)
-    σ = ubound(x)
-    return hypot(x.x(deltasigma(x, σ)) - y.x(deltasigma(y, σ)),
-                 x.y(deltasigma(x, σ)) - y.y(deltasigma(y, σ)))
+# Distance between the target plane coordinates of `x` and `y` at their shared boundary,
+# each evaluated at the point of its convergence domain closest to the boundary; without
+# polynomials, every candidate ties and the earliest one is chosen
+function boundarymismatch(x::CloseApproachT1, y::CloseApproachT1, ctol::Real)
+    σx = clamp(ubound(x), convergence_domain(x, ctol)...)
+    σy = clamp(ubound(x), convergence_domain(y, ctol)...)
+    P, Q = targetplane(x, σx), targetplane(y, σy)
+    return hypot(P[1] - Q[1], P[2] - Q[2])
 end
 
-boundarymismatch(::CloseApproach, ::CloseApproach) = false
+boundarymismatch(::CloseApproach, ::CloseApproach, ::Real) = false
 
 # Index of the candidate in `idxs` that best continues `x`, towards higher (`fwd = true`)
 # or lower LOV indices; ties are broken by the earliest time of close approach
 function bestmatch(CAs::AbstractVector{<:CloseApproach}, alive::BitVector,
-                   idxs::AbstractVector{Int}, x::CloseApproach, Δt::Real, fwd::Bool)
+                   idxs::AbstractVector{Int}, x::CloseApproach, Δt::Real,
+                   ctol::Real, fwd::Bool)
     j, m = 0, Inf
     for i in idxs
         alive[i] || continue
         y = CAs[i]
         (fwd ? issamereturn(x, y, Δt) : issamereturn(y, x, Δt)) || continue
-        d = fwd ? boundarymismatch(x, y) : boundarymismatch(y, x)
+        d = fwd ? boundarymismatch(x, y, ctol) : boundarymismatch(y, x, ctol)
         d < m && ((j, m) = (i, d))
     end
     return j
@@ -398,7 +416,7 @@ function showersnreturns(x::AbstractVector{CloseApproach{T, U}}, Δt::Real = 45.
         # Extend towards lower LOV indices
         while true
             c = CAs[first(idxs)]
-            j = bestmatch(CAs, alive, get(byub, lbound(c), none), c, Δt, false)
+            j = bestmatch(CAs, alive, get(byub, lbound(c), none), c, Δt, ctol, false)
             iszero(j) && break
             alive[j] = false
             pushfirst!(idxs, j)
@@ -406,7 +424,7 @@ function showersnreturns(x::AbstractVector{CloseApproach{T, U}}, Δt::Real = 45.
         # Extend towards higher LOV indices
         while true
             c = CAs[last(idxs)]
-            j = bestmatch(CAs, alive, get(bylb, ubound(c), none), c, Δt, true)
+            j = bestmatch(CAs, alive, get(bylb, ubound(c), none), c, Δt, ctol, true)
             iszero(j) && break
             alive[j] = false
             push!(idxs, j)

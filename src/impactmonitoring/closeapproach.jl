@@ -96,8 +96,7 @@ end
 
 # Convergence domain of `x` clipped to `domain`, e.g. the domain of the LOV
 function trusted_domain(x::CloseApproach, ctol::Real, domain::NTuple{2, <:Real})
-    a, b = convergence_domain(x, ctol)
-    return (max(a, domain[1]), min(b, domain[2]))
+    return intersection(convergence_domain(x, ctol), domain)
 end
 
 isconvergent(x, ctol::Real) = convergence_radius(x, ctol) > 1
@@ -176,7 +175,7 @@ function linkstatus(x::CloseApproachT1, y::CloseApproachT1, ctol::Real, ltol::Re
     dx, dy = convergence_domain(x, ctol), convergence_domain(y, ctol)
     dx[2] < dy[1] && return :gap
     targetplane(x) == targetplane(y) || return :mismatch
-    a, b = max(dy[1], sigma(x)), min(dx[2], sigma(y))
+    a, b = intersection(intersection(dx, dy), (sigma(x), sigma(y)))
     for σ in (a, (a + b) / 2, b)
         maximum(abs, targetplane(x, σ) - targetplane(y, σ)) > ltol && return :mismatch
     end

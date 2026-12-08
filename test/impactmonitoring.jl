@@ -13,7 +13,7 @@ using NEOs: dynamicalmodel, opticalindices, numtypes, nominaltime, radius,
       convergence_domain, isconvergent, timeofca, distance, radialvelocity,
       concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity,
       trusted_domain, tpderivatives, distancederivatives, linkstatus, holes, segments,
-      coverage, unresolvedprobability, iscandidate, lovdensity
+      coverage, unresolvedprobability, iscandidate, lovdensity, refinereturns
 
 const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
@@ -122,6 +122,9 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
                                  fζ(s), 2.0 + 0.0 * s, tp)
         end
         x, y = CA(0.0, (-0.1, 0.1)), CA(0.2, (0.1, 0.3))
+        # Intersection of domains
+        @test NEOs.intersection((0.0, 2.0), (1, 3)) === (1.0, 2.0)
+        @test NEOs.intersection((0.0, 1.0), (2.0, 3.0)) == (2.0, 1.0)
         # Trusted domain
         a, b = convergence_domain(x, 1E-3)
         @test trusted_domain(x, 1E-3, (-5.0, 5.0)) == (a, b)
@@ -216,10 +219,13 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test [H.domain for H in Hs] ==
             [(lo, cw[1]), (cw[2], cx[1]), (cx[2], cy[1]), (cy[2], hi)]
         @test all(H -> H.status == :pending && iszero(H.nprobes), Hs)
-        @test coverage(RTg) < 1E-3
+        @test coverage(RTg) < 3E-3
         # Gap between w and x: probability bound from the minimum stretching
         H = Hs[2]
         a, b = H.domain
+        @test lbound(H) == a && ubound(H) == b && width(H) == b - a
+        @test NEOs.Hole(H, :unresolved, 2).status == :unresolved
+        @test NEOs.Hole(H, :unresolved, 2).nprobes == 2
         Dw, Dx = tpderivatives(w, a), tpderivatives(x, b)
         Smin = min(hypot(Dw.x[2], Dw.y[2]), hypot(Dx.x[2], Dx.y[2]))
         @test H.ipbound ≈ min(impact_probability(a, b), 2 * 2 * lovdensity(b) / Smin)
@@ -227,7 +233,9 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         # Second-order extrapolation of the trace into the gap
         dtrue = minimum(σ -> hypot(fξ(σ, 0.0), fζ(σ)) - 2, range(a, b, length = 10_000))
         @test H.dmin ≈ dtrue atol = 0.1
-        @test iscandidate(H, 1E-7, 100.0) && !iscandidate(H, 1E-7, 1.0)
+        @test a ≤ H.σmin ≤ b
+        @test H.σmin ≈ -sqrt(50 / 2000) atol = 5E-3
+        @test iscandidate(H, 1E-6, 100.0) && !iscandidate(H, 1E-6, 1.0)
         @test iszero(unresolvedprobability([RTg]))
         @test unresolvedprobability([RTg]; status = (:pending,)) ≈ sum(H -> H.ipbound, Hs)
         # Mismatched close approaches leave a hole over their overlap
@@ -572,6 +580,30 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test width(VI2) == 0.0
         @test !isspurious(VI1) && !isspurious(VI2)
         @test !isoutlov(VI1) && isoutlov(VI2)
+
+        # Refinement: the close approach covers the whole LOV, so there are no
+        # candidate holes within the domain of the LOV and no probes
+        RTr = only(refinereturns(IM, lov, RTs, params))
+        @test closeapproaches(RTr) == closeapproaches(RT)
+        @test segments(RTr) == segments(RT)
+        @test all(H -> H.status == :negligible && iszero(H.nprobes), holes(RTr))
+        # With a tiny convergence tolerance, the candidate holes are probed
+        RTs2 = showersnreturns(CAs; ctol = 1E-12)
+        RT2 = only(RTs2)
+        @test any(H -> iscandidate(H, 1E-6, 100.0), holes(RT2))
+        RTr2 = only(refinereturns(IM, lov, RTs2, params; maxprobes = 2,
+                                  maxprobes_total = 3))
+        @test RTr2.ctol == RT2.ctol && RTr2.ltol == RT2.ltol
+        @test issorted(closeapproaches(RTr2), by = sigma)
+        @test length(closeapproaches(RTr2)) ≤ 4
+        @test any(H -> H.nprobes > 0, holes(RTr2))
+        @test all(H -> H.status in (:negligible, :linked, :broken, :unresolved),
+                  holes(RTr2))
+        # Without probes, the candidate holes are unresolved
+        RTr3 = only(refinereturns(IM, lov, RTs2, params; maxprobes_total = 0))
+        @test closeapproaches(RTr3) == closeapproaches(RT2)
+        @test any(H -> H.status == :unresolved, holes(RTr3))
+        @test all(H -> iszero(H.nprobes), holes(RTr3))
 
         @test semiwidth(VI1) == semiwidth(VI2) > 0
         @test stretching(VI1) == stretching(VI2) > 0

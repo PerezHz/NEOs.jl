@@ -43,8 +43,6 @@ VirtualImpactor(RT::ReturnT1{T}, σ::T, σimp::T, domain::NTuple{2, T}) where {T
     VirtualImpactor(RT, _segment(RT, σ), σ, σimp, domain)
 
 # Abbreviations
-const Shower{T, U} = AbstractVector{Return{T, U}}
-const ShowerT1{T} = Shower{T, U} where {U <: TaylorLOV1{T}}
 
 # AbstractVirtualImpactor interface
 sigma(x::VirtualImpactor) = x.σ
@@ -56,6 +54,8 @@ impact_probability(x::VirtualImpactor) = x.ip
 
 date(x::VirtualImpactor) = days2dtutc(nominaltime(x))
 
+lbound(x::VirtualImpactor) = x.domain[1]
+ubound(x::VirtualImpactor) = x.domain[2]
 width(x::VirtualImpactor) = width(x.domain)
 
 isoutlov(x::VirtualImpactor) = iszero(width(x))
@@ -272,7 +272,7 @@ end
 # Merge virtual impactors whose domains overlap, sorted by domain; `RTs[i]` and `Ss[i]`
 # are the return and segment where `VIs[i]` was found
 function mergevirtualimpactors(
-        VIs::Vector{VirtualImpactor{T}}, RTs::AbstractVector{<:Return{T}},
+        VIs::Vector{VirtualImpactor{T}}, RTs::ShowerT1{T},
         Ss::Vector{Segment{T}}
     ) where {T <: Real}
     newVIs, newRTs, newSs = VIs[1:1], RTs[1:1], Ss[1:1]
@@ -285,7 +285,7 @@ function mergevirtualimpactors(
             push!(newSs, S)
             continue
         end
-        domain = (min(VIa.domain[1], VI.domain[1]), max(VIa.domain[2], VI.domain[2]))
+        domain = (min(lbound(VIa), lbound(VI)), max(ubound(VIa), ubound(VI)))
         σ = midpoint(domain)
         # Evaluate at the midpoint, in the earliest segment that covers it; otherwise,
         # at the point of the first segment closest to the midpoint (never in a hole)
@@ -310,7 +310,7 @@ function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
     # Allocate memory
     VIs = Vector{VirtualImpactor{T}}(undef, 0)
     # Search domain
-    a, b = max(lbound(S), -σmax), min(ubound(S), σmax)
+    a, b = intersection(S.domain, (-σmax, σmax))
     b - a < (1 + no_pts) * eps(T) && return VIs
     # Pieces: the domain is split at the edges of the blending windows
     bps = [a, b]
@@ -433,8 +433,7 @@ function virtualimpactors(
     # Find all the virtual impactors in RTs, within the time range covered
     # by both the solar system and the target ephemerides
     σmax = ubound(lov)
-    t1, t2 = minmaxdays(IM.target)
-    trange = (max(MINDAYSTDB, t1), min(MAXDAYSTDB, t2))
+    trange = intersection((MINDAYSTDB, MAXDAYSTDB), minmaxdays(IM.target))
     VIs = virtualimpactors(RTs; σmax, no_pts, dmax, trange)
     # Eliminate spurious virtual impactors
     newVIs = Vector{VirtualImpactor{T}}(undef, length(VIs))
