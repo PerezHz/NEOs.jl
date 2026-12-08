@@ -526,12 +526,14 @@ end
 
 # Naive initial conditions for iod
 function initcond(A::AdmissibleRegion)
-    v_ρ = sum(A.v_ρ_domain) / 2
+    # These four guesses are for the first component only.
+    ρlo, ρhi = NEOs.rangedomain(A)
+    v_ρ = mean(NEOs.rangeratedomain(A))
     return [
-        (A.ρ_domain[1], v_ρ, :log),
-        (10^(sum(log10, A.ρ_domain) / 2), v_ρ, :log),
-        (sum(A.ρ_domain) / 2, v_ρ, :linear),
-        (A.ρ_domain[2], v_ρ, :linear),
+        (ρlo, v_ρ, :log),
+        (10^((log10(ρlo) + log10(ρhi)) / 2), v_ρ, :log),
+        ((ρlo + ρhi) / 2, v_ρ, :linear),
+        (ρhi, v_ρ, :linear),
     ]
 end
 
@@ -546,68 +548,55 @@ function fullarctracklet(optical::AbstractOpticalVector)
     ))
 end
 
-function distantadmissibleregions(A::AdmissibleRegion)
-    roots = NEOs.find_zeros(
-        ρ -> NEOs._arhelenergydis(A.coeffs, A.a_max, ρ), NEOs.R_EA, 100.0
-    )
-    length(roots) >= 3 || return AdmissibleRegion[]
-    regions = AdmissibleRegion[]
-    for i in 1:length(roots)-1
-        ρlo, ρhi = roots[i], roots[i+1]
-        ρlo > A.ρ_domain[2] || continue
-        grid = range(ρlo, ρhi; length = 101)[2:end-1]
-        rates = [NEOs._helrangerates(A.coeffs, A.a_max, ρ) for ρ in grid]
-        filter!(x -> length(x) == 2, rates)
-        isempty(rates) && continue
-        vmin, vmax = minimum(first, rates), maximum(last, rates)
-        vmid = (vmin + vmax) / 2
-        Fs = [ρlo vmid; (ρlo + ρhi) / 2 vmin; ρhi vmid]
-        push!(regions, AdmissibleRegion{typeof(A.ra)}(
-            A.date, A.ra, A.dec, A.vra, A.vdec, A.H_max, A.a_max,
-            A.ρ_unit, A.ρ_α, A.ρ_δ, A.q, A.coeffs,
-            [ρlo, ρhi], [vmin, vmax], Fs, A.observatory,
-        ))
+"""
+    profileseeds(A::AdmissibleRegion)
+
+Return trial ranges and range-rates for each range interval of `A`, together
+with the limits of the interval. An isolated boundary point has no interval to sample.
+"""
+function profileseeds(A::AdmissibleRegion{T}) where {T}
+    limits = NEOs.rangedomain(A)
+    fractions = ((0.5, 0.5), (0.6, 0.7), (0.4, 0.3),
+                 (0.25, 0.5), (0.75, 0.5), (0.1, 0.5), (0.9, 0.5))
+    seeds = NTuple{4,T}[]
+    for i in 1:2:length(limits)-1
+        ρlo, ρhi = limits[i], limits[i+1]
+        for (ρfraction, vfraction) in fractions
+            ρ = ρlo + ρfraction * (ρhi - ρlo)
+            rates = NEOs.rangerates(A, ρ)
+            length(rates) == 2 || continue
+            push!(seeds, (ρlo, ρhi, ρ, rates[1] + vfraction * (rates[2] - rates[1])))
+        end
     end
-    return regions
+    return seeds
 end
 
 function admissibleregionfallbackseed(od::ODProblem, params::Parameters)
     tracklet = fullarctracklet(NEOs.optical(od))
     seed_tracklets = isnothing(tracklet) ? collect(enumerate(od.tracklets)) : [(1, tracklet)]
-    seed_fractions = ((0.5, 0.5), (0.6, 0.7), (0.4, 0.3),
-                      (0.25, 0.5), (0.75, 0.5), (0.1, 0.5), (0.9, 0.5))
     profile_params = Parameters(params; mmoviter = 1, mmovmode = true)
     best, best_tracklet, best_domain = nothing, 0, (0.0, 0.0)
     NEOs.set_od_order(params, 6)
     for (i, candidate_tracklet) in seed_tracklets
         A = AdmissibleRegion(candidate_tracklet, params)
         iszero(A) && continue
-        regions = [A; distantadmissibleregions(A)]
-        for region in regions
-            ρlo, ρhi = region.ρ_domain
-            for (ρfraction, vfraction) in seed_fractions
-                ρ = ρlo + ρfraction * (ρhi - ρlo)
-                rates = NEOs._helrangerates(region.coeffs, region.a_max, ρ)
-                length(rates) == 2 || continue
-                vρ = rates[1] + vfraction * (rates[2] - rates[1])
-                porbit = mmov(od, region, ρ, vρ, profile_params;
-                              i, scale = :linear)
-                iszero(porbit) && continue
-                candidate = try
-                    LeastSquaresOrbit(od, porbit(), epoch(porbit) + PE.J2000, params)
-                catch
-                    continue
-                end
-                isodvalid(od, candidate, params) || continue
-                kep = try
-                    keplerian(candidate, params)
-                catch
-                    continue
-                end
-                iselliptic(kep) || continue
-                if isnothing(best) || NEOs.opticalrms(candidate) < NEOs.opticalrms(best)
-                    best, best_tracklet, best_domain = candidate, i, (ρlo, ρhi)
-                end
+        for (ρlo, ρhi, ρ, vρ) in profileseeds(A)
+            porbit = mmov(od, A, ρ, vρ, profile_params; i, scale = :linear)
+            iszero(porbit) && continue
+            candidate = try
+                LeastSquaresOrbit(od, porbit(), epoch(porbit) + PE.J2000, params)
+            catch
+                continue
+            end
+            isodvalid(od, candidate, params) || continue
+            kep = try
+                keplerian(candidate, params)
+            catch
+                continue
+            end
+            iselliptic(kep) || continue
+            if isnothing(best) || NEOs.opticalrms(candidate) < NEOs.opticalrms(best)
+                best, best_tracklet, best_domain = candidate, i, (ρlo, ρhi)
             end
         end
     end
@@ -619,26 +608,18 @@ function admissibleregionfallbackseed(od::ODProblem, params::Parameters)
     for (i, candidate_tracklet) in seed_tracklets
         A = AdmissibleRegion(candidate_tracklet, params)
         iszero(A) && continue
-        for region in [A; distantadmissibleregions(A)]
-            ρlo, ρhi = region.ρ_domain
-            for (ρfraction, vfraction) in seed_fractions
-                ρ = ρlo + ρfraction * (ρhi - ρlo)
-                rates = NEOs._helrangerates(region.coeffs, region.a_max, ρ)
-                length(rates) == 2 || continue
-                vρ = rates[1] + vfraction * (rates[2] - rates[1])
-                porbit = mmov(od, region, ρ, vρ, params;
-                              i, scale = :linear)
-                iszero(porbit) && continue
-                candidate = try
-                    LeastSquaresOrbit(od, porbit(), epoch(porbit) + PE.J2000, params)
-                catch
-                    continue
-                end
-                isodvalid(od, candidate, params) || continue
-                @printf("* Admissible-region fallback converged from %.3f-%.3f au using tracklet %d\n",
-                        ρlo, ρhi, i)
-                return candidate
+        for (ρlo, ρhi, ρ, vρ) in profileseeds(A)
+            porbit = mmov(od, A, ρ, vρ, params; i, scale = :linear)
+            iszero(porbit) && continue
+            candidate = try
+                LeastSquaresOrbit(od, porbit(), epoch(porbit) + PE.J2000, params)
+            catch
+                continue
             end
+            isodvalid(od, candidate, params) || continue
+            @printf("* Admissible-region fallback converged from %.3f-%.3f au using tracklet %d\n",
+                    ρlo, ρhi, i)
+            return candidate
         end
     end
     return nothing

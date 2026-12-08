@@ -91,6 +91,21 @@ end
         end
     end
 
+    @testset "Admissible-region seed intervals" begin
+        for (file, ncomponents) in (("2024BX1.txt", 1), ("895907.txt", 2))
+            obs = read_optical_mpc80(joinpath(@__DIR__, "../../test/data", file))[1:3]
+            A = AdmissibleRegion(only(reduce_tracklets(obs)), params)
+            limits = NEOs.rangedomain(A)
+            seeds = profileseeds(A)
+            @test length(limits) == 2ncomponents
+            @test all(s -> limits[1] <= s[1] <= limits[2], initcond(A))
+            for i in 1:2:length(limits)-1
+                @test count(s -> (s[1], s[2]) == (limits[i], limits[i+1]), seeds) == 7
+            end
+            @test all(s -> s[1] < s[3] < s[2] && (s[3], s[4]) in A, seeds)
+        end
+    end
+
     @testset "Covariance validity" begin
         @test hasvalidcovariance(refined)
         @test !hasvalidcovariance(emptyorbit)
