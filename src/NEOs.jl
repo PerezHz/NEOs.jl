@@ -109,8 +109,9 @@ export jtls, initialorbitdetermination, orbitdetermination, linkage
 # Impact monitoring
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
        valsecchi_circle
-export LineOfVariations, VirtualAsteroid, CloseApproach, Return, lineofvariations,
-       virtualasteroids, closeapproaches, showersnreturns, sigma, lbound, ubound
+export LineOfVariations, VirtualAsteroid, CloseApproach, Return, Hole, lineofvariations,
+       virtualasteroids, closeapproaches, showersnreturns, sigma, lbound, ubound,
+       segments, holes, coverage, refinereturns, unresolvedprobability
 export VirtualImpactor, isspurious, sigmaimp, semiwidth, stretching, virtualimpactors,
        verifyvirtualimpactor, impact_probability, impactor_table, vinf,
        impactenergy, palermoscale, torinoscale
