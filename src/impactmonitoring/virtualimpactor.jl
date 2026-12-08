@@ -207,30 +207,30 @@ function verifyvirtualimpactor(
         any(<(0), E_tp.values) && break
         # Update the impact probability
         if i == 1
-            # 1D LOV density impact probability (Fenucci et al. (2024), eq. 22)
-            if width(domain) > 0
-                ip = impact_probability(domain[1], domain[2])
+            # 1D LOV density impact probability (Fenucci et al. (2024), eq. 22), only
+            # if the LOV orbit at σ impacts; otherwise, fall back to the 2D case
+            if width(domain) > 0 && hypot(cte(X), cte(Y)) ≤ cte(Z)
+                ip = impact_probability(lbound(VI), ubound(VI))
                 return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp)
-            # 2D linearized impact probability (Milani et al. (2005), p. 379)
-            else
-                # Semi-width and stretching
-                w, Λ = sqrt.(E_tp.values)
-                # Angle between the semimajor axis of the TP covariance ellipse and the Y-axis
-                α_Λ = atan(-E_tp.vectors[1, 2], E_tp.vectors[2, 2])
-                # Rotate TP coordinates by an angle of -α_Λ
-                _X_ =  cte(X) * cos(α_Λ) + cte(Y) * sin(α_Λ)
-                _Y_ = -cte(X) * sin(α_Λ) + cte(Y) * cos(α_Λ)
-                _Z_ = cte(Z)
-                # 2D linearized probability integral
-                iparams = (_X_, _Y_, _Z_, σ, w, Λ)
-                ip = min(one(T), impact_probability(iparams))
-                iszero(ip) && break
-                # Weight for the impact pseudo-observation
-                σ_b = _Z_ / α
-                # Point on the impact boundary of minimum distance from the LOV minimum
-                εx = cte(X) * (cte(Z) - ε) / hypot(cte(X), cte(Y))
-                εy = cte(Y) * (cte(Z) - ε) / hypot(cte(X), cte(Y))
             end
+            # 2D linearized impact probability (Milani et al. (2005), p. 379)
+            # Semi-width and stretching
+            w, Λ = sqrt.(E_tp.values)
+            # Angle between the semimajor axis of the TP covariance ellipse and the Y-axis
+            α_Λ = atan(-E_tp.vectors[1, 2], E_tp.vectors[2, 2])
+            # Rotate TP coordinates by an angle of -α_Λ
+            _X_ =  cte(X) * cos(α_Λ) + cte(Y) * sin(α_Λ)
+            _Y_ = -cte(X) * sin(α_Λ) + cte(Y) * cos(α_Λ)
+            _Z_ = cte(Z)
+            # 2D linearized probability integral
+            iparams = (_X_, _Y_, _Z_, σ, w, Λ)
+            ip = min(one(T), impact_probability(iparams))
+            iszero(ip) && break
+            # Weight for the impact pseudo-observation
+            σ_b = _Z_ / α
+            # Point on the impact boundary of minimum distance from the LOV minimum
+            εx = cte(X) * (cte(Z) - ε) / hypot(cte(X), cte(Y))
+            εy = cte(Y) * (cte(Z) - ε) / hypot(cte(X), cte(Y))
         end
         # Check impact condition
         if hypot(cte(X), cte(Y)) ≤ _Z_

@@ -816,11 +816,14 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test impact_probability(VI1) > impact_probability(VI2) == 0.0
         @test width(VI1) == 2σmax
         @test width(VI2) == 0.0
-        @test !isspurious(VI1) && isspurious(VI2)
+        # The LOV orbit at σ = 0 does not impact, so the 1D impact probability of
+        # `subVI1` cannot be verified
+        @test VI1 == subVI1
+        @test isspurious(VI1) && isspurious(VI2)
         @test !isoutlov(VI1) && isoutlov(VI2)
 
-        @test semiwidth(VI1) > 0 && isnan(semiwidth(VI2))
-        @test stretching(VI1) > 0 && isnan(stretching(VI2))
+        @test isnan(semiwidth(VI1)) && isnan(semiwidth(VI2))
+        @test isnan(stretching(VI1)) && isnan(stretching(VI2))
         @test semimajoraxis(VI1) ≈ semimajoraxis(VI2) > 0
         @test !ishyperbolic(VI1) && !ishyperbolic(VI2)
 
@@ -832,11 +835,11 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         VIs = [VI1, VI2]
         impactor_table(VIs)
         @test isa(summary(VIs), String)
-        @test sprint(show, VI1) == "VI t: 2024-10-28 23:41 σ: +0.0000 ip: 1.00E+00"
+        @test sprint(show, VI1) == "[Spurious] VI t: 2024-10-28 23:41 σ: +0.0000 ip: 1.00E+00"
         @test sprint(show, VI2) == "[Spurious] VI t: 2024-10-28 23:41 σ: +0.0000 ip: 0.00E+00"
         @test sprint(show, MIME("text/plain"), VI1) == """
         VirtualImpactor{Float64}
-            Spurious:            false
+            Spurious:            true
             Date:                2024-10-28 23:41
             Sigma:               +0.0000
             Impact probability:  1.00E+00\
