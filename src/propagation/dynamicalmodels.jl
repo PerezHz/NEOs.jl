@@ -184,7 +184,6 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
     # ϕ = Array{S}(undef, N)        # Latitude ϕ
     sin_ϕ = Array{S}(undef, N)      # sin(latitude ϕ)
     sin2_ϕ = Array{S}(undef, N)     # sin(latitude ϕ)^2
-    cos_ϕ = Array{S}(undef, N)      # cos(latitude ϕ)
 
     # Acceleration due to zonal harmonics in inertial frame
     F_J2_x = Array{S}(undef, N)
@@ -207,8 +206,6 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
     # See equations (176) and (177) in page 33 of https://ui.adsabs.harvard.edu/abs/1971mfdo.book.....M/abstract
     P_2_sin_ϕ = Array{S}(undef, N)      # Second Legendre polynomial P_2(sin ϕ)
     ∂P_2_sin_ϕ = Array{S}(undef, N)     # dP_2(sin ϕ)/d(sin ϕ)
-    # -cos ϕ P_n'
-    m_c_ϕ_∂P_2 = Array{S}(undef, N)     # -cos ϕ P_2'
 
     # -J_n * R^n / r^m
     # J_n: n-th zonal harmonic coefficient
@@ -222,7 +219,7 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
     F_J2_ξ = Array{S}(undef, N)        # ξ-axis component
     F_J2_ζ = Array{S}(undef, N)        # ζ-axis component
 
-    # Unit vectors (ξ, η, ζ) in inertial frame
+    # Radial vector ξ and projected pole ζ in inertial frame
 
     # ξ vector
     ξx = Array{S}(undef, N)
@@ -298,7 +295,6 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
 
             sin_ϕ[i] = r_sin_ϕ[i]/r_p1d2[i]       # sin(latitude ϕ)
             sin2_ϕ[i] = sin_ϕ[i]^2                # sin(latitude ϕ)^2
-            cos_ϕ[i] = sqrt(1 - sin2_ϕ[i])        # cos(latitude ϕ)
 
             # Legendre polynomials
 
@@ -315,14 +311,12 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
             r_p4[i] = r_p2[i] * r_p2[i]             # r_{i,asteroid}^4
             Λ2j_div_r4[i] = -(Λ2[i]/r_p4[i])        # J_2 * R^2 / r^4
 
-            # -cos ϕ P_n'
-            m_c_ϕ_∂P_2[i] = (-cos_ϕ[i])*∂P_2_sin_ϕ[i]   # -cos ϕ P_2'
-
             # Acceleration due to second zonal harmonic J_2 in body frame
             F_J2_ξ[i] = ( Λ2j_div_r4[i]*(3P_2_sin_ϕ[i]) )   # ξ-axis component
-            F_J2_ζ[i] = Λ2j_div_r4[i]*m_c_ϕ_∂P_2[i]         # ζ-axis component
+            # ζ is the pole projected perpendicular to ξ; its length already supplies cos(ϕ).
+            F_J2_ζ[i] = -Λ2j_div_r4[i]*∂P_2_sin_ϕ[i]
 
-            # Compute unit vectors (ξ, η, ζ) in inertial frame
+            # Compute ξ and ζ in inertial frame
 
             # ξ components in inertial frame
             ξx[i] = -X[i]/r_p1d2[i]
@@ -737,7 +731,6 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
     # See equations (165)-(168) in page 33 of https://ui.adsabs.harvard.edu/abs/1971mfdo.book.....M/abstract
     sin_ϕ = Array{S}(undef, N)      # sin(latitude ϕ)
     sin2_ϕ = Array{S}(undef, N)     # sin(latitude ϕ)^2
-    cos_ϕ = Array{S}(undef, N)      # cos(latitude ϕ)
 
     # Acceleration due to zonal harmonics in inertial frame
     F_J2_x = Array{S}(undef, N)
@@ -760,8 +753,6 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
     # See equations (176) and (177) in page 33 of https://ui.adsabs.harvard.edu/abs/1971mfdo.book.....M/abstract
     P_2_sin_ϕ = Array{S}(undef, N)      # Second Legendre polynomial P_2(sin ϕ)
     ∂P_2_sin_ϕ = Array{S}(undef, N)     # dP_2(sin ϕ)/d(sin ϕ)
-    # -cos ϕ P_n'
-    m_c_ϕ_∂P_2 = Array{S}(undef, N)     # -cos ϕ P_2'
 
     # -J_n * R^n / r^m
     # J_n: n-th zonal harmonic coefficient
@@ -775,7 +766,7 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
     F_J2_ξ = Array{S}(undef, N)        # ξ-axis component
     F_J2_ζ = Array{S}(undef, N)        # ζ-axis component
 
-    # Unit vectors (ξ, η, ζ) in inertial frame
+    # Radial vector ξ and projected pole ζ in inertial frame
 
     # ξ vector
     ξx = Array{S}(undef, N)
@@ -850,7 +841,6 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
 
             sin_ϕ[i] = r_sin_ϕ[i]/r_p1d2[i]       # sin(latitude ϕ)
             sin2_ϕ[i] = sin_ϕ[i]^2                # sin(latitude ϕ)^2
-            cos_ϕ[i] = sqrt(1 - sin2_ϕ[i])        # cos(latitude ϕ)
 
             # Legendre polynomials
 
@@ -867,14 +857,12 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
             r_p4[i] = r_p2[i] * r_p2[i]             # r_{i,asteroid}^4
             Λ2j_div_r4[i] = -(Λ2[i]/r_p4[i])        # J_2 * R^2 / r^4
 
-            # -cos ϕ P_n'
-            m_c_ϕ_∂P_2[i] = (-cos_ϕ[i])*∂P_2_sin_ϕ[i]   # -cos ϕ P_2'
-
             # Acceleration due to second zonal harmonic J_2 in body frame
             F_J2_ξ[i] = ( Λ2j_div_r4[i]*(3P_2_sin_ϕ[i]) )   # ξ-axis component
-            F_J2_ζ[i] = Λ2j_div_r4[i]*m_c_ϕ_∂P_2[i]         # ζ-axis component
+            # ζ is the pole projected perpendicular to ξ; its length already supplies cos(ϕ).
+            F_J2_ζ[i] = -Λ2j_div_r4[i]*∂P_2_sin_ϕ[i]
 
-            # Compute unit vectors (ξ, η, ζ) in inertial frame
+            # Compute ξ and ζ in inertial frame
 
             # ξ components in inertial frame
             ξx[i] = -X[i]/r_p1d2[i]
