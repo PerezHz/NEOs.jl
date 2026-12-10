@@ -93,7 +93,6 @@
     r_sin_ϕ = Array{S}(undef, N)
     sin_ϕ = Array{S}(undef, N)
     sin2_ϕ = Array{S}(undef, N)
-    cos_ϕ = Array{S}(undef, N)
     F_J2_x = Array{S}(undef, N)
     F_J2_y = Array{S}(undef, N)
     F_J2_z = Array{S}(undef, N)
@@ -108,7 +107,6 @@
     temp_accZ = Taylor1(identity(constant_term(zero_q_1)), order)
     P_2_sin_ϕ = Array{S}(undef, N)
     ∂P_2_sin_ϕ = Array{S}(undef, N)
-    m_c_ϕ_∂P_2 = Array{S}(undef, N)
     Λ2j_div_r4 = Array{S}(undef, N)
     F_J2_ξ = Array{S}(undef, N)
     F_J2_ζ = Array{S}(undef, N)
@@ -182,49 +180,41 @@
     for i = eachindex(tmp14)
         tmp14[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp15 = Array{Taylor1{_S}}(undef, size(tmp14))
+    tmp15 = Array{Taylor1{_S}}(undef, size(Λ2))
     for i = eachindex(tmp15)
         tmp15[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp16 = Array{Taylor1{_S}}(undef, size(sin2_ϕ))
+    tmp16 = Array{Taylor1{_S}}(undef, size(Λ2j_div_r4))
     for i = eachindex(tmp16)
         tmp16[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp17 = Array{Taylor1{_S}}(undef, size(Λ2))
+    tmp17 = Array{Taylor1{_S}}(undef, size(Λ2j_div_r4))
     for i = eachindex(tmp17)
         tmp17[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp18 = Array{Taylor1{_S}}(undef, size(cos_ϕ))
+    tmp18 = Array{Taylor1{_S}}(undef, size(X))
     for i = eachindex(tmp18)
         tmp18[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp19 = Array{Taylor1{_S}}(undef, size(Λ2j_div_r4))
+    tmp19 = Array{Taylor1{_S}}(undef, size(Y))
     for i = eachindex(tmp19)
         tmp19[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp20 = Array{Taylor1{_S}}(undef, size(X))
+    tmp20 = Array{Taylor1{_S}}(undef, size(Z))
     for i = eachindex(tmp20)
         tmp20[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp21 = Array{Taylor1{_S}}(undef, size(Y))
+    tmp21 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
     for i = eachindex(tmp21)
         tmp21[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp22 = Array{Taylor1{_S}}(undef, size(Z))
+    tmp22 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
     for i = eachindex(tmp22)
         tmp22[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     tmp23 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
     for i = eachindex(tmp23)
         tmp23[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp24 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
-    for i = eachindex(tmp24)
-        tmp24[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp25 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
-    for i = eachindex(tmp25)
-        tmp25[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     Threads.@threads for i = 1:Nm1
             X[i] = Taylor1(constant_term(sseph_ephU[3i - 2]) - constant_term(q[1]), order)
@@ -259,32 +249,28 @@
                 sin_ϕ[i] = Taylor1(constant_term(r_sin_ϕ[i]) / constant_term(r_p1d2[i]), order)
                 sin2_ϕ[i] = Taylor1(constant_term(sin_ϕ[i]) ^ float(constant_term(2)), order)
                 tmp13[i] = Taylor1(zero(constant_term(sin_ϕ[i])), order)
-                tmp14[i] = Taylor1(constant_term(1) - constant_term(sin2_ϕ[i]), order)
-                cos_ϕ[i] = Taylor1(sqrt(constant_term(tmp14[i])), order)
-                tmp15[i] = Taylor1(zero(constant_term(tmp14[i])), order)
-                tmp16[i] = Taylor1(constant_term(1.5) * constant_term(sin2_ϕ[i]), order)
-                P_2_sin_ϕ[i] = Taylor1(constant_term(tmp16[i]) - constant_term(0.5), order)
+                tmp14[i] = Taylor1(constant_term(1.5) * constant_term(sin2_ϕ[i]), order)
+                P_2_sin_ϕ[i] = Taylor1(constant_term(tmp14[i]) - constant_term(0.5), order)
                 ∂P_2_sin_ϕ[i] = Taylor1(constant_term(3) * constant_term(sin_ϕ[i]), order)
                 r_p4[i] = Taylor1(constant_term(r_p2[i]) * constant_term(r_p2[i]), order)
-                tmp17[i] = Taylor1(constant_term(Λ2[i]) / constant_term(r_p4[i]), order)
-                Λ2j_div_r4[i] = Taylor1(-(constant_term(tmp17[i])), order)
-                tmp18[i] = Taylor1(-(constant_term(cos_ϕ[i])), order)
-                m_c_ϕ_∂P_2[i] = Taylor1(constant_term(tmp18[i]) * constant_term(∂P_2_sin_ϕ[i]), order)
-                tmp19[i] = Taylor1(constant_term(Λ2j_div_r4[i]) * constant_term(3), order)
-                F_J2_ξ[i] = Taylor1(constant_term(tmp19[i]) * constant_term(P_2_sin_ϕ[i]), order)
-                F_J2_ζ[i] = Taylor1(constant_term(Λ2j_div_r4[i]) * constant_term(m_c_ϕ_∂P_2[i]), order)
-                tmp20[i] = Taylor1(-(constant_term(X[i])), order)
-                ξx[i] = Taylor1(constant_term(tmp20[i]) / constant_term(r_p1d2[i]), order)
-                tmp21[i] = Taylor1(-(constant_term(Y[i])), order)
-                ξy[i] = Taylor1(constant_term(tmp21[i]) / constant_term(r_p1d2[i]), order)
-                tmp22[i] = Taylor1(-(constant_term(Z[i])), order)
-                ξz[i] = Taylor1(constant_term(tmp22[i]) / constant_term(r_p1d2[i]), order)
-                tmp23[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξx[i]), order)
-                ζx[i] = Taylor1(constant_term(M_[1, 3, i]) - constant_term(tmp23[i]), order)
-                tmp24[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξy[i]), order)
-                ζy[i] = Taylor1(constant_term(M_[2, 3, i]) - constant_term(tmp24[i]), order)
-                tmp25[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξz[i]), order)
-                ζz[i] = Taylor1(constant_term(M_[3, 3, i]) - constant_term(tmp25[i]), order)
+                tmp15[i] = Taylor1(constant_term(Λ2[i]) / constant_term(r_p4[i]), order)
+                Λ2j_div_r4[i] = Taylor1(-(constant_term(tmp15[i])), order)
+                tmp16[i] = Taylor1(constant_term(Λ2j_div_r4[i]) * constant_term(3), order)
+                F_J2_ξ[i] = Taylor1(constant_term(tmp16[i]) * constant_term(P_2_sin_ϕ[i]), order)
+                tmp17[i] = Taylor1(-(constant_term(Λ2j_div_r4[i])), order)
+                F_J2_ζ[i] = Taylor1(constant_term(tmp17[i]) * constant_term(∂P_2_sin_ϕ[i]), order)
+                tmp18[i] = Taylor1(-(constant_term(X[i])), order)
+                ξx[i] = Taylor1(constant_term(tmp18[i]) / constant_term(r_p1d2[i]), order)
+                tmp19[i] = Taylor1(-(constant_term(Y[i])), order)
+                ξy[i] = Taylor1(constant_term(tmp19[i]) / constant_term(r_p1d2[i]), order)
+                tmp20[i] = Taylor1(-(constant_term(Z[i])), order)
+                ξz[i] = Taylor1(constant_term(tmp20[i]) / constant_term(r_p1d2[i]), order)
+                tmp21[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξx[i]), order)
+                ζx[i] = Taylor1(constant_term(M_[1, 3, i]) - constant_term(tmp21[i]), order)
+                tmp22[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξy[i]), order)
+                ζy[i] = Taylor1(constant_term(M_[2, 3, i]) - constant_term(tmp22[i]), order)
+                tmp23[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξz[i]), order)
+                ζz[i] = Taylor1(constant_term(M_[3, 3, i]) - constant_term(tmp23[i]), order)
                 F_J2_x1[i] = Taylor1(constant_term(F_J2_ξ[i]) * constant_term(ξx[i]), order)
                 F_J2_y1[i] = Taylor1(constant_term(F_J2_ξ[i]) * constant_term(ξy[i]), order)
                 F_J2_z1[i] = Taylor1(constant_term(F_J2_ξ[i]) * constant_term(ξz[i]), order)
@@ -296,42 +282,42 @@
                 F_J2_z[i] = Taylor1(constant_term(F_J2_z1[i]) + constant_term(F_J2_z2[i]), order)
             end
         end
-    tmp26 = Taylor1(constant_term(q[4]) ^ float(constant_term(2)), order)
-    tmp27 = Taylor1(zero(constant_term(q[4])), order)
-    tmp28 = Taylor1(constant_term(q[5]) ^ float(constant_term(2)), order)
-    tmp29 = Taylor1(zero(constant_term(q[5])), order)
-    tmp30 = Taylor1(constant_term(tmp26) + constant_term(tmp28), order)
-    tmp31 = Taylor1(constant_term(q[6]) ^ float(constant_term(2)), order)
-    tmp32 = Taylor1(zero(constant_term(q[6])), order)
-    v2[N] = Taylor1(constant_term(tmp30) + constant_term(tmp31), order)
+    tmp24 = Taylor1(constant_term(q[4]) ^ float(constant_term(2)), order)
+    tmp25 = Taylor1(zero(constant_term(q[4])), order)
+    tmp26 = Taylor1(constant_term(q[5]) ^ float(constant_term(2)), order)
+    tmp27 = Taylor1(zero(constant_term(q[5])), order)
+    tmp28 = Taylor1(constant_term(tmp24) + constant_term(tmp26), order)
+    tmp29 = Taylor1(constant_term(q[6]) ^ float(constant_term(2)), order)
+    tmp30 = Taylor1(zero(constant_term(q[6])), order)
+    v2[N] = Taylor1(constant_term(tmp28) + constant_term(tmp29), order)
     temp_004 = Array{Taylor1{_S}}(undef, size(newtonian1b_Potential))
     for i = eachindex(temp_004)
         temp_004[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp31 = Array{Taylor1{_S}}(undef, size(μ))
+    for i = eachindex(tmp31)
+        tmp31[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp32 = Array{Taylor1{_S}}(undef, size(μ))
+    for i = eachindex(tmp32)
+        tmp32[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     tmp33 = Array{Taylor1{_S}}(undef, size(μ))
     for i = eachindex(tmp33)
         tmp33[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp34 = Array{Taylor1{_S}}(undef, size(μ))
-    for i = eachindex(tmp34)
-        tmp34[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp35 = Array{Taylor1{_S}}(undef, size(μ))
-    for i = eachindex(tmp35)
-        tmp35[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
     for i = 1:Nm1
         temp_004[i] = Taylor1(constant_term(newtonian1b_Potential[i]) + constant_term(newtonianNb_Potential[N]), order)
         newtonianNb_Potential[N] = Taylor1(identity(constant_term(temp_004[i])), order)
         if UJ_interaction[i]
-            tmp33[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_x[i]), order)
-            temp_accX = Taylor1(constant_term(accX) - constant_term(tmp33[i]), order)
+            tmp31[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_x[i]), order)
+            temp_accX = Taylor1(constant_term(accX) - constant_term(tmp31[i]), order)
             accX = Taylor1(identity(constant_term(temp_accX)), order)
-            tmp34[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_y[i]), order)
-            temp_accY = Taylor1(constant_term(accY) - constant_term(tmp34[i]), order)
+            tmp32[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_y[i]), order)
+            temp_accY = Taylor1(constant_term(accY) - constant_term(tmp32[i]), order)
             accY = Taylor1(identity(constant_term(temp_accY)), order)
-            tmp35[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_z[i]), order)
-            temp_accZ = Taylor1(constant_term(accZ) - constant_term(tmp35[i]), order)
+            tmp33[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_z[i]), order)
+            temp_accZ = Taylor1(constant_term(accZ) - constant_term(tmp33[i]), order)
             accZ = Taylor1(identity(constant_term(temp_accZ)), order)
         end
     end
@@ -339,17 +325,17 @@
     _4dq1 = Taylor1(constant_term(4) * constant_term(dq[1]), order)
     _4dq2 = Taylor1(constant_term(4) * constant_term(dq[2]), order)
     _4dq3 = Taylor1(constant_term(4) * constant_term(dq[3]), order)
-    tmp36 = Array{Taylor1{_S}}(undef, size(ui))
+    tmp34 = Array{Taylor1{_S}}(undef, size(ui))
+    for i = eachindex(tmp34)
+        tmp34[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp35 = Array{Taylor1{_S}}(undef, size(vi))
+    for i = eachindex(tmp35)
+        tmp35[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp36 = Array{Taylor1{_S}}(undef, size(wi))
     for i = eachindex(tmp36)
         tmp36[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp37 = Array{Taylor1{_S}}(undef, size(vi))
-    for i = eachindex(tmp37)
-        tmp37[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp38 = Array{Taylor1{_S}}(undef, size(wi))
-    for i = eachindex(tmp38)
-        tmp38[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     pn2x = Array{Taylor1{_S}}(undef, size(X))
     for i = eachindex(pn2x)
@@ -363,57 +349,57 @@
     for i = eachindex(pn2z)
         pn2z[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp39 = Array{Taylor1{_S}}(undef, size(UU))
+    tmp37 = Array{Taylor1{_S}}(undef, size(UU))
+    for i = eachindex(tmp37)
+        tmp37[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp38 = Array{Taylor1{_S}}(undef, size(pn2x))
+    for i = eachindex(tmp38)
+        tmp38[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp39 = Array{Taylor1{_S}}(undef, size(tmp38))
     for i = eachindex(tmp39)
         tmp39[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp40 = Array{Taylor1{_S}}(undef, size(pn2x))
+    tmp40 = Array{Taylor1{_S}}(undef, size(ui))
     for i = eachindex(tmp40)
         tmp40[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp41 = Array{Taylor1{_S}}(undef, size(tmp40))
+    tmp41 = Array{Taylor1{_S}}(undef, size(ui))
     for i = eachindex(tmp41)
         tmp41[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp42 = Array{Taylor1{_S}}(undef, size(ui))
+    tmp42 = Array{Taylor1{_S}}(undef, size(vi))
     for i = eachindex(tmp42)
         tmp42[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp43 = Array{Taylor1{_S}}(undef, size(ui))
+    tmp43 = Array{Taylor1{_S}}(undef, size(vi))
     for i = eachindex(tmp43)
         tmp43[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp44 = Array{Taylor1{_S}}(undef, size(vi))
+    tmp44 = Array{Taylor1{_S}}(undef, size(tmp40))
     for i = eachindex(tmp44)
         tmp44[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp45 = Array{Taylor1{_S}}(undef, size(vi))
+    tmp45 = Array{Taylor1{_S}}(undef, size(wi))
     for i = eachindex(tmp45)
         tmp45[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp46 = Array{Taylor1{_S}}(undef, size(tmp42))
+    tmp46 = Array{Taylor1{_S}}(undef, size(wi))
     for i = eachindex(tmp46)
         tmp46[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp47 = Array{Taylor1{_S}}(undef, size(wi))
+    tmp47 = Array{Taylor1{_S}}(undef, size(v2))
     for i = eachindex(tmp47)
         tmp47[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp48 = Array{Taylor1{_S}}(undef, size(wi))
+    tmp48 = Array{Taylor1{_S}}(undef, size(vi_dot_vj))
     for i = eachindex(tmp48)
         tmp48[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp49 = Array{Taylor1{_S}}(undef, size(v2))
+    tmp49 = Array{Taylor1{_S}}(undef, size(tmp47))
     for i = eachindex(tmp49)
         tmp49[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp50 = Array{Taylor1{_S}}(undef, size(vi_dot_vj))
-    for i = eachindex(tmp50)
-        tmp50[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp51 = Array{Taylor1{_S}}(undef, size(tmp49))
-    for i = eachindex(tmp51)
-        tmp51[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     Xij_t_Ui = Array{Taylor1{_S}}(undef, size(X))
     for i = eachindex(Xij_t_Ui)
@@ -427,45 +413,45 @@
     for i = eachindex(Zij_t_Wi)
         Zij_t_Wi[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp52 = Array{Taylor1{_S}}(undef, size(Xij_t_Ui))
-    for i = eachindex(tmp52)
-        tmp52[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp50 = Array{Taylor1{_S}}(undef, size(Xij_t_Ui))
+    for i = eachindex(tmp50)
+        tmp50[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    Rij_dot_Vi = Array{Taylor1{_S}}(undef, size(tmp52))
+    Rij_dot_Vi = Array{Taylor1{_S}}(undef, size(tmp50))
     for i = eachindex(Rij_dot_Vi)
         Rij_dot_Vi[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp53 = Array{Taylor1{_S}}(undef, size(Rij_dot_Vi))
-    for i = eachindex(tmp53)
-        tmp53[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp51 = Array{Taylor1{_S}}(undef, size(Rij_dot_Vi))
+    for i = eachindex(tmp51)
+        tmp51[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp54 = Array{Taylor1{_S}}(undef, size(Rij_dot_Vi))
-    for i = eachindex(tmp54)
-        tmp54[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp52 = Array{Taylor1{_S}}(undef, size(Rij_dot_Vi))
+    for i = eachindex(tmp52)
+        tmp52[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    pn1t7 = Array{Taylor1{_S}}(undef, size(tmp53))
+    pn1t7 = Array{Taylor1{_S}}(undef, size(tmp51))
     for i = eachindex(pn1t7)
         pn1t7[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp55 = Array{Taylor1{_S}}(undef, size(pn1t7))
-    for i = eachindex(tmp55)
-        tmp55[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp53 = Array{Taylor1{_S}}(undef, size(pn1t7))
+    for i = eachindex(tmp53)
+        tmp53[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     pn1t2_7 = Array{Taylor1{_S}}(undef, size(ϕs_and_vs))
     for i = eachindex(pn1t2_7)
         pn1t2_7[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp56 = Array{Taylor1{_S}}(undef, size(pNX_t_X))
+    tmp54 = Array{Taylor1{_S}}(undef, size(pNX_t_X))
+    for i = eachindex(tmp54)
+        tmp54[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp55 = Array{Taylor1{_S}}(undef, size(tmp54))
+    for i = eachindex(tmp55)
+        tmp55[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp56 = Array{Taylor1{_S}}(undef, size(tmp55))
     for i = eachindex(tmp56)
         tmp56[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp57 = Array{Taylor1{_S}}(undef, size(tmp56))
-    for i = eachindex(tmp57)
-        tmp57[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp58 = Array{Taylor1{_S}}(undef, size(tmp57))
-    for i = eachindex(tmp58)
-        tmp58[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     Threads.@threads for i = 1:10
             ui[i] = Taylor1(identity(constant_term(sseph_ephU[3 * ((N - 1) + i) - 2])), order)
@@ -474,58 +460,58 @@
             U[i] = Taylor1(constant_term(ui[i]) - constant_term(dq[1]), order)
             V[i] = Taylor1(constant_term(vi[i]) - constant_term(dq[2]), order)
             W[i] = Taylor1(constant_term(wi[i]) - constant_term(dq[3]), order)
-            tmp36[i] = Taylor1(constant_term(-3) * constant_term(ui[i]), order)
-            _4U_m_3X[i] = Taylor1(constant_term(tmp36[i]) + constant_term(_4dq1), order)
-            tmp37[i] = Taylor1(constant_term(-3) * constant_term(vi[i]), order)
-            _4V_m_3Y[i] = Taylor1(constant_term(tmp37[i]) + constant_term(_4dq2), order)
-            tmp38[i] = Taylor1(constant_term(-3) * constant_term(wi[i]), order)
-            _4W_m_3Z[i] = Taylor1(constant_term(tmp38[i]) + constant_term(_4dq3), order)
+            tmp34[i] = Taylor1(constant_term(-3) * constant_term(ui[i]), order)
+            _4U_m_3X[i] = Taylor1(constant_term(tmp34[i]) + constant_term(_4dq1), order)
+            tmp35[i] = Taylor1(constant_term(-3) * constant_term(vi[i]), order)
+            _4V_m_3Y[i] = Taylor1(constant_term(tmp35[i]) + constant_term(_4dq2), order)
+            tmp36[i] = Taylor1(constant_term(-3) * constant_term(wi[i]), order)
+            _4W_m_3Z[i] = Taylor1(constant_term(tmp36[i]) + constant_term(_4dq3), order)
             pn2x[i] = Taylor1(constant_term(X[i]) * constant_term(_4U_m_3X[i]), order)
             pn2y[i] = Taylor1(constant_term(Y[i]) * constant_term(_4V_m_3Y[i]), order)
             pn2z[i] = Taylor1(constant_term(Z[i]) * constant_term(_4W_m_3Z[i]), order)
             UU[i] = Taylor1(constant_term(ui[i]) * constant_term(dq[1]), order)
             VV[i] = Taylor1(constant_term(vi[i]) * constant_term(dq[2]), order)
             WW[i] = Taylor1(constant_term(wi[i]) * constant_term(dq[3]), order)
-            tmp39[i] = Taylor1(constant_term(UU[i]) + constant_term(VV[i]), order)
-            vi_dot_vj[i] = Taylor1(constant_term(tmp39[i]) + constant_term(WW[i]), order)
-            tmp40[i] = Taylor1(constant_term(pn2x[i]) + constant_term(pn2y[i]), order)
-            tmp41[i] = Taylor1(constant_term(tmp40[i]) + constant_term(pn2z[i]), order)
-            pn2[i] = Taylor1(constant_term(newtonianCoeff[i]) * constant_term(tmp41[i]), order)
+            tmp37[i] = Taylor1(constant_term(UU[i]) + constant_term(VV[i]), order)
+            vi_dot_vj[i] = Taylor1(constant_term(tmp37[i]) + constant_term(WW[i]), order)
+            tmp38[i] = Taylor1(constant_term(pn2x[i]) + constant_term(pn2y[i]), order)
+            tmp39[i] = Taylor1(constant_term(tmp38[i]) + constant_term(pn2z[i]), order)
+            pn2[i] = Taylor1(constant_term(newtonianCoeff[i]) * constant_term(tmp39[i]), order)
             U_t_pn2[i] = Taylor1(constant_term(pn2[i]) * constant_term(U[i]), order)
             V_t_pn2[i] = Taylor1(constant_term(pn2[i]) * constant_term(V[i]), order)
             W_t_pn2[i] = Taylor1(constant_term(pn2[i]) * constant_term(W[i]), order)
-            tmp42[i] = Taylor1(constant_term(ui[i]) ^ float(constant_term(2)), order)
-            tmp43[i] = Taylor1(zero(constant_term(ui[i])), order)
-            tmp44[i] = Taylor1(constant_term(vi[i]) ^ float(constant_term(2)), order)
-            tmp45[i] = Taylor1(zero(constant_term(vi[i])), order)
-            tmp46[i] = Taylor1(constant_term(tmp42[i]) + constant_term(tmp44[i]), order)
-            tmp47[i] = Taylor1(constant_term(wi[i]) ^ float(constant_term(2)), order)
-            tmp48[i] = Taylor1(zero(constant_term(wi[i])), order)
-            v2[i] = Taylor1(constant_term(tmp46[i]) + constant_term(tmp47[i]), order)
+            tmp40[i] = Taylor1(constant_term(ui[i]) ^ float(constant_term(2)), order)
+            tmp41[i] = Taylor1(zero(constant_term(ui[i])), order)
+            tmp42[i] = Taylor1(constant_term(vi[i]) ^ float(constant_term(2)), order)
+            tmp43[i] = Taylor1(zero(constant_term(vi[i])), order)
+            tmp44[i] = Taylor1(constant_term(tmp40[i]) + constant_term(tmp42[i]), order)
+            tmp45[i] = Taylor1(constant_term(wi[i]) ^ float(constant_term(2)), order)
+            tmp46[i] = Taylor1(zero(constant_term(wi[i])), order)
+            v2[i] = Taylor1(constant_term(tmp44[i]) + constant_term(tmp45[i]), order)
             ϕi_plus_4ϕj[i] = Taylor1(constant_term(poteph_ephU[i]) + constant_term(_4ϕj[N]), order)
-            tmp49[i] = Taylor1(constant_term(2) * constant_term(v2[i]), order)
-            tmp50[i] = Taylor1(constant_term(4) * constant_term(vi_dot_vj[i]), order)
-            tmp51[i] = Taylor1(constant_term(tmp49[i]) - constant_term(tmp50[i]), order)
-            sj2_plus_2si2_minus_4vivj[i] = Taylor1(constant_term(tmp51[i]) + constant_term(v2[N]), order)
+            tmp47[i] = Taylor1(constant_term(2) * constant_term(v2[i]), order)
+            tmp48[i] = Taylor1(constant_term(4) * constant_term(vi_dot_vj[i]), order)
+            tmp49[i] = Taylor1(constant_term(tmp47[i]) - constant_term(tmp48[i]), order)
+            sj2_plus_2si2_minus_4vivj[i] = Taylor1(constant_term(tmp49[i]) + constant_term(v2[N]), order)
             ϕs_and_vs[i] = Taylor1(constant_term(sj2_plus_2si2_minus_4vivj[i]) - constant_term(ϕi_plus_4ϕj[i]), order)
             Xij_t_Ui[i] = Taylor1(constant_term(X[i]) * constant_term(ui[i]), order)
             Yij_t_Vi[i] = Taylor1(constant_term(Y[i]) * constant_term(vi[i]), order)
             Zij_t_Wi[i] = Taylor1(constant_term(Z[i]) * constant_term(wi[i]), order)
-            tmp52[i] = Taylor1(constant_term(Xij_t_Ui[i]) + constant_term(Yij_t_Vi[i]), order)
-            Rij_dot_Vi[i] = Taylor1(constant_term(tmp52[i]) + constant_term(Zij_t_Wi[i]), order)
-            tmp53[i] = Taylor1(constant_term(Rij_dot_Vi[i]) ^ float(constant_term(2)), order)
-            tmp54[i] = Taylor1(zero(constant_term(Rij_dot_Vi[i])), order)
-            pn1t7[i] = Taylor1(constant_term(tmp53[i]) / constant_term(r_p2[i]), order)
-            tmp55[i] = Taylor1(constant_term(1.5) * constant_term(pn1t7[i]), order)
-            pn1t2_7[i] = Taylor1(constant_term(ϕs_and_vs[i]) - constant_term(tmp55[i]), order)
+            tmp50[i] = Taylor1(constant_term(Xij_t_Ui[i]) + constant_term(Yij_t_Vi[i]), order)
+            Rij_dot_Vi[i] = Taylor1(constant_term(tmp50[i]) + constant_term(Zij_t_Wi[i]), order)
+            tmp51[i] = Taylor1(constant_term(Rij_dot_Vi[i]) ^ float(constant_term(2)), order)
+            tmp52[i] = Taylor1(zero(constant_term(Rij_dot_Vi[i])), order)
+            pn1t7[i] = Taylor1(constant_term(tmp51[i]) / constant_term(r_p2[i]), order)
+            tmp53[i] = Taylor1(constant_term(1.5) * constant_term(pn1t7[i]), order)
+            pn1t2_7[i] = Taylor1(constant_term(ϕs_and_vs[i]) - constant_term(tmp53[i]), order)
             pn1t1_7[i] = Taylor1(constant_term(c_p2) + constant_term(pn1t2_7[i]), order)
             pNX_t_X[i] = Taylor1(constant_term(acceph_ephU[3i - 2]) * constant_term(X[i]), order)
             pNY_t_Y[i] = Taylor1(constant_term(acceph_ephU[3i - 1]) * constant_term(Y[i]), order)
             pNZ_t_Z[i] = Taylor1(constant_term(acceph_ephU[3i]) * constant_term(Z[i]), order)
-            tmp56[i] = Taylor1(constant_term(pNX_t_X[i]) + constant_term(pNY_t_Y[i]), order)
-            tmp57[i] = Taylor1(constant_term(tmp56[i]) + constant_term(pNZ_t_Z[i]), order)
-            tmp58[i] = Taylor1(constant_term(0.5) * constant_term(tmp57[i]), order)
-            pn1[i] = Taylor1(constant_term(pn1t1_7[i]) + constant_term(tmp58[i]), order)
+            tmp54[i] = Taylor1(constant_term(pNX_t_X[i]) + constant_term(pNY_t_Y[i]), order)
+            tmp55[i] = Taylor1(constant_term(tmp54[i]) + constant_term(pNZ_t_Z[i]), order)
+            tmp56[i] = Taylor1(constant_term(0.5) * constant_term(tmp55[i]), order)
+            pn1[i] = Taylor1(constant_term(pn1t1_7[i]) + constant_term(tmp56[i]), order)
             X_t_pn1[i] = Taylor1(constant_term(newton_acc_X[i]) * constant_term(pn1[i]), order)
             Y_t_pn1[i] = Taylor1(constant_term(newton_acc_Y[i]) * constant_term(pn1[i]), order)
             Z_t_pn1[i] = Taylor1(constant_term(newton_acc_Z[i]) * constant_term(pn1[i]), order)
@@ -533,9 +519,9 @@
             pNY_t_pn3[i] = Taylor1(constant_term(acceph_ephU[3i - 1]) * constant_term(pn3[i]), order)
             pNZ_t_pn3[i] = Taylor1(constant_term(acceph_ephU[3i]) * constant_term(pn3[i]), order)
         end
-    tmp59 = Array{Taylor1{_S}}(undef, size(U_t_pn2))
-    for i = eachindex(tmp59)
-        tmp59[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp57 = Array{Taylor1{_S}}(undef, size(U_t_pn2))
+    for i = eachindex(tmp57)
+        tmp57[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     termpnx = Array{Taylor1{_S}}(undef, size(X_t_pn1))
     for i = eachindex(termpnx)
@@ -545,9 +531,9 @@
     for i = eachindex(sumpnx)
         sumpnx[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp60 = Array{Taylor1{_S}}(undef, size(V_t_pn2))
-    for i = eachindex(tmp60)
-        tmp60[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp58 = Array{Taylor1{_S}}(undef, size(V_t_pn2))
+    for i = eachindex(tmp58)
+        tmp58[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     termpny = Array{Taylor1{_S}}(undef, size(Y_t_pn1))
     for i = eachindex(termpny)
@@ -557,9 +543,9 @@
     for i = eachindex(sumpny)
         sumpny[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp61 = Array{Taylor1{_S}}(undef, size(W_t_pn2))
-    for i = eachindex(tmp61)
-        tmp61[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp59 = Array{Taylor1{_S}}(undef, size(W_t_pn2))
+    for i = eachindex(tmp59)
+        tmp59[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     termpnz = Array{Taylor1{_S}}(undef, size(Z_t_pn1))
     for i = eachindex(termpnz)
@@ -570,16 +556,16 @@
         sumpnz[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     for i = 1:10
-        tmp59[i] = Taylor1(constant_term(U_t_pn2[i]) + constant_term(pNX_t_pn3[i]), order)
-        termpnx[i] = Taylor1(constant_term(X_t_pn1[i]) + constant_term(tmp59[i]), order)
+        tmp57[i] = Taylor1(constant_term(U_t_pn2[i]) + constant_term(pNX_t_pn3[i]), order)
+        termpnx[i] = Taylor1(constant_term(X_t_pn1[i]) + constant_term(tmp57[i]), order)
         sumpnx[i] = Taylor1(constant_term(pntempX) + constant_term(termpnx[i]), order)
         pntempX = Taylor1(identity(constant_term(sumpnx[i])), order)
-        tmp60[i] = Taylor1(constant_term(V_t_pn2[i]) + constant_term(pNY_t_pn3[i]), order)
-        termpny[i] = Taylor1(constant_term(Y_t_pn1[i]) + constant_term(tmp60[i]), order)
+        tmp58[i] = Taylor1(constant_term(V_t_pn2[i]) + constant_term(pNY_t_pn3[i]), order)
+        termpny[i] = Taylor1(constant_term(Y_t_pn1[i]) + constant_term(tmp58[i]), order)
         sumpny[i] = Taylor1(constant_term(pntempY) + constant_term(termpny[i]), order)
         pntempY = Taylor1(identity(constant_term(sumpny[i])), order)
-        tmp61[i] = Taylor1(constant_term(W_t_pn2[i]) + constant_term(pNZ_t_pn3[i]), order)
-        termpnz[i] = Taylor1(constant_term(Z_t_pn1[i]) + constant_term(tmp61[i]), order)
+        tmp59[i] = Taylor1(constant_term(W_t_pn2[i]) + constant_term(pNZ_t_pn3[i]), order)
+        termpnz[i] = Taylor1(constant_term(Z_t_pn1[i]) + constant_term(tmp59[i]), order)
         sumpnz[i] = Taylor1(constant_term(pntempZ) + constant_term(termpnz[i]), order)
         pntempZ = Taylor1(identity(constant_term(sumpnz[i])), order)
     end
@@ -602,145 +588,145 @@
     postNewtonX = Taylor1(constant_term(pntempX) * constant_term(c_m2), order)
     postNewtonY = Taylor1(constant_term(pntempY) * constant_term(c_m2), order)
     postNewtonZ = Taylor1(constant_term(pntempZ) * constant_term(c_m2), order)
-    tmp62 = Taylor1(constant_term(Y[1]) * constant_term(W[1]), order)
-    tmp63 = Taylor1(constant_term(Z[1]) * constant_term(V[1]), order)
-    h_x = Taylor1(constant_term(tmp62) - constant_term(tmp63), order)
-    tmp64 = Taylor1(constant_term(Z[1]) * constant_term(U[1]), order)
-    tmp65 = Taylor1(constant_term(X[1]) * constant_term(W[1]), order)
-    h_y = Taylor1(constant_term(tmp64) - constant_term(tmp65), order)
-    tmp66 = Taylor1(constant_term(X[1]) * constant_term(V[1]), order)
-    tmp67 = Taylor1(constant_term(Y[1]) * constant_term(U[1]), order)
-    h_z = Taylor1(constant_term(tmp66) - constant_term(tmp67), order)
-    tmp68 = Taylor1(constant_term(h_x) ^ float(constant_term(2)), order)
-    tmp69 = Taylor1(zero(constant_term(h_x)), order)
-    tmp70 = Taylor1(constant_term(h_y) ^ float(constant_term(2)), order)
-    tmp71 = Taylor1(zero(constant_term(h_y)), order)
-    tmp72 = Taylor1(constant_term(tmp68) + constant_term(tmp70), order)
-    tmp73 = Taylor1(constant_term(h_z) ^ float(constant_term(2)), order)
-    tmp74 = Taylor1(zero(constant_term(h_z)), order)
-    tmp75 = Taylor1(constant_term(tmp72) + constant_term(tmp73), order)
-    h_norm = Taylor1(sqrt(constant_term(tmp75)), order)
-    tmp76 = Taylor1(zero(constant_term(tmp75)), order)
+    tmp60 = Taylor1(constant_term(Y[1]) * constant_term(W[1]), order)
+    tmp61 = Taylor1(constant_term(Z[1]) * constant_term(V[1]), order)
+    h_x = Taylor1(constant_term(tmp60) - constant_term(tmp61), order)
+    tmp62 = Taylor1(constant_term(Z[1]) * constant_term(U[1]), order)
+    tmp63 = Taylor1(constant_term(X[1]) * constant_term(W[1]), order)
+    h_y = Taylor1(constant_term(tmp62) - constant_term(tmp63), order)
+    tmp64 = Taylor1(constant_term(X[1]) * constant_term(V[1]), order)
+    tmp65 = Taylor1(constant_term(Y[1]) * constant_term(U[1]), order)
+    h_z = Taylor1(constant_term(tmp64) - constant_term(tmp65), order)
+    tmp66 = Taylor1(constant_term(h_x) ^ float(constant_term(2)), order)
+    tmp67 = Taylor1(zero(constant_term(h_x)), order)
+    tmp68 = Taylor1(constant_term(h_y) ^ float(constant_term(2)), order)
+    tmp69 = Taylor1(zero(constant_term(h_y)), order)
+    tmp70 = Taylor1(constant_term(tmp66) + constant_term(tmp68), order)
+    tmp71 = Taylor1(constant_term(h_z) ^ float(constant_term(2)), order)
+    tmp72 = Taylor1(zero(constant_term(h_z)), order)
+    tmp73 = Taylor1(constant_term(tmp70) + constant_term(tmp71), order)
+    h_norm = Taylor1(sqrt(constant_term(tmp73)), order)
+    tmp74 = Taylor1(zero(constant_term(tmp73)), order)
     h_x_unit = Taylor1(constant_term(h_x) / constant_term(h_norm), order)
     h_y_unit = Taylor1(constant_term(h_y) / constant_term(h_norm), order)
     h_z_unit = Taylor1(constant_term(h_z) / constant_term(h_norm), order)
-    tmp77 = Taylor1(constant_term(h_z) * constant_term(Y[1]), order)
-    tmp78 = Taylor1(constant_term(h_y) * constant_term(Z[1]), order)
-    t_x = Taylor1(constant_term(tmp77) - constant_term(tmp78), order)
-    tmp79 = Taylor1(constant_term(h_x) * constant_term(Z[1]), order)
-    tmp80 = Taylor1(constant_term(h_z) * constant_term(X[1]), order)
-    t_y = Taylor1(constant_term(tmp79) - constant_term(tmp80), order)
-    tmp81 = Taylor1(constant_term(h_y) * constant_term(X[1]), order)
-    tmp82 = Taylor1(constant_term(h_x) * constant_term(Y[1]), order)
-    t_z = Taylor1(constant_term(tmp81) - constant_term(tmp82), order)
-    tmp83 = Taylor1(constant_term(t_x) ^ float(constant_term(2)), order)
-    tmp84 = Taylor1(zero(constant_term(t_x)), order)
-    tmp85 = Taylor1(constant_term(t_y) ^ float(constant_term(2)), order)
-    tmp86 = Taylor1(zero(constant_term(t_y)), order)
-    tmp87 = Taylor1(constant_term(tmp83) + constant_term(tmp85), order)
-    tmp88 = Taylor1(constant_term(t_z) ^ float(constant_term(2)), order)
-    tmp89 = Taylor1(zero(constant_term(t_z)), order)
-    tmp90 = Taylor1(constant_term(tmp87) + constant_term(tmp88), order)
-    t_norm = Taylor1(sqrt(constant_term(tmp90)), order)
-    tmp91 = Taylor1(zero(constant_term(tmp90)), order)
+    tmp75 = Taylor1(constant_term(h_z) * constant_term(Y[1]), order)
+    tmp76 = Taylor1(constant_term(h_y) * constant_term(Z[1]), order)
+    t_x = Taylor1(constant_term(tmp75) - constant_term(tmp76), order)
+    tmp77 = Taylor1(constant_term(h_x) * constant_term(Z[1]), order)
+    tmp78 = Taylor1(constant_term(h_z) * constant_term(X[1]), order)
+    t_y = Taylor1(constant_term(tmp77) - constant_term(tmp78), order)
+    tmp79 = Taylor1(constant_term(h_y) * constant_term(X[1]), order)
+    tmp80 = Taylor1(constant_term(h_x) * constant_term(Y[1]), order)
+    t_z = Taylor1(constant_term(tmp79) - constant_term(tmp80), order)
+    tmp81 = Taylor1(constant_term(t_x) ^ float(constant_term(2)), order)
+    tmp82 = Taylor1(zero(constant_term(t_x)), order)
+    tmp83 = Taylor1(constant_term(t_y) ^ float(constant_term(2)), order)
+    tmp84 = Taylor1(zero(constant_term(t_y)), order)
+    tmp85 = Taylor1(constant_term(tmp81) + constant_term(tmp83), order)
+    tmp86 = Taylor1(constant_term(t_z) ^ float(constant_term(2)), order)
+    tmp87 = Taylor1(zero(constant_term(t_z)), order)
+    tmp88 = Taylor1(constant_term(tmp85) + constant_term(tmp86), order)
+    t_norm = Taylor1(sqrt(constant_term(tmp88)), order)
+    tmp89 = Taylor1(zero(constant_term(tmp88)), order)
     t_x_unit = Taylor1(constant_term(t_x) / constant_term(t_norm), order)
     t_y_unit = Taylor1(constant_term(t_y) / constant_term(t_norm), order)
     t_z_unit = Taylor1(constant_term(t_z) / constant_term(t_norm), order)
-    tmp92 = Taylor1(constant_term(X[1]) / constant_term(r_p1d2[1]), order)
-    r_x_unit = Taylor1(-(constant_term(tmp92)), order)
-    tmp93 = Taylor1(constant_term(Y[1]) / constant_term(r_p1d2[1]), order)
-    r_y_unit = Taylor1(-(constant_term(tmp93)), order)
-    tmp94 = Taylor1(constant_term(Z[1]) / constant_term(r_p1d2[1]), order)
-    r_z_unit = Taylor1(-(constant_term(tmp94)), order)
+    tmp90 = Taylor1(constant_term(X[1]) / constant_term(r_p1d2[1]), order)
+    r_x_unit = Taylor1(-(constant_term(tmp90)), order)
+    tmp91 = Taylor1(constant_term(Y[1]) / constant_term(r_p1d2[1]), order)
+    r_y_unit = Taylor1(-(constant_term(tmp91)), order)
+    tmp92 = Taylor1(constant_term(Z[1]) / constant_term(r_p1d2[1]), order)
+    r_z_unit = Taylor1(-(constant_term(tmp92)), order)
     g_r_quotient = Taylor1(constant_term(r_p1d2[1]) / constant_term(marsden_r₀), order)
-    tmp95 = Taylor1(constant_term(g_r_quotient) ^ float(constant_term(marsden_m)), order)
+    tmp93 = Taylor1(constant_term(g_r_quotient) ^ float(constant_term(marsden_m)), order)
+    tmp94 = Taylor1(zero(constant_term(g_r_quotient)), order)
+    g_r_A = Taylor1(constant_term(marsden_α) * constant_term(tmp93), order)
+    tmp95 = Taylor1(constant_term(g_r_quotient) ^ float(constant_term(marsden_n)), order)
     tmp96 = Taylor1(zero(constant_term(g_r_quotient)), order)
-    g_r_A = Taylor1(constant_term(marsden_α) * constant_term(tmp95), order)
-    tmp97 = Taylor1(constant_term(g_r_quotient) ^ float(constant_term(marsden_n)), order)
-    tmp98 = Taylor1(zero(constant_term(g_r_quotient)), order)
-    tmp99 = Taylor1(constant_term(1) + constant_term(tmp97), order)
-    g_r_B = Taylor1(constant_term(tmp99) ^ float(constant_term(marsden_k)), order)
-    tmp100 = Taylor1(zero(constant_term(tmp99)), order)
+    tmp97 = Taylor1(constant_term(1) + constant_term(tmp95), order)
+    g_r_B = Taylor1(constant_term(tmp97) ^ float(constant_term(marsden_k)), order)
+    tmp98 = Taylor1(zero(constant_term(tmp97)), order)
     g_r = Taylor1(constant_term(g_r_A) * constant_term(g_r_B), order)
     A2_t_g_r = Taylor1(constant_term(g_r) * constant_term(q[7]), order)
     A1_t_g_r = Taylor1(constant_term(g_r) * constant_term(q[8]), order)
     A3_t_g_r = Taylor1(constant_term(g_r) * constant_term(q[9]), order)
-    tmp101 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_x_unit), order)
-    tmp102 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_x_unit), order)
-    tmp103 = Taylor1(constant_term(tmp101) + constant_term(tmp102), order)
-    tmp104 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_x_unit), order)
-    NGAx = Taylor1(constant_term(tmp103) + constant_term(tmp104), order)
-    tmp105 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_y_unit), order)
-    tmp106 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_y_unit), order)
-    tmp107 = Taylor1(constant_term(tmp105) + constant_term(tmp106), order)
-    tmp108 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_y_unit), order)
-    NGAy = Taylor1(constant_term(tmp107) + constant_term(tmp108), order)
-    tmp109 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_z_unit), order)
-    tmp110 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_z_unit), order)
-    tmp111 = Taylor1(constant_term(tmp109) + constant_term(tmp110), order)
-    tmp112 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_z_unit), order)
-    NGAz = Taylor1(constant_term(tmp111) + constant_term(tmp112), order)
-    tmp113 = Taylor1(constant_term(postNewtonX) + constant_term(accX), order)
-    dq[4] = Taylor1(constant_term(tmp113) + constant_term(NGAx), order)
-    tmp114 = Taylor1(constant_term(postNewtonY) + constant_term(accY), order)
-    dq[5] = Taylor1(constant_term(tmp114) + constant_term(NGAy), order)
-    tmp115 = Taylor1(constant_term(postNewtonZ) + constant_term(accZ), order)
-    dq[6] = Taylor1(constant_term(tmp115) + constant_term(NGAz), order)
+    tmp99 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_x_unit), order)
+    tmp100 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_x_unit), order)
+    tmp101 = Taylor1(constant_term(tmp99) + constant_term(tmp100), order)
+    tmp102 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_x_unit), order)
+    NGAx = Taylor1(constant_term(tmp101) + constant_term(tmp102), order)
+    tmp103 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_y_unit), order)
+    tmp104 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_y_unit), order)
+    tmp105 = Taylor1(constant_term(tmp103) + constant_term(tmp104), order)
+    tmp106 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_y_unit), order)
+    NGAy = Taylor1(constant_term(tmp105) + constant_term(tmp106), order)
+    tmp107 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_z_unit), order)
+    tmp108 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_z_unit), order)
+    tmp109 = Taylor1(constant_term(tmp107) + constant_term(tmp108), order)
+    tmp110 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_z_unit), order)
+    NGAz = Taylor1(constant_term(tmp109) + constant_term(tmp110), order)
+    tmp111 = Taylor1(constant_term(postNewtonX) + constant_term(accX), order)
+    dq[4] = Taylor1(constant_term(tmp111) + constant_term(NGAx), order)
+    tmp112 = Taylor1(constant_term(postNewtonY) + constant_term(accY), order)
+    dq[5] = Taylor1(constant_term(tmp112) + constant_term(NGAy), order)
+    tmp113 = Taylor1(constant_term(postNewtonZ) + constant_term(accZ), order)
+    dq[6] = Taylor1(constant_term(tmp113) + constant_term(NGAz), order)
     dq[7] = Taylor1(identity(constant_term(zero_q_1)), order)
     dq[8] = Taylor1(identity(constant_term(zero_q_1)), order)
     dq[9] = Taylor1(identity(constant_term(zero_q_1)), order)
-    return TaylorIntegration.RetAlloc{Taylor1{_S}}([tmp26, tmp28, tmp30, tmp31, tmp62, tmp63, tmp64, tmp65, tmp66, tmp67, tmp68, tmp70, tmp72, tmp73, tmp75, tmp77, tmp78, tmp79, tmp80, tmp81, tmp82, tmp83, tmp85, tmp87, tmp88, tmp90, tmp92, tmp93, tmp94, tmp95, tmp97, tmp99, tmp101, tmp102, tmp103, tmp104, tmp105, tmp106, tmp107, tmp108, tmp109, tmp110, tmp111, tmp112, tmp113, tmp114, tmp115, pntempX, pntempY, pntempZ, temp_accX, temp_accY, temp_accZ, accX, accY, accZ, tmp27, tmp29, tmp32, _4dq1, _4dq2, _4dq3, postNewtonX, postNewtonY, postNewtonZ, h_x, h_y, h_z, tmp69, tmp71, tmp74, h_norm, tmp76, h_x_unit, h_y_unit, h_z_unit, t_x, t_y, t_z, tmp84, tmp86, tmp89, t_norm, tmp91, t_x_unit, t_y_unit, t_z_unit, r_x_unit, r_y_unit, r_z_unit, g_r_quotient, tmp96, g_r_A, tmp98, g_r_B, tmp100, g_r, A2_t_g_r, A1_t_g_r, A3_t_g_r, NGAx, NGAy, NGAz], [X, Y, Z, r_p2, r_p4, r_p1d2, r_p3d2, newtonianCoeff, ui, vi, wi, U, V, W, _4U_m_3X, _4V_m_3Y, _4W_m_3Z, UU, VV, WW, newtonian1b_Potential, newtonianNb_Potential, newton_acc_X, newton_acc_Y, newton_acc_Z, v2, vi_dot_vj, pn2, U_t_pn2, V_t_pn2, W_t_pn2, pn3, pNX_t_pn3, pNY_t_pn3, pNZ_t_pn3, _4ϕj, ϕi_plus_4ϕj, sj2_plus_2si2_minus_4vivj, ϕs_and_vs, pn1t1_7, pNX_t_X, pNY_t_Y, pNZ_t_Z, pn1, X_t_pn1, Y_t_pn1, Z_t_pn1, t31, t32, t33, r_sin_ϕ, sin_ϕ, sin2_ϕ, cos_ϕ, F_J2_x, F_J2_y, F_J2_z, F_J2_x1, F_J2_y1, F_J2_z1, F_J2_x2, F_J2_y2, F_J2_z2, P_2_sin_ϕ, ∂P_2_sin_ϕ, m_c_ϕ_∂P_2, Λ2j_div_r4, F_J2_ξ, F_J2_ζ, ξx, ξy, ξz, ζx, ζy, ζz, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16, tmp17, tmp18, tmp19, tmp20, tmp21, tmp22, tmp23, tmp24, tmp25, temp_004, tmp33, tmp34, tmp35, tmp36, tmp37, tmp38, pn2x, pn2y, pn2z, tmp39, tmp40, tmp41, tmp42, tmp43, tmp44, tmp45, tmp46, tmp47, tmp48, tmp49, tmp50, tmp51, Xij_t_Ui, Yij_t_Vi, Zij_t_Wi, tmp52, Rij_dot_Vi, tmp53, tmp54, pn1t7, tmp55, pn1t2_7, tmp56, tmp57, tmp58, tmp59, termpnx, sumpnx, tmp60, termpny, sumpny, tmp61, termpnz, sumpnz], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
+    return TaylorIntegration.RetAlloc{Taylor1{_S}}([tmp24, tmp26, tmp28, tmp29, tmp60, tmp61, tmp62, tmp63, tmp64, tmp65, tmp66, tmp68, tmp70, tmp71, tmp73, tmp75, tmp76, tmp77, tmp78, tmp79, tmp80, tmp81, tmp83, tmp85, tmp86, tmp88, tmp90, tmp91, tmp92, tmp93, tmp95, tmp97, tmp99, tmp100, tmp101, tmp102, tmp103, tmp104, tmp105, tmp106, tmp107, tmp108, tmp109, tmp110, tmp111, tmp112, tmp113, pntempX, pntempY, pntempZ, temp_accX, temp_accY, temp_accZ, accX, accY, accZ, tmp25, tmp27, tmp30, _4dq1, _4dq2, _4dq3, postNewtonX, postNewtonY, postNewtonZ, h_x, h_y, h_z, tmp67, tmp69, tmp72, h_norm, tmp74, h_x_unit, h_y_unit, h_z_unit, t_x, t_y, t_z, tmp82, tmp84, tmp87, t_norm, tmp89, t_x_unit, t_y_unit, t_z_unit, r_x_unit, r_y_unit, r_z_unit, g_r_quotient, tmp94, g_r_A, tmp96, g_r_B, tmp98, g_r, A2_t_g_r, A1_t_g_r, A3_t_g_r, NGAx, NGAy, NGAz], [X, Y, Z, r_p2, r_p4, r_p1d2, r_p3d2, newtonianCoeff, ui, vi, wi, U, V, W, _4U_m_3X, _4V_m_3Y, _4W_m_3Z, UU, VV, WW, newtonian1b_Potential, newtonianNb_Potential, newton_acc_X, newton_acc_Y, newton_acc_Z, v2, vi_dot_vj, pn2, U_t_pn2, V_t_pn2, W_t_pn2, pn3, pNX_t_pn3, pNY_t_pn3, pNZ_t_pn3, _4ϕj, ϕi_plus_4ϕj, sj2_plus_2si2_minus_4vivj, ϕs_and_vs, pn1t1_7, pNX_t_X, pNY_t_Y, pNZ_t_Z, pn1, X_t_pn1, Y_t_pn1, Z_t_pn1, t31, t32, t33, r_sin_ϕ, sin_ϕ, sin2_ϕ, F_J2_x, F_J2_y, F_J2_z, F_J2_x1, F_J2_y1, F_J2_z1, F_J2_x2, F_J2_y2, F_J2_z2, P_2_sin_ϕ, ∂P_2_sin_ϕ, Λ2j_div_r4, F_J2_ξ, F_J2_ζ, ξx, ξy, ξz, ζx, ζy, ζz, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16, tmp17, tmp18, tmp19, tmp20, tmp21, tmp22, tmp23, temp_004, tmp31, tmp32, tmp33, tmp34, tmp35, tmp36, pn2x, pn2y, pn2z, tmp37, tmp38, tmp39, tmp40, tmp41, tmp42, tmp43, tmp44, tmp45, tmp46, tmp47, tmp48, tmp49, Xij_t_Ui, Yij_t_Vi, Zij_t_Wi, tmp50, Rij_dot_Vi, tmp51, tmp52, pn1t7, tmp53, pn1t2_7, tmp54, tmp55, tmp56, tmp57, termpnx, sumpnx, tmp58, termpny, sumpny, tmp59, termpnz, sumpnz], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
 end
 
 @cyclicbarrier function TaylorIntegration.jetcoeffs!(::Val{nongravs!}, t::Taylor1{_T}, q::AbstractArray{Taylor1{_S}, _N}, dq::AbstractArray{Taylor1{_S}, _N}, params, __ralloc::TaylorIntegration.RetAlloc{Taylor1{_S}}) where {_T <: Real, _S <: Number, _N}
     order = TS.order(t)
-    tmp26 = __ralloc.v0[1]
-    tmp28 = __ralloc.v0[2]
-    tmp30 = __ralloc.v0[3]
-    tmp31 = __ralloc.v0[4]
-    tmp62 = __ralloc.v0[5]
-    tmp63 = __ralloc.v0[6]
-    tmp64 = __ralloc.v0[7]
-    tmp65 = __ralloc.v0[8]
-    tmp66 = __ralloc.v0[9]
-    tmp67 = __ralloc.v0[10]
-    tmp68 = __ralloc.v0[11]
-    tmp70 = __ralloc.v0[12]
-    tmp72 = __ralloc.v0[13]
-    tmp73 = __ralloc.v0[14]
-    tmp75 = __ralloc.v0[15]
-    tmp77 = __ralloc.v0[16]
-    tmp78 = __ralloc.v0[17]
-    tmp79 = __ralloc.v0[18]
-    tmp80 = __ralloc.v0[19]
-    tmp81 = __ralloc.v0[20]
-    tmp82 = __ralloc.v0[21]
-    tmp83 = __ralloc.v0[22]
-    tmp85 = __ralloc.v0[23]
-    tmp87 = __ralloc.v0[24]
-    tmp88 = __ralloc.v0[25]
-    tmp90 = __ralloc.v0[26]
-    tmp92 = __ralloc.v0[27]
-    tmp93 = __ralloc.v0[28]
-    tmp94 = __ralloc.v0[29]
-    tmp95 = __ralloc.v0[30]
-    tmp97 = __ralloc.v0[31]
-    tmp99 = __ralloc.v0[32]
-    tmp101 = __ralloc.v0[33]
-    tmp102 = __ralloc.v0[34]
-    tmp103 = __ralloc.v0[35]
-    tmp104 = __ralloc.v0[36]
-    tmp105 = __ralloc.v0[37]
-    tmp106 = __ralloc.v0[38]
-    tmp107 = __ralloc.v0[39]
-    tmp108 = __ralloc.v0[40]
-    tmp109 = __ralloc.v0[41]
-    tmp110 = __ralloc.v0[42]
-    tmp111 = __ralloc.v0[43]
-    tmp112 = __ralloc.v0[44]
-    tmp113 = __ralloc.v0[45]
-    tmp114 = __ralloc.v0[46]
-    tmp115 = __ralloc.v0[47]
+    tmp24 = __ralloc.v0[1]
+    tmp26 = __ralloc.v0[2]
+    tmp28 = __ralloc.v0[3]
+    tmp29 = __ralloc.v0[4]
+    tmp60 = __ralloc.v0[5]
+    tmp61 = __ralloc.v0[6]
+    tmp62 = __ralloc.v0[7]
+    tmp63 = __ralloc.v0[8]
+    tmp64 = __ralloc.v0[9]
+    tmp65 = __ralloc.v0[10]
+    tmp66 = __ralloc.v0[11]
+    tmp68 = __ralloc.v0[12]
+    tmp70 = __ralloc.v0[13]
+    tmp71 = __ralloc.v0[14]
+    tmp73 = __ralloc.v0[15]
+    tmp75 = __ralloc.v0[16]
+    tmp76 = __ralloc.v0[17]
+    tmp77 = __ralloc.v0[18]
+    tmp78 = __ralloc.v0[19]
+    tmp79 = __ralloc.v0[20]
+    tmp80 = __ralloc.v0[21]
+    tmp81 = __ralloc.v0[22]
+    tmp83 = __ralloc.v0[23]
+    tmp85 = __ralloc.v0[24]
+    tmp86 = __ralloc.v0[25]
+    tmp88 = __ralloc.v0[26]
+    tmp90 = __ralloc.v0[27]
+    tmp91 = __ralloc.v0[28]
+    tmp92 = __ralloc.v0[29]
+    tmp93 = __ralloc.v0[30]
+    tmp95 = __ralloc.v0[31]
+    tmp97 = __ralloc.v0[32]
+    tmp99 = __ralloc.v0[33]
+    tmp100 = __ralloc.v0[34]
+    tmp101 = __ralloc.v0[35]
+    tmp102 = __ralloc.v0[36]
+    tmp103 = __ralloc.v0[37]
+    tmp104 = __ralloc.v0[38]
+    tmp105 = __ralloc.v0[39]
+    tmp106 = __ralloc.v0[40]
+    tmp107 = __ralloc.v0[41]
+    tmp108 = __ralloc.v0[42]
+    tmp109 = __ralloc.v0[43]
+    tmp110 = __ralloc.v0[44]
+    tmp111 = __ralloc.v0[45]
+    tmp112 = __ralloc.v0[46]
+    tmp113 = __ralloc.v0[47]
     pntempX = __ralloc.v0[48]
     pntempY = __ralloc.v0[49]
     pntempZ = __ralloc.v0[50]
@@ -750,9 +736,9 @@ end
     accX = __ralloc.v0[54]
     accY = __ralloc.v0[55]
     accZ = __ralloc.v0[56]
-    tmp27 = __ralloc.v0[57]
-    tmp29 = __ralloc.v0[58]
-    tmp32 = __ralloc.v0[59]
+    tmp25 = __ralloc.v0[57]
+    tmp27 = __ralloc.v0[58]
+    tmp30 = __ralloc.v0[59]
     _4dq1 = __ralloc.v0[60]
     _4dq2 = __ralloc.v0[61]
     _4dq3 = __ralloc.v0[62]
@@ -762,22 +748,22 @@ end
     h_x = __ralloc.v0[66]
     h_y = __ralloc.v0[67]
     h_z = __ralloc.v0[68]
-    tmp69 = __ralloc.v0[69]
-    tmp71 = __ralloc.v0[70]
-    tmp74 = __ralloc.v0[71]
+    tmp67 = __ralloc.v0[69]
+    tmp69 = __ralloc.v0[70]
+    tmp72 = __ralloc.v0[71]
     h_norm = __ralloc.v0[72]
-    tmp76 = __ralloc.v0[73]
+    tmp74 = __ralloc.v0[73]
     h_x_unit = __ralloc.v0[74]
     h_y_unit = __ralloc.v0[75]
     h_z_unit = __ralloc.v0[76]
     t_x = __ralloc.v0[77]
     t_y = __ralloc.v0[78]
     t_z = __ralloc.v0[79]
-    tmp84 = __ralloc.v0[80]
-    tmp86 = __ralloc.v0[81]
-    tmp89 = __ralloc.v0[82]
+    tmp82 = __ralloc.v0[80]
+    tmp84 = __ralloc.v0[81]
+    tmp87 = __ralloc.v0[82]
     t_norm = __ralloc.v0[83]
-    tmp91 = __ralloc.v0[84]
+    tmp89 = __ralloc.v0[84]
     t_x_unit = __ralloc.v0[85]
     t_y_unit = __ralloc.v0[86]
     t_z_unit = __ralloc.v0[87]
@@ -785,11 +771,11 @@ end
     r_y_unit = __ralloc.v0[89]
     r_z_unit = __ralloc.v0[90]
     g_r_quotient = __ralloc.v0[91]
-    tmp96 = __ralloc.v0[92]
+    tmp94 = __ralloc.v0[92]
     g_r_A = __ralloc.v0[93]
-    tmp98 = __ralloc.v0[94]
+    tmp96 = __ralloc.v0[94]
     g_r_B = __ralloc.v0[95]
-    tmp100 = __ralloc.v0[96]
+    tmp98 = __ralloc.v0[96]
     g_r = __ralloc.v0[97]
     A2_t_g_r = __ralloc.v0[98]
     A1_t_g_r = __ralloc.v0[99]
@@ -850,98 +836,94 @@ end
     r_sin_ϕ = __ralloc.v1[51]
     sin_ϕ = __ralloc.v1[52]
     sin2_ϕ = __ralloc.v1[53]
-    cos_ϕ = __ralloc.v1[54]
-    F_J2_x = __ralloc.v1[55]
-    F_J2_y = __ralloc.v1[56]
-    F_J2_z = __ralloc.v1[57]
-    F_J2_x1 = __ralloc.v1[58]
-    F_J2_y1 = __ralloc.v1[59]
-    F_J2_z1 = __ralloc.v1[60]
-    F_J2_x2 = __ralloc.v1[61]
-    F_J2_y2 = __ralloc.v1[62]
-    F_J2_z2 = __ralloc.v1[63]
-    P_2_sin_ϕ = __ralloc.v1[64]
-    ∂P_2_sin_ϕ = __ralloc.v1[65]
-    m_c_ϕ_∂P_2 = __ralloc.v1[66]
-    Λ2j_div_r4 = __ralloc.v1[67]
-    F_J2_ξ = __ralloc.v1[68]
-    F_J2_ζ = __ralloc.v1[69]
-    ξx = __ralloc.v1[70]
-    ξy = __ralloc.v1[71]
-    ξz = __ralloc.v1[72]
-    ζx = __ralloc.v1[73]
-    ζy = __ralloc.v1[74]
-    ζz = __ralloc.v1[75]
-    tmp1 = __ralloc.v1[76]
-    tmp2 = __ralloc.v1[77]
-    tmp3 = __ralloc.v1[78]
-    tmp4 = __ralloc.v1[79]
-    tmp5 = __ralloc.v1[80]
-    tmp6 = __ralloc.v1[81]
-    tmp7 = __ralloc.v1[82]
-    tmp8 = __ralloc.v1[83]
-    tmp9 = __ralloc.v1[84]
-    tmp10 = __ralloc.v1[85]
-    tmp11 = __ralloc.v1[86]
-    tmp12 = __ralloc.v1[87]
-    tmp13 = __ralloc.v1[88]
-    tmp14 = __ralloc.v1[89]
-    tmp15 = __ralloc.v1[90]
-    tmp16 = __ralloc.v1[91]
-    tmp17 = __ralloc.v1[92]
-    tmp18 = __ralloc.v1[93]
-    tmp19 = __ralloc.v1[94]
-    tmp20 = __ralloc.v1[95]
-    tmp21 = __ralloc.v1[96]
-    tmp22 = __ralloc.v1[97]
-    tmp23 = __ralloc.v1[98]
-    tmp24 = __ralloc.v1[99]
-    tmp25 = __ralloc.v1[100]
-    temp_004 = __ralloc.v1[101]
-    tmp33 = __ralloc.v1[102]
-    tmp34 = __ralloc.v1[103]
-    tmp35 = __ralloc.v1[104]
-    tmp36 = __ralloc.v1[105]
-    tmp37 = __ralloc.v1[106]
-    tmp38 = __ralloc.v1[107]
-    pn2x = __ralloc.v1[108]
-    pn2y = __ralloc.v1[109]
-    pn2z = __ralloc.v1[110]
-    tmp39 = __ralloc.v1[111]
-    tmp40 = __ralloc.v1[112]
-    tmp41 = __ralloc.v1[113]
-    tmp42 = __ralloc.v1[114]
-    tmp43 = __ralloc.v1[115]
-    tmp44 = __ralloc.v1[116]
-    tmp45 = __ralloc.v1[117]
-    tmp46 = __ralloc.v1[118]
-    tmp47 = __ralloc.v1[119]
-    tmp48 = __ralloc.v1[120]
-    tmp49 = __ralloc.v1[121]
-    tmp50 = __ralloc.v1[122]
-    tmp51 = __ralloc.v1[123]
-    Xij_t_Ui = __ralloc.v1[124]
-    Yij_t_Vi = __ralloc.v1[125]
-    Zij_t_Wi = __ralloc.v1[126]
-    tmp52 = __ralloc.v1[127]
-    Rij_dot_Vi = __ralloc.v1[128]
-    tmp53 = __ralloc.v1[129]
+    F_J2_x = __ralloc.v1[54]
+    F_J2_y = __ralloc.v1[55]
+    F_J2_z = __ralloc.v1[56]
+    F_J2_x1 = __ralloc.v1[57]
+    F_J2_y1 = __ralloc.v1[58]
+    F_J2_z1 = __ralloc.v1[59]
+    F_J2_x2 = __ralloc.v1[60]
+    F_J2_y2 = __ralloc.v1[61]
+    F_J2_z2 = __ralloc.v1[62]
+    P_2_sin_ϕ = __ralloc.v1[63]
+    ∂P_2_sin_ϕ = __ralloc.v1[64]
+    Λ2j_div_r4 = __ralloc.v1[65]
+    F_J2_ξ = __ralloc.v1[66]
+    F_J2_ζ = __ralloc.v1[67]
+    ξx = __ralloc.v1[68]
+    ξy = __ralloc.v1[69]
+    ξz = __ralloc.v1[70]
+    ζx = __ralloc.v1[71]
+    ζy = __ralloc.v1[72]
+    ζz = __ralloc.v1[73]
+    tmp1 = __ralloc.v1[74]
+    tmp2 = __ralloc.v1[75]
+    tmp3 = __ralloc.v1[76]
+    tmp4 = __ralloc.v1[77]
+    tmp5 = __ralloc.v1[78]
+    tmp6 = __ralloc.v1[79]
+    tmp7 = __ralloc.v1[80]
+    tmp8 = __ralloc.v1[81]
+    tmp9 = __ralloc.v1[82]
+    tmp10 = __ralloc.v1[83]
+    tmp11 = __ralloc.v1[84]
+    tmp12 = __ralloc.v1[85]
+    tmp13 = __ralloc.v1[86]
+    tmp14 = __ralloc.v1[87]
+    tmp15 = __ralloc.v1[88]
+    tmp16 = __ralloc.v1[89]
+    tmp17 = __ralloc.v1[90]
+    tmp18 = __ralloc.v1[91]
+    tmp19 = __ralloc.v1[92]
+    tmp20 = __ralloc.v1[93]
+    tmp21 = __ralloc.v1[94]
+    tmp22 = __ralloc.v1[95]
+    tmp23 = __ralloc.v1[96]
+    temp_004 = __ralloc.v1[97]
+    tmp31 = __ralloc.v1[98]
+    tmp32 = __ralloc.v1[99]
+    tmp33 = __ralloc.v1[100]
+    tmp34 = __ralloc.v1[101]
+    tmp35 = __ralloc.v1[102]
+    tmp36 = __ralloc.v1[103]
+    pn2x = __ralloc.v1[104]
+    pn2y = __ralloc.v1[105]
+    pn2z = __ralloc.v1[106]
+    tmp37 = __ralloc.v1[107]
+    tmp38 = __ralloc.v1[108]
+    tmp39 = __ralloc.v1[109]
+    tmp40 = __ralloc.v1[110]
+    tmp41 = __ralloc.v1[111]
+    tmp42 = __ralloc.v1[112]
+    tmp43 = __ralloc.v1[113]
+    tmp44 = __ralloc.v1[114]
+    tmp45 = __ralloc.v1[115]
+    tmp46 = __ralloc.v1[116]
+    tmp47 = __ralloc.v1[117]
+    tmp48 = __ralloc.v1[118]
+    tmp49 = __ralloc.v1[119]
+    Xij_t_Ui = __ralloc.v1[120]
+    Yij_t_Vi = __ralloc.v1[121]
+    Zij_t_Wi = __ralloc.v1[122]
+    tmp50 = __ralloc.v1[123]
+    Rij_dot_Vi = __ralloc.v1[124]
+    tmp51 = __ralloc.v1[125]
+    tmp52 = __ralloc.v1[126]
+    pn1t7 = __ralloc.v1[127]
+    tmp53 = __ralloc.v1[128]
+    pn1t2_7 = __ralloc.v1[129]
     tmp54 = __ralloc.v1[130]
-    pn1t7 = __ralloc.v1[131]
-    tmp55 = __ralloc.v1[132]
-    pn1t2_7 = __ralloc.v1[133]
-    tmp56 = __ralloc.v1[134]
-    tmp57 = __ralloc.v1[135]
+    tmp55 = __ralloc.v1[131]
+    tmp56 = __ralloc.v1[132]
+    tmp57 = __ralloc.v1[133]
+    termpnx = __ralloc.v1[134]
+    sumpnx = __ralloc.v1[135]
     tmp58 = __ralloc.v1[136]
-    tmp59 = __ralloc.v1[137]
-    termpnx = __ralloc.v1[138]
-    sumpnx = __ralloc.v1[139]
-    tmp60 = __ralloc.v1[140]
-    termpny = __ralloc.v1[141]
-    sumpny = __ralloc.v1[142]
-    tmp61 = __ralloc.v1[143]
-    termpnz = __ralloc.v1[144]
-    sumpnz = __ralloc.v1[145]
+    termpny = __ralloc.v1[137]
+    sumpny = __ralloc.v1[138]
+    tmp59 = __ralloc.v1[139]
+    termpnz = __ralloc.v1[140]
+    sumpnz = __ralloc.v1[141]
     local jd0 = params.jd0
     local dsj2k = t + (jd0 - JD_J2000)
     local sseph_ephU = params.sseph(dsj2k)
@@ -1003,31 +985,28 @@ end
                     TaylorSeries.add!(r_sin_ϕ[i], tmp12[i], t33[i], ord)
                     TaylorSeries.div!(sin_ϕ[i], r_sin_ϕ[i], r_p1d2[i], ord)
                     TaylorSeries.pow!(sin2_ϕ[i], sin_ϕ[i], tmp13[i], 2, ord)
-                    TaylorSeries.subst!(tmp14[i], 1, sin2_ϕ[i], ord)
-                    TaylorSeries.sqrt!(cos_ϕ[i], tmp14[i], tmp15[i], ord)
-                    TaylorSeries.mul!(tmp16[i], 1.5, sin2_ϕ[i], ord)
-                    TaylorSeries.subst!(P_2_sin_ϕ[i], tmp16[i], 0.5, ord)
+                    TaylorSeries.mul!(tmp14[i], 1.5, sin2_ϕ[i], ord)
+                    TaylorSeries.subst!(P_2_sin_ϕ[i], tmp14[i], 0.5, ord)
                     TaylorSeries.mul!(∂P_2_sin_ϕ[i], 3, sin_ϕ[i], ord)
                     TaylorSeries.mul!(r_p4[i], r_p2[i], r_p2[i], ord)
-                    TaylorSeries.div!(tmp17[i], Λ2[i], r_p4[i], ord)
-                    TaylorSeries.subst!(Λ2j_div_r4[i], tmp17[i], ord)
-                    TaylorSeries.subst!(tmp18[i], cos_ϕ[i], ord)
-                    TaylorSeries.mul!(m_c_ϕ_∂P_2[i], tmp18[i], ∂P_2_sin_ϕ[i], ord)
-                    TaylorSeries.mul!(tmp19[i], Λ2j_div_r4[i], 3, ord)
-                    TaylorSeries.mul!(F_J2_ξ[i], tmp19[i], P_2_sin_ϕ[i], ord)
-                    TaylorSeries.mul!(F_J2_ζ[i], Λ2j_div_r4[i], m_c_ϕ_∂P_2[i], ord)
-                    TaylorSeries.subst!(tmp20[i], X[i], ord)
-                    TaylorSeries.div!(ξx[i], tmp20[i], r_p1d2[i], ord)
-                    TaylorSeries.subst!(tmp21[i], Y[i], ord)
-                    TaylorSeries.div!(ξy[i], tmp21[i], r_p1d2[i], ord)
-                    TaylorSeries.subst!(tmp22[i], Z[i], ord)
-                    TaylorSeries.div!(ξz[i], tmp22[i], r_p1d2[i], ord)
-                    TaylorSeries.mul!(tmp23[i], sin_ϕ[i], ξx[i], ord)
-                    TaylorSeries.subst!(ζx[i], M_[1, 3, i], tmp23[i], ord)
-                    TaylorSeries.mul!(tmp24[i], sin_ϕ[i], ξy[i], ord)
-                    TaylorSeries.subst!(ζy[i], M_[2, 3, i], tmp24[i], ord)
-                    TaylorSeries.mul!(tmp25[i], sin_ϕ[i], ξz[i], ord)
-                    TaylorSeries.subst!(ζz[i], M_[3, 3, i], tmp25[i], ord)
+                    TaylorSeries.div!(tmp15[i], Λ2[i], r_p4[i], ord)
+                    TaylorSeries.subst!(Λ2j_div_r4[i], tmp15[i], ord)
+                    TaylorSeries.mul!(tmp16[i], Λ2j_div_r4[i], 3, ord)
+                    TaylorSeries.mul!(F_J2_ξ[i], tmp16[i], P_2_sin_ϕ[i], ord)
+                    TaylorSeries.subst!(tmp17[i], Λ2j_div_r4[i], ord)
+                    TaylorSeries.mul!(F_J2_ζ[i], tmp17[i], ∂P_2_sin_ϕ[i], ord)
+                    TaylorSeries.subst!(tmp18[i], X[i], ord)
+                    TaylorSeries.div!(ξx[i], tmp18[i], r_p1d2[i], ord)
+                    TaylorSeries.subst!(tmp19[i], Y[i], ord)
+                    TaylorSeries.div!(ξy[i], tmp19[i], r_p1d2[i], ord)
+                    TaylorSeries.subst!(tmp20[i], Z[i], ord)
+                    TaylorSeries.div!(ξz[i], tmp20[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(tmp21[i], sin_ϕ[i], ξx[i], ord)
+                    TaylorSeries.subst!(ζx[i], M_[1, 3, i], tmp21[i], ord)
+                    TaylorSeries.mul!(tmp22[i], sin_ϕ[i], ξy[i], ord)
+                    TaylorSeries.subst!(ζy[i], M_[2, 3, i], tmp22[i], ord)
+                    TaylorSeries.mul!(tmp23[i], sin_ϕ[i], ξz[i], ord)
+                    TaylorSeries.subst!(ζz[i], M_[3, 3, i], tmp23[i], ord)
                     TaylorSeries.mul!(F_J2_x1[i], F_J2_ξ[i], ξx[i], ord)
                     TaylorSeries.mul!(F_J2_y1[i], F_J2_ξ[i], ξy[i], ord)
                     TaylorSeries.mul!(F_J2_z1[i], F_J2_ξ[i], ξz[i], ord)
@@ -1039,23 +1018,23 @@ end
                     TaylorSeries.add!(F_J2_z[i], F_J2_z1[i], F_J2_z2[i], ord)
                 end
             end
-        TaylorSeries.pow!(tmp26, q[4], tmp27, 2, ord)
-        TaylorSeries.pow!(tmp28, q[5], tmp29, 2, ord)
-        TaylorSeries.add!(tmp30, tmp26, tmp28, ord)
-        TaylorSeries.pow!(tmp31, q[6], tmp32, 2, ord)
-        TaylorSeries.add!(v2[N], tmp30, tmp31, ord)
+        TaylorSeries.pow!(tmp24, q[4], tmp25, 2, ord)
+        TaylorSeries.pow!(tmp26, q[5], tmp27, 2, ord)
+        TaylorSeries.add!(tmp28, tmp24, tmp26, ord)
+        TaylorSeries.pow!(tmp29, q[6], tmp30, 2, ord)
+        TaylorSeries.add!(v2[N], tmp28, tmp29, ord)
         for i = 1:Nm1
             TaylorSeries.add!(temp_004[i], newtonian1b_Potential[i], newtonianNb_Potential[N], ord)
             TaylorSeries.identity!(newtonianNb_Potential[N], temp_004[i], ord)
             if UJ_interaction[i]
-                TaylorSeries.mul!(tmp33[i], μ[i], F_J2_x[i], ord)
-                TaylorSeries.subst!(temp_accX, accX, tmp33[i], ord)
+                TaylorSeries.mul!(tmp31[i], μ[i], F_J2_x[i], ord)
+                TaylorSeries.subst!(temp_accX, accX, tmp31[i], ord)
                 TaylorSeries.identity!(accX, temp_accX, ord)
-                TaylorSeries.mul!(tmp34[i], μ[i], F_J2_y[i], ord)
-                TaylorSeries.subst!(temp_accY, accY, tmp34[i], ord)
+                TaylorSeries.mul!(tmp32[i], μ[i], F_J2_y[i], ord)
+                TaylorSeries.subst!(temp_accY, accY, tmp32[i], ord)
                 TaylorSeries.identity!(accY, temp_accY, ord)
-                TaylorSeries.mul!(tmp35[i], μ[i], F_J2_z[i], ord)
-                TaylorSeries.subst!(temp_accZ, accZ, tmp35[i], ord)
+                TaylorSeries.mul!(tmp33[i], μ[i], F_J2_z[i], ord)
+                TaylorSeries.subst!(temp_accZ, accZ, tmp33[i], ord)
                 TaylorSeries.identity!(accZ, temp_accZ, ord)
             end
         end
@@ -1070,54 +1049,54 @@ end
                 TaylorSeries.subst!(U[i], ui[i], dq[1], ord)
                 TaylorSeries.subst!(V[i], vi[i], dq[2], ord)
                 TaylorSeries.subst!(W[i], wi[i], dq[3], ord)
-                TaylorSeries.mul!(tmp36[i], -3, ui[i], ord)
-                TaylorSeries.add!(_4U_m_3X[i], tmp36[i], _4dq1, ord)
-                TaylorSeries.mul!(tmp37[i], -3, vi[i], ord)
-                TaylorSeries.add!(_4V_m_3Y[i], tmp37[i], _4dq2, ord)
-                TaylorSeries.mul!(tmp38[i], -3, wi[i], ord)
-                TaylorSeries.add!(_4W_m_3Z[i], tmp38[i], _4dq3, ord)
+                TaylorSeries.mul!(tmp34[i], -3, ui[i], ord)
+                TaylorSeries.add!(_4U_m_3X[i], tmp34[i], _4dq1, ord)
+                TaylorSeries.mul!(tmp35[i], -3, vi[i], ord)
+                TaylorSeries.add!(_4V_m_3Y[i], tmp35[i], _4dq2, ord)
+                TaylorSeries.mul!(tmp36[i], -3, wi[i], ord)
+                TaylorSeries.add!(_4W_m_3Z[i], tmp36[i], _4dq3, ord)
                 TaylorSeries.mul!(pn2x[i], X[i], _4U_m_3X[i], ord)
                 TaylorSeries.mul!(pn2y[i], Y[i], _4V_m_3Y[i], ord)
                 TaylorSeries.mul!(pn2z[i], Z[i], _4W_m_3Z[i], ord)
                 TaylorSeries.mul!(UU[i], ui[i], dq[1], ord)
                 TaylorSeries.mul!(VV[i], vi[i], dq[2], ord)
                 TaylorSeries.mul!(WW[i], wi[i], dq[3], ord)
-                TaylorSeries.add!(tmp39[i], UU[i], VV[i], ord)
-                TaylorSeries.add!(vi_dot_vj[i], tmp39[i], WW[i], ord)
-                TaylorSeries.add!(tmp40[i], pn2x[i], pn2y[i], ord)
-                TaylorSeries.add!(tmp41[i], tmp40[i], pn2z[i], ord)
-                TaylorSeries.mul!(pn2[i], newtonianCoeff[i], tmp41[i], ord)
+                TaylorSeries.add!(tmp37[i], UU[i], VV[i], ord)
+                TaylorSeries.add!(vi_dot_vj[i], tmp37[i], WW[i], ord)
+                TaylorSeries.add!(tmp38[i], pn2x[i], pn2y[i], ord)
+                TaylorSeries.add!(tmp39[i], tmp38[i], pn2z[i], ord)
+                TaylorSeries.mul!(pn2[i], newtonianCoeff[i], tmp39[i], ord)
                 TaylorSeries.mul!(U_t_pn2[i], pn2[i], U[i], ord)
                 TaylorSeries.mul!(V_t_pn2[i], pn2[i], V[i], ord)
                 TaylorSeries.mul!(W_t_pn2[i], pn2[i], W[i], ord)
-                TaylorSeries.pow!(tmp42[i], ui[i], tmp43[i], 2, ord)
-                TaylorSeries.pow!(tmp44[i], vi[i], tmp45[i], 2, ord)
-                TaylorSeries.add!(tmp46[i], tmp42[i], tmp44[i], ord)
-                TaylorSeries.pow!(tmp47[i], wi[i], tmp48[i], 2, ord)
-                TaylorSeries.add!(v2[i], tmp46[i], tmp47[i], ord)
+                TaylorSeries.pow!(tmp40[i], ui[i], tmp41[i], 2, ord)
+                TaylorSeries.pow!(tmp42[i], vi[i], tmp43[i], 2, ord)
+                TaylorSeries.add!(tmp44[i], tmp40[i], tmp42[i], ord)
+                TaylorSeries.pow!(tmp45[i], wi[i], tmp46[i], 2, ord)
+                TaylorSeries.add!(v2[i], tmp44[i], tmp45[i], ord)
                 TaylorSeries.add!(ϕi_plus_4ϕj[i], poteph_ephU[i], _4ϕj[N], ord)
-                TaylorSeries.mul!(tmp49[i], 2, v2[i], ord)
-                TaylorSeries.mul!(tmp50[i], 4, vi_dot_vj[i], ord)
-                TaylorSeries.subst!(tmp51[i], tmp49[i], tmp50[i], ord)
-                TaylorSeries.add!(sj2_plus_2si2_minus_4vivj[i], tmp51[i], v2[N], ord)
+                TaylorSeries.mul!(tmp47[i], 2, v2[i], ord)
+                TaylorSeries.mul!(tmp48[i], 4, vi_dot_vj[i], ord)
+                TaylorSeries.subst!(tmp49[i], tmp47[i], tmp48[i], ord)
+                TaylorSeries.add!(sj2_plus_2si2_minus_4vivj[i], tmp49[i], v2[N], ord)
                 TaylorSeries.subst!(ϕs_and_vs[i], sj2_plus_2si2_minus_4vivj[i], ϕi_plus_4ϕj[i], ord)
                 TaylorSeries.mul!(Xij_t_Ui[i], X[i], ui[i], ord)
                 TaylorSeries.mul!(Yij_t_Vi[i], Y[i], vi[i], ord)
                 TaylorSeries.mul!(Zij_t_Wi[i], Z[i], wi[i], ord)
-                TaylorSeries.add!(tmp52[i], Xij_t_Ui[i], Yij_t_Vi[i], ord)
-                TaylorSeries.add!(Rij_dot_Vi[i], tmp52[i], Zij_t_Wi[i], ord)
-                TaylorSeries.pow!(tmp53[i], Rij_dot_Vi[i], tmp54[i], 2, ord)
-                TaylorSeries.div!(pn1t7[i], tmp53[i], r_p2[i], ord)
-                TaylorSeries.mul!(tmp55[i], 1.5, pn1t7[i], ord)
-                TaylorSeries.subst!(pn1t2_7[i], ϕs_and_vs[i], tmp55[i], ord)
+                TaylorSeries.add!(tmp50[i], Xij_t_Ui[i], Yij_t_Vi[i], ord)
+                TaylorSeries.add!(Rij_dot_Vi[i], tmp50[i], Zij_t_Wi[i], ord)
+                TaylorSeries.pow!(tmp51[i], Rij_dot_Vi[i], tmp52[i], 2, ord)
+                TaylorSeries.div!(pn1t7[i], tmp51[i], r_p2[i], ord)
+                TaylorSeries.mul!(tmp53[i], 1.5, pn1t7[i], ord)
+                TaylorSeries.subst!(pn1t2_7[i], ϕs_and_vs[i], tmp53[i], ord)
                 TaylorSeries.add!(pn1t1_7[i], c_p2, pn1t2_7[i], ord)
                 TaylorSeries.mul!(pNX_t_X[i], acceph_ephU[3i - 2], X[i], ord)
                 TaylorSeries.mul!(pNY_t_Y[i], acceph_ephU[3i - 1], Y[i], ord)
                 TaylorSeries.mul!(pNZ_t_Z[i], acceph_ephU[3i], Z[i], ord)
-                TaylorSeries.add!(tmp56[i], pNX_t_X[i], pNY_t_Y[i], ord)
-                TaylorSeries.add!(tmp57[i], tmp56[i], pNZ_t_Z[i], ord)
-                TaylorSeries.mul!(tmp58[i], 0.5, tmp57[i], ord)
-                TaylorSeries.add!(pn1[i], pn1t1_7[i], tmp58[i], ord)
+                TaylorSeries.add!(tmp54[i], pNX_t_X[i], pNY_t_Y[i], ord)
+                TaylorSeries.add!(tmp55[i], tmp54[i], pNZ_t_Z[i], ord)
+                TaylorSeries.mul!(tmp56[i], 0.5, tmp55[i], ord)
+                TaylorSeries.add!(pn1[i], pn1t1_7[i], tmp56[i], ord)
                 TaylorSeries.mul!(X_t_pn1[i], newton_acc_X[i], pn1[i], ord)
                 TaylorSeries.mul!(Y_t_pn1[i], newton_acc_Y[i], pn1[i], ord)
                 TaylorSeries.mul!(Z_t_pn1[i], newton_acc_Z[i], pn1[i], ord)
@@ -1126,16 +1105,16 @@ end
                 TaylorSeries.mul!(pNZ_t_pn3[i], acceph_ephU[3i], pn3[i], ord)
             end
         for i = 1:10
-            TaylorSeries.add!(tmp59[i], U_t_pn2[i], pNX_t_pn3[i], ord)
-            TaylorSeries.add!(termpnx[i], X_t_pn1[i], tmp59[i], ord)
+            TaylorSeries.add!(tmp57[i], U_t_pn2[i], pNX_t_pn3[i], ord)
+            TaylorSeries.add!(termpnx[i], X_t_pn1[i], tmp57[i], ord)
             TaylorSeries.add!(sumpnx[i], pntempX, termpnx[i], ord)
             TaylorSeries.identity!(pntempX, sumpnx[i], ord)
-            TaylorSeries.add!(tmp60[i], V_t_pn2[i], pNY_t_pn3[i], ord)
-            TaylorSeries.add!(termpny[i], Y_t_pn1[i], tmp60[i], ord)
+            TaylorSeries.add!(tmp58[i], V_t_pn2[i], pNY_t_pn3[i], ord)
+            TaylorSeries.add!(termpny[i], Y_t_pn1[i], tmp58[i], ord)
             TaylorSeries.add!(sumpny[i], pntempY, termpny[i], ord)
             TaylorSeries.identity!(pntempY, sumpny[i], ord)
-            TaylorSeries.add!(tmp61[i], W_t_pn2[i], pNZ_t_pn3[i], ord)
-            TaylorSeries.add!(termpnz[i], Z_t_pn1[i], tmp61[i], ord)
+            TaylorSeries.add!(tmp59[i], W_t_pn2[i], pNZ_t_pn3[i], ord)
+            TaylorSeries.add!(termpnz[i], Z_t_pn1[i], tmp59[i], ord)
             TaylorSeries.add!(sumpnz[i], pntempZ, termpnz[i], ord)
             TaylorSeries.identity!(pntempZ, sumpnz[i], ord)
         end
@@ -1158,79 +1137,79 @@ end
         TaylorSeries.mul!(postNewtonX, pntempX, c_m2, ord)
         TaylorSeries.mul!(postNewtonY, pntempY, c_m2, ord)
         TaylorSeries.mul!(postNewtonZ, pntempZ, c_m2, ord)
-        TaylorSeries.mul!(tmp62, Y[1], W[1], ord)
-        TaylorSeries.mul!(tmp63, Z[1], V[1], ord)
-        TaylorSeries.subst!(h_x, tmp62, tmp63, ord)
-        TaylorSeries.mul!(tmp64, Z[1], U[1], ord)
-        TaylorSeries.mul!(tmp65, X[1], W[1], ord)
-        TaylorSeries.subst!(h_y, tmp64, tmp65, ord)
-        TaylorSeries.mul!(tmp66, X[1], V[1], ord)
-        TaylorSeries.mul!(tmp67, Y[1], U[1], ord)
-        TaylorSeries.subst!(h_z, tmp66, tmp67, ord)
-        TaylorSeries.pow!(tmp68, h_x, tmp69, 2, ord)
-        TaylorSeries.pow!(tmp70, h_y, tmp71, 2, ord)
-        TaylorSeries.add!(tmp72, tmp68, tmp70, ord)
-        TaylorSeries.pow!(tmp73, h_z, tmp74, 2, ord)
-        TaylorSeries.add!(tmp75, tmp72, tmp73, ord)
-        TaylorSeries.sqrt!(h_norm, tmp75, tmp76, ord)
+        TaylorSeries.mul!(tmp60, Y[1], W[1], ord)
+        TaylorSeries.mul!(tmp61, Z[1], V[1], ord)
+        TaylorSeries.subst!(h_x, tmp60, tmp61, ord)
+        TaylorSeries.mul!(tmp62, Z[1], U[1], ord)
+        TaylorSeries.mul!(tmp63, X[1], W[1], ord)
+        TaylorSeries.subst!(h_y, tmp62, tmp63, ord)
+        TaylorSeries.mul!(tmp64, X[1], V[1], ord)
+        TaylorSeries.mul!(tmp65, Y[1], U[1], ord)
+        TaylorSeries.subst!(h_z, tmp64, tmp65, ord)
+        TaylorSeries.pow!(tmp66, h_x, tmp67, 2, ord)
+        TaylorSeries.pow!(tmp68, h_y, tmp69, 2, ord)
+        TaylorSeries.add!(tmp70, tmp66, tmp68, ord)
+        TaylorSeries.pow!(tmp71, h_z, tmp72, 2, ord)
+        TaylorSeries.add!(tmp73, tmp70, tmp71, ord)
+        TaylorSeries.sqrt!(h_norm, tmp73, tmp74, ord)
         TaylorSeries.div!(h_x_unit, h_x, h_norm, ord)
         TaylorSeries.div!(h_y_unit, h_y, h_norm, ord)
         TaylorSeries.div!(h_z_unit, h_z, h_norm, ord)
-        TaylorSeries.mul!(tmp77, h_z, Y[1], ord)
-        TaylorSeries.mul!(tmp78, h_y, Z[1], ord)
-        TaylorSeries.subst!(t_x, tmp77, tmp78, ord)
-        TaylorSeries.mul!(tmp79, h_x, Z[1], ord)
-        TaylorSeries.mul!(tmp80, h_z, X[1], ord)
-        TaylorSeries.subst!(t_y, tmp79, tmp80, ord)
-        TaylorSeries.mul!(tmp81, h_y, X[1], ord)
-        TaylorSeries.mul!(tmp82, h_x, Y[1], ord)
-        TaylorSeries.subst!(t_z, tmp81, tmp82, ord)
-        TaylorSeries.pow!(tmp83, t_x, tmp84, 2, ord)
-        TaylorSeries.pow!(tmp85, t_y, tmp86, 2, ord)
-        TaylorSeries.add!(tmp87, tmp83, tmp85, ord)
-        TaylorSeries.pow!(tmp88, t_z, tmp89, 2, ord)
-        TaylorSeries.add!(tmp90, tmp87, tmp88, ord)
-        TaylorSeries.sqrt!(t_norm, tmp90, tmp91, ord)
+        TaylorSeries.mul!(tmp75, h_z, Y[1], ord)
+        TaylorSeries.mul!(tmp76, h_y, Z[1], ord)
+        TaylorSeries.subst!(t_x, tmp75, tmp76, ord)
+        TaylorSeries.mul!(tmp77, h_x, Z[1], ord)
+        TaylorSeries.mul!(tmp78, h_z, X[1], ord)
+        TaylorSeries.subst!(t_y, tmp77, tmp78, ord)
+        TaylorSeries.mul!(tmp79, h_y, X[1], ord)
+        TaylorSeries.mul!(tmp80, h_x, Y[1], ord)
+        TaylorSeries.subst!(t_z, tmp79, tmp80, ord)
+        TaylorSeries.pow!(tmp81, t_x, tmp82, 2, ord)
+        TaylorSeries.pow!(tmp83, t_y, tmp84, 2, ord)
+        TaylorSeries.add!(tmp85, tmp81, tmp83, ord)
+        TaylorSeries.pow!(tmp86, t_z, tmp87, 2, ord)
+        TaylorSeries.add!(tmp88, tmp85, tmp86, ord)
+        TaylorSeries.sqrt!(t_norm, tmp88, tmp89, ord)
         TaylorSeries.div!(t_x_unit, t_x, t_norm, ord)
         TaylorSeries.div!(t_y_unit, t_y, t_norm, ord)
         TaylorSeries.div!(t_z_unit, t_z, t_norm, ord)
-        TaylorSeries.div!(tmp92, X[1], r_p1d2[1], ord)
-        TaylorSeries.subst!(r_x_unit, tmp92, ord)
-        TaylorSeries.div!(tmp93, Y[1], r_p1d2[1], ord)
-        TaylorSeries.subst!(r_y_unit, tmp93, ord)
-        TaylorSeries.div!(tmp94, Z[1], r_p1d2[1], ord)
-        TaylorSeries.subst!(r_z_unit, tmp94, ord)
+        TaylorSeries.div!(tmp90, X[1], r_p1d2[1], ord)
+        TaylorSeries.subst!(r_x_unit, tmp90, ord)
+        TaylorSeries.div!(tmp91, Y[1], r_p1d2[1], ord)
+        TaylorSeries.subst!(r_y_unit, tmp91, ord)
+        TaylorSeries.div!(tmp92, Z[1], r_p1d2[1], ord)
+        TaylorSeries.subst!(r_z_unit, tmp92, ord)
         TaylorSeries.div!(g_r_quotient, r_p1d2[1], marsden_r₀, ord)
-        TaylorSeries.pow!(tmp95, g_r_quotient, tmp96, marsden_m, ord)
-        TaylorSeries.mul!(g_r_A, marsden_α, tmp95, ord)
-        TaylorSeries.pow!(tmp97, g_r_quotient, tmp98, marsden_n, ord)
-        TaylorSeries.add!(tmp99, 1, tmp97, ord)
-        TaylorSeries.pow!(g_r_B, tmp99, tmp100, marsden_k, ord)
+        TaylorSeries.pow!(tmp93, g_r_quotient, tmp94, marsden_m, ord)
+        TaylorSeries.mul!(g_r_A, marsden_α, tmp93, ord)
+        TaylorSeries.pow!(tmp95, g_r_quotient, tmp96, marsden_n, ord)
+        TaylorSeries.add!(tmp97, 1, tmp95, ord)
+        TaylorSeries.pow!(g_r_B, tmp97, tmp98, marsden_k, ord)
         TaylorSeries.mul!(g_r, g_r_A, g_r_B, ord)
         TaylorSeries.mul!(A2_t_g_r, g_r, q[7], ord)
         TaylorSeries.mul!(A1_t_g_r, g_r, q[8], ord)
         TaylorSeries.mul!(A3_t_g_r, g_r, q[9], ord)
-        TaylorSeries.mul!(tmp101, A2_t_g_r, t_x_unit, ord)
-        TaylorSeries.mul!(tmp102, A1_t_g_r, r_x_unit, ord)
-        TaylorSeries.add!(tmp103, tmp101, tmp102, ord)
-        TaylorSeries.mul!(tmp104, A3_t_g_r, h_x_unit, ord)
-        TaylorSeries.add!(NGAx, tmp103, tmp104, ord)
-        TaylorSeries.mul!(tmp105, A2_t_g_r, t_y_unit, ord)
-        TaylorSeries.mul!(tmp106, A1_t_g_r, r_y_unit, ord)
-        TaylorSeries.add!(tmp107, tmp105, tmp106, ord)
-        TaylorSeries.mul!(tmp108, A3_t_g_r, h_y_unit, ord)
-        TaylorSeries.add!(NGAy, tmp107, tmp108, ord)
-        TaylorSeries.mul!(tmp109, A2_t_g_r, t_z_unit, ord)
-        TaylorSeries.mul!(tmp110, A1_t_g_r, r_z_unit, ord)
-        TaylorSeries.add!(tmp111, tmp109, tmp110, ord)
-        TaylorSeries.mul!(tmp112, A3_t_g_r, h_z_unit, ord)
-        TaylorSeries.add!(NGAz, tmp111, tmp112, ord)
-        TaylorSeries.add!(tmp113, postNewtonX, accX, ord)
-        TaylorSeries.add!(dq[4], tmp113, NGAx, ord)
-        TaylorSeries.add!(tmp114, postNewtonY, accY, ord)
-        TaylorSeries.add!(dq[5], tmp114, NGAy, ord)
-        TaylorSeries.add!(tmp115, postNewtonZ, accZ, ord)
-        TaylorSeries.add!(dq[6], tmp115, NGAz, ord)
+        TaylorSeries.mul!(tmp99, A2_t_g_r, t_x_unit, ord)
+        TaylorSeries.mul!(tmp100, A1_t_g_r, r_x_unit, ord)
+        TaylorSeries.add!(tmp101, tmp99, tmp100, ord)
+        TaylorSeries.mul!(tmp102, A3_t_g_r, h_x_unit, ord)
+        TaylorSeries.add!(NGAx, tmp101, tmp102, ord)
+        TaylorSeries.mul!(tmp103, A2_t_g_r, t_y_unit, ord)
+        TaylorSeries.mul!(tmp104, A1_t_g_r, r_y_unit, ord)
+        TaylorSeries.add!(tmp105, tmp103, tmp104, ord)
+        TaylorSeries.mul!(tmp106, A3_t_g_r, h_y_unit, ord)
+        TaylorSeries.add!(NGAy, tmp105, tmp106, ord)
+        TaylorSeries.mul!(tmp107, A2_t_g_r, t_z_unit, ord)
+        TaylorSeries.mul!(tmp108, A1_t_g_r, r_z_unit, ord)
+        TaylorSeries.add!(tmp109, tmp107, tmp108, ord)
+        TaylorSeries.mul!(tmp110, A3_t_g_r, h_z_unit, ord)
+        TaylorSeries.add!(NGAz, tmp109, tmp110, ord)
+        TaylorSeries.add!(tmp111, postNewtonX, accX, ord)
+        TaylorSeries.add!(dq[4], tmp111, NGAx, ord)
+        TaylorSeries.add!(tmp112, postNewtonY, accY, ord)
+        TaylorSeries.add!(dq[5], tmp112, NGAy, ord)
+        TaylorSeries.add!(tmp113, postNewtonZ, accZ, ord)
+        TaylorSeries.add!(dq[6], tmp113, NGAz, ord)
         TaylorSeries.identity!(dq[7], zero_q_1, ord)
         TaylorSeries.identity!(dq[8], zero_q_1, ord)
         TaylorSeries.identity!(dq[9], zero_q_1, ord)
@@ -1312,7 +1291,6 @@ end
     r_sin_ϕ = Array{S}(undef, N)
     sin_ϕ = Array{S}(undef, N)
     sin2_ϕ = Array{S}(undef, N)
-    cos_ϕ = Array{S}(undef, N)
     F_J2_x = Array{S}(undef, N)
     F_J2_y = Array{S}(undef, N)
     F_J2_z = Array{S}(undef, N)
@@ -1327,7 +1305,6 @@ end
     temp_accZ = Taylor1(identity(constant_term(zero_q_1)), order)
     P_2_sin_ϕ = Array{S}(undef, N)
     ∂P_2_sin_ϕ = Array{S}(undef, N)
-    m_c_ϕ_∂P_2 = Array{S}(undef, N)
     Λ2j_div_r4 = Array{S}(undef, N)
     F_J2_ξ = Array{S}(undef, N)
     F_J2_ζ = Array{S}(undef, N)
@@ -1401,49 +1378,41 @@ end
     for i = eachindex(tmp14)
         tmp14[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp15 = Array{Taylor1{_S}}(undef, size(tmp14))
+    tmp15 = Array{Taylor1{_S}}(undef, size(Λ2))
     for i = eachindex(tmp15)
         tmp15[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp16 = Array{Taylor1{_S}}(undef, size(sin2_ϕ))
+    tmp16 = Array{Taylor1{_S}}(undef, size(Λ2j_div_r4))
     for i = eachindex(tmp16)
         tmp16[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp17 = Array{Taylor1{_S}}(undef, size(Λ2))
+    tmp17 = Array{Taylor1{_S}}(undef, size(Λ2j_div_r4))
     for i = eachindex(tmp17)
         tmp17[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp18 = Array{Taylor1{_S}}(undef, size(cos_ϕ))
+    tmp18 = Array{Taylor1{_S}}(undef, size(X))
     for i = eachindex(tmp18)
         tmp18[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp19 = Array{Taylor1{_S}}(undef, size(Λ2j_div_r4))
+    tmp19 = Array{Taylor1{_S}}(undef, size(Y))
     for i = eachindex(tmp19)
         tmp19[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp20 = Array{Taylor1{_S}}(undef, size(X))
+    tmp20 = Array{Taylor1{_S}}(undef, size(Z))
     for i = eachindex(tmp20)
         tmp20[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp21 = Array{Taylor1{_S}}(undef, size(Y))
+    tmp21 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
     for i = eachindex(tmp21)
         tmp21[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp22 = Array{Taylor1{_S}}(undef, size(Z))
+    tmp22 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
     for i = eachindex(tmp22)
         tmp22[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     tmp23 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
     for i = eachindex(tmp23)
         tmp23[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp24 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
-    for i = eachindex(tmp24)
-        tmp24[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp25 = Array{Taylor1{_S}}(undef, size(sin_ϕ))
-    for i = eachindex(tmp25)
-        tmp25[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     Threads.@threads for i = 1:Nm1
             X[i] = Taylor1(constant_term(sseph_ephU[3i - 2]) - constant_term(q[1]), order)
@@ -1478,32 +1447,28 @@ end
                 sin_ϕ[i] = Taylor1(constant_term(r_sin_ϕ[i]) / constant_term(r_p1d2[i]), order)
                 sin2_ϕ[i] = Taylor1(constant_term(sin_ϕ[i]) ^ float(constant_term(2)), order)
                 tmp13[i] = Taylor1(zero(constant_term(sin_ϕ[i])), order)
-                tmp14[i] = Taylor1(constant_term(1) - constant_term(sin2_ϕ[i]), order)
-                cos_ϕ[i] = Taylor1(sqrt(constant_term(tmp14[i])), order)
-                tmp15[i] = Taylor1(zero(constant_term(tmp14[i])), order)
-                tmp16[i] = Taylor1(constant_term(1.5) * constant_term(sin2_ϕ[i]), order)
-                P_2_sin_ϕ[i] = Taylor1(constant_term(tmp16[i]) - constant_term(0.5), order)
+                tmp14[i] = Taylor1(constant_term(1.5) * constant_term(sin2_ϕ[i]), order)
+                P_2_sin_ϕ[i] = Taylor1(constant_term(tmp14[i]) - constant_term(0.5), order)
                 ∂P_2_sin_ϕ[i] = Taylor1(constant_term(3) * constant_term(sin_ϕ[i]), order)
                 r_p4[i] = Taylor1(constant_term(r_p2[i]) * constant_term(r_p2[i]), order)
-                tmp17[i] = Taylor1(constant_term(Λ2[i]) / constant_term(r_p4[i]), order)
-                Λ2j_div_r4[i] = Taylor1(-(constant_term(tmp17[i])), order)
-                tmp18[i] = Taylor1(-(constant_term(cos_ϕ[i])), order)
-                m_c_ϕ_∂P_2[i] = Taylor1(constant_term(tmp18[i]) * constant_term(∂P_2_sin_ϕ[i]), order)
-                tmp19[i] = Taylor1(constant_term(Λ2j_div_r4[i]) * constant_term(3), order)
-                F_J2_ξ[i] = Taylor1(constant_term(tmp19[i]) * constant_term(P_2_sin_ϕ[i]), order)
-                F_J2_ζ[i] = Taylor1(constant_term(Λ2j_div_r4[i]) * constant_term(m_c_ϕ_∂P_2[i]), order)
-                tmp20[i] = Taylor1(-(constant_term(X[i])), order)
-                ξx[i] = Taylor1(constant_term(tmp20[i]) / constant_term(r_p1d2[i]), order)
-                tmp21[i] = Taylor1(-(constant_term(Y[i])), order)
-                ξy[i] = Taylor1(constant_term(tmp21[i]) / constant_term(r_p1d2[i]), order)
-                tmp22[i] = Taylor1(-(constant_term(Z[i])), order)
-                ξz[i] = Taylor1(constant_term(tmp22[i]) / constant_term(r_p1d2[i]), order)
-                tmp23[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξx[i]), order)
-                ζx[i] = Taylor1(constant_term(M_[1, 3, i]) - constant_term(tmp23[i]), order)
-                tmp24[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξy[i]), order)
-                ζy[i] = Taylor1(constant_term(M_[2, 3, i]) - constant_term(tmp24[i]), order)
-                tmp25[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξz[i]), order)
-                ζz[i] = Taylor1(constant_term(M_[3, 3, i]) - constant_term(tmp25[i]), order)
+                tmp15[i] = Taylor1(constant_term(Λ2[i]) / constant_term(r_p4[i]), order)
+                Λ2j_div_r4[i] = Taylor1(-(constant_term(tmp15[i])), order)
+                tmp16[i] = Taylor1(constant_term(Λ2j_div_r4[i]) * constant_term(3), order)
+                F_J2_ξ[i] = Taylor1(constant_term(tmp16[i]) * constant_term(P_2_sin_ϕ[i]), order)
+                tmp17[i] = Taylor1(-(constant_term(Λ2j_div_r4[i])), order)
+                F_J2_ζ[i] = Taylor1(constant_term(tmp17[i]) * constant_term(∂P_2_sin_ϕ[i]), order)
+                tmp18[i] = Taylor1(-(constant_term(X[i])), order)
+                ξx[i] = Taylor1(constant_term(tmp18[i]) / constant_term(r_p1d2[i]), order)
+                tmp19[i] = Taylor1(-(constant_term(Y[i])), order)
+                ξy[i] = Taylor1(constant_term(tmp19[i]) / constant_term(r_p1d2[i]), order)
+                tmp20[i] = Taylor1(-(constant_term(Z[i])), order)
+                ξz[i] = Taylor1(constant_term(tmp20[i]) / constant_term(r_p1d2[i]), order)
+                tmp21[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξx[i]), order)
+                ζx[i] = Taylor1(constant_term(M_[1, 3, i]) - constant_term(tmp21[i]), order)
+                tmp22[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξy[i]), order)
+                ζy[i] = Taylor1(constant_term(M_[2, 3, i]) - constant_term(tmp22[i]), order)
+                tmp23[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξz[i]), order)
+                ζz[i] = Taylor1(constant_term(M_[3, 3, i]) - constant_term(tmp23[i]), order)
                 F_J2_x1[i] = Taylor1(constant_term(F_J2_ξ[i]) * constant_term(ξx[i]), order)
                 F_J2_y1[i] = Taylor1(constant_term(F_J2_ξ[i]) * constant_term(ξy[i]), order)
                 F_J2_z1[i] = Taylor1(constant_term(F_J2_ξ[i]) * constant_term(ξz[i]), order)
@@ -1515,42 +1480,42 @@ end
                 F_J2_z[i] = Taylor1(constant_term(F_J2_z1[i]) + constant_term(F_J2_z2[i]), order)
             end
         end
-    tmp26 = Taylor1(constant_term(q[4]) ^ float(constant_term(2)), order)
-    tmp27 = Taylor1(zero(constant_term(q[4])), order)
-    tmp28 = Taylor1(constant_term(q[5]) ^ float(constant_term(2)), order)
-    tmp29 = Taylor1(zero(constant_term(q[5])), order)
-    tmp30 = Taylor1(constant_term(tmp26) + constant_term(tmp28), order)
-    tmp31 = Taylor1(constant_term(q[6]) ^ float(constant_term(2)), order)
-    tmp32 = Taylor1(zero(constant_term(q[6])), order)
-    v2[N] = Taylor1(constant_term(tmp30) + constant_term(tmp31), order)
+    tmp24 = Taylor1(constant_term(q[4]) ^ float(constant_term(2)), order)
+    tmp25 = Taylor1(zero(constant_term(q[4])), order)
+    tmp26 = Taylor1(constant_term(q[5]) ^ float(constant_term(2)), order)
+    tmp27 = Taylor1(zero(constant_term(q[5])), order)
+    tmp28 = Taylor1(constant_term(tmp24) + constant_term(tmp26), order)
+    tmp29 = Taylor1(constant_term(q[6]) ^ float(constant_term(2)), order)
+    tmp30 = Taylor1(zero(constant_term(q[6])), order)
+    v2[N] = Taylor1(constant_term(tmp28) + constant_term(tmp29), order)
     temp_004 = Array{Taylor1{_S}}(undef, size(newtonian1b_Potential))
     for i = eachindex(temp_004)
         temp_004[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp31 = Array{Taylor1{_S}}(undef, size(μ))
+    for i = eachindex(tmp31)
+        tmp31[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp32 = Array{Taylor1{_S}}(undef, size(μ))
+    for i = eachindex(tmp32)
+        tmp32[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     tmp33 = Array{Taylor1{_S}}(undef, size(μ))
     for i = eachindex(tmp33)
         tmp33[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp34 = Array{Taylor1{_S}}(undef, size(μ))
-    for i = eachindex(tmp34)
-        tmp34[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp35 = Array{Taylor1{_S}}(undef, size(μ))
-    for i = eachindex(tmp35)
-        tmp35[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
     for i = 1:Nm1
         temp_004[i] = Taylor1(constant_term(newtonian1b_Potential[i]) + constant_term(newtonianNb_Potential[N]), order)
         newtonianNb_Potential[N] = Taylor1(identity(constant_term(temp_004[i])), order)
         if UJ_interaction[i]
-            tmp33[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_x[i]), order)
-            temp_accX = Taylor1(constant_term(accX) - constant_term(tmp33[i]), order)
+            tmp31[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_x[i]), order)
+            temp_accX = Taylor1(constant_term(accX) - constant_term(tmp31[i]), order)
             accX = Taylor1(identity(constant_term(temp_accX)), order)
-            tmp34[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_y[i]), order)
-            temp_accY = Taylor1(constant_term(accY) - constant_term(tmp34[i]), order)
+            tmp32[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_y[i]), order)
+            temp_accY = Taylor1(constant_term(accY) - constant_term(tmp32[i]), order)
             accY = Taylor1(identity(constant_term(temp_accY)), order)
-            tmp35[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_z[i]), order)
-            temp_accZ = Taylor1(constant_term(accZ) - constant_term(tmp35[i]), order)
+            tmp33[i] = Taylor1(constant_term(μ[i]) * constant_term(F_J2_z[i]), order)
+            temp_accZ = Taylor1(constant_term(accZ) - constant_term(tmp33[i]), order)
             accZ = Taylor1(identity(constant_term(temp_accZ)), order)
         end
     end
@@ -1558,17 +1523,17 @@ end
     _4dq1 = Taylor1(constant_term(4) * constant_term(dq[1]), order)
     _4dq2 = Taylor1(constant_term(4) * constant_term(dq[2]), order)
     _4dq3 = Taylor1(constant_term(4) * constant_term(dq[3]), order)
-    tmp36 = Array{Taylor1{_S}}(undef, size(ui))
+    tmp34 = Array{Taylor1{_S}}(undef, size(ui))
+    for i = eachindex(tmp34)
+        tmp34[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp35 = Array{Taylor1{_S}}(undef, size(vi))
+    for i = eachindex(tmp35)
+        tmp35[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp36 = Array{Taylor1{_S}}(undef, size(wi))
     for i = eachindex(tmp36)
         tmp36[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp37 = Array{Taylor1{_S}}(undef, size(vi))
-    for i = eachindex(tmp37)
-        tmp37[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp38 = Array{Taylor1{_S}}(undef, size(wi))
-    for i = eachindex(tmp38)
-        tmp38[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     pn2x = Array{Taylor1{_S}}(undef, size(X))
     for i = eachindex(pn2x)
@@ -1582,57 +1547,57 @@ end
     for i = eachindex(pn2z)
         pn2z[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp39 = Array{Taylor1{_S}}(undef, size(UU))
+    tmp37 = Array{Taylor1{_S}}(undef, size(UU))
+    for i = eachindex(tmp37)
+        tmp37[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp38 = Array{Taylor1{_S}}(undef, size(pn2x))
+    for i = eachindex(tmp38)
+        tmp38[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp39 = Array{Taylor1{_S}}(undef, size(tmp38))
     for i = eachindex(tmp39)
         tmp39[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp40 = Array{Taylor1{_S}}(undef, size(pn2x))
+    tmp40 = Array{Taylor1{_S}}(undef, size(ui))
     for i = eachindex(tmp40)
         tmp40[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp41 = Array{Taylor1{_S}}(undef, size(tmp40))
+    tmp41 = Array{Taylor1{_S}}(undef, size(ui))
     for i = eachindex(tmp41)
         tmp41[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp42 = Array{Taylor1{_S}}(undef, size(ui))
+    tmp42 = Array{Taylor1{_S}}(undef, size(vi))
     for i = eachindex(tmp42)
         tmp42[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp43 = Array{Taylor1{_S}}(undef, size(ui))
+    tmp43 = Array{Taylor1{_S}}(undef, size(vi))
     for i = eachindex(tmp43)
         tmp43[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp44 = Array{Taylor1{_S}}(undef, size(vi))
+    tmp44 = Array{Taylor1{_S}}(undef, size(tmp40))
     for i = eachindex(tmp44)
         tmp44[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp45 = Array{Taylor1{_S}}(undef, size(vi))
+    tmp45 = Array{Taylor1{_S}}(undef, size(wi))
     for i = eachindex(tmp45)
         tmp45[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp46 = Array{Taylor1{_S}}(undef, size(tmp42))
+    tmp46 = Array{Taylor1{_S}}(undef, size(wi))
     for i = eachindex(tmp46)
         tmp46[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp47 = Array{Taylor1{_S}}(undef, size(wi))
+    tmp47 = Array{Taylor1{_S}}(undef, size(v2))
     for i = eachindex(tmp47)
         tmp47[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp48 = Array{Taylor1{_S}}(undef, size(wi))
+    tmp48 = Array{Taylor1{_S}}(undef, size(vi_dot_vj))
     for i = eachindex(tmp48)
         tmp48[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp49 = Array{Taylor1{_S}}(undef, size(v2))
+    tmp49 = Array{Taylor1{_S}}(undef, size(tmp47))
     for i = eachindex(tmp49)
         tmp49[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp50 = Array{Taylor1{_S}}(undef, size(vi_dot_vj))
-    for i = eachindex(tmp50)
-        tmp50[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp51 = Array{Taylor1{_S}}(undef, size(tmp49))
-    for i = eachindex(tmp51)
-        tmp51[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     Xij_t_Ui = Array{Taylor1{_S}}(undef, size(X))
     for i = eachindex(Xij_t_Ui)
@@ -1646,45 +1611,45 @@ end
     for i = eachindex(Zij_t_Wi)
         Zij_t_Wi[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp52 = Array{Taylor1{_S}}(undef, size(Xij_t_Ui))
-    for i = eachindex(tmp52)
-        tmp52[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp50 = Array{Taylor1{_S}}(undef, size(Xij_t_Ui))
+    for i = eachindex(tmp50)
+        tmp50[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    Rij_dot_Vi = Array{Taylor1{_S}}(undef, size(tmp52))
+    Rij_dot_Vi = Array{Taylor1{_S}}(undef, size(tmp50))
     for i = eachindex(Rij_dot_Vi)
         Rij_dot_Vi[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp53 = Array{Taylor1{_S}}(undef, size(Rij_dot_Vi))
-    for i = eachindex(tmp53)
-        tmp53[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp51 = Array{Taylor1{_S}}(undef, size(Rij_dot_Vi))
+    for i = eachindex(tmp51)
+        tmp51[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp54 = Array{Taylor1{_S}}(undef, size(Rij_dot_Vi))
-    for i = eachindex(tmp54)
-        tmp54[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp52 = Array{Taylor1{_S}}(undef, size(Rij_dot_Vi))
+    for i = eachindex(tmp52)
+        tmp52[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    pn1t7 = Array{Taylor1{_S}}(undef, size(tmp53))
+    pn1t7 = Array{Taylor1{_S}}(undef, size(tmp51))
     for i = eachindex(pn1t7)
         pn1t7[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp55 = Array{Taylor1{_S}}(undef, size(pn1t7))
-    for i = eachindex(tmp55)
-        tmp55[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp53 = Array{Taylor1{_S}}(undef, size(pn1t7))
+    for i = eachindex(tmp53)
+        tmp53[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     pn1t2_7 = Array{Taylor1{_S}}(undef, size(ϕs_and_vs))
     for i = eachindex(pn1t2_7)
         pn1t2_7[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp56 = Array{Taylor1{_S}}(undef, size(pNX_t_X))
+    tmp54 = Array{Taylor1{_S}}(undef, size(pNX_t_X))
+    for i = eachindex(tmp54)
+        tmp54[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp55 = Array{Taylor1{_S}}(undef, size(tmp54))
+    for i = eachindex(tmp55)
+        tmp55[i] = Taylor1(zero(constant_term(q[1])), order)
+    end
+    tmp56 = Array{Taylor1{_S}}(undef, size(tmp55))
     for i = eachindex(tmp56)
         tmp56[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp57 = Array{Taylor1{_S}}(undef, size(tmp56))
-    for i = eachindex(tmp57)
-        tmp57[i] = Taylor1(zero(constant_term(q[1])), order)
-    end
-    tmp58 = Array{Taylor1{_S}}(undef, size(tmp57))
-    for i = eachindex(tmp58)
-        tmp58[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     Threads.@threads for i = 1:10
             ui[i] = Taylor1(identity(constant_term(sseph_ephU[3 * ((N - 1) + i) - 2])), order)
@@ -1693,58 +1658,58 @@ end
             U[i] = Taylor1(constant_term(ui[i]) - constant_term(dq[1]), order)
             V[i] = Taylor1(constant_term(vi[i]) - constant_term(dq[2]), order)
             W[i] = Taylor1(constant_term(wi[i]) - constant_term(dq[3]), order)
-            tmp36[i] = Taylor1(constant_term(-3) * constant_term(ui[i]), order)
-            _4U_m_3X[i] = Taylor1(constant_term(tmp36[i]) + constant_term(_4dq1), order)
-            tmp37[i] = Taylor1(constant_term(-3) * constant_term(vi[i]), order)
-            _4V_m_3Y[i] = Taylor1(constant_term(tmp37[i]) + constant_term(_4dq2), order)
-            tmp38[i] = Taylor1(constant_term(-3) * constant_term(wi[i]), order)
-            _4W_m_3Z[i] = Taylor1(constant_term(tmp38[i]) + constant_term(_4dq3), order)
+            tmp34[i] = Taylor1(constant_term(-3) * constant_term(ui[i]), order)
+            _4U_m_3X[i] = Taylor1(constant_term(tmp34[i]) + constant_term(_4dq1), order)
+            tmp35[i] = Taylor1(constant_term(-3) * constant_term(vi[i]), order)
+            _4V_m_3Y[i] = Taylor1(constant_term(tmp35[i]) + constant_term(_4dq2), order)
+            tmp36[i] = Taylor1(constant_term(-3) * constant_term(wi[i]), order)
+            _4W_m_3Z[i] = Taylor1(constant_term(tmp36[i]) + constant_term(_4dq3), order)
             pn2x[i] = Taylor1(constant_term(X[i]) * constant_term(_4U_m_3X[i]), order)
             pn2y[i] = Taylor1(constant_term(Y[i]) * constant_term(_4V_m_3Y[i]), order)
             pn2z[i] = Taylor1(constant_term(Z[i]) * constant_term(_4W_m_3Z[i]), order)
             UU[i] = Taylor1(constant_term(ui[i]) * constant_term(dq[1]), order)
             VV[i] = Taylor1(constant_term(vi[i]) * constant_term(dq[2]), order)
             WW[i] = Taylor1(constant_term(wi[i]) * constant_term(dq[3]), order)
-            tmp39[i] = Taylor1(constant_term(UU[i]) + constant_term(VV[i]), order)
-            vi_dot_vj[i] = Taylor1(constant_term(tmp39[i]) + constant_term(WW[i]), order)
-            tmp40[i] = Taylor1(constant_term(pn2x[i]) + constant_term(pn2y[i]), order)
-            tmp41[i] = Taylor1(constant_term(tmp40[i]) + constant_term(pn2z[i]), order)
-            pn2[i] = Taylor1(constant_term(newtonianCoeff[i]) * constant_term(tmp41[i]), order)
+            tmp37[i] = Taylor1(constant_term(UU[i]) + constant_term(VV[i]), order)
+            vi_dot_vj[i] = Taylor1(constant_term(tmp37[i]) + constant_term(WW[i]), order)
+            tmp38[i] = Taylor1(constant_term(pn2x[i]) + constant_term(pn2y[i]), order)
+            tmp39[i] = Taylor1(constant_term(tmp38[i]) + constant_term(pn2z[i]), order)
+            pn2[i] = Taylor1(constant_term(newtonianCoeff[i]) * constant_term(tmp39[i]), order)
             U_t_pn2[i] = Taylor1(constant_term(pn2[i]) * constant_term(U[i]), order)
             V_t_pn2[i] = Taylor1(constant_term(pn2[i]) * constant_term(V[i]), order)
             W_t_pn2[i] = Taylor1(constant_term(pn2[i]) * constant_term(W[i]), order)
-            tmp42[i] = Taylor1(constant_term(ui[i]) ^ float(constant_term(2)), order)
-            tmp43[i] = Taylor1(zero(constant_term(ui[i])), order)
-            tmp44[i] = Taylor1(constant_term(vi[i]) ^ float(constant_term(2)), order)
-            tmp45[i] = Taylor1(zero(constant_term(vi[i])), order)
-            tmp46[i] = Taylor1(constant_term(tmp42[i]) + constant_term(tmp44[i]), order)
-            tmp47[i] = Taylor1(constant_term(wi[i]) ^ float(constant_term(2)), order)
-            tmp48[i] = Taylor1(zero(constant_term(wi[i])), order)
-            v2[i] = Taylor1(constant_term(tmp46[i]) + constant_term(tmp47[i]), order)
+            tmp40[i] = Taylor1(constant_term(ui[i]) ^ float(constant_term(2)), order)
+            tmp41[i] = Taylor1(zero(constant_term(ui[i])), order)
+            tmp42[i] = Taylor1(constant_term(vi[i]) ^ float(constant_term(2)), order)
+            tmp43[i] = Taylor1(zero(constant_term(vi[i])), order)
+            tmp44[i] = Taylor1(constant_term(tmp40[i]) + constant_term(tmp42[i]), order)
+            tmp45[i] = Taylor1(constant_term(wi[i]) ^ float(constant_term(2)), order)
+            tmp46[i] = Taylor1(zero(constant_term(wi[i])), order)
+            v2[i] = Taylor1(constant_term(tmp44[i]) + constant_term(tmp45[i]), order)
             ϕi_plus_4ϕj[i] = Taylor1(constant_term(poteph_ephU[i]) + constant_term(_4ϕj[N]), order)
-            tmp49[i] = Taylor1(constant_term(2) * constant_term(v2[i]), order)
-            tmp50[i] = Taylor1(constant_term(4) * constant_term(vi_dot_vj[i]), order)
-            tmp51[i] = Taylor1(constant_term(tmp49[i]) - constant_term(tmp50[i]), order)
-            sj2_plus_2si2_minus_4vivj[i] = Taylor1(constant_term(tmp51[i]) + constant_term(v2[N]), order)
+            tmp47[i] = Taylor1(constant_term(2) * constant_term(v2[i]), order)
+            tmp48[i] = Taylor1(constant_term(4) * constant_term(vi_dot_vj[i]), order)
+            tmp49[i] = Taylor1(constant_term(tmp47[i]) - constant_term(tmp48[i]), order)
+            sj2_plus_2si2_minus_4vivj[i] = Taylor1(constant_term(tmp49[i]) + constant_term(v2[N]), order)
             ϕs_and_vs[i] = Taylor1(constant_term(sj2_plus_2si2_minus_4vivj[i]) - constant_term(ϕi_plus_4ϕj[i]), order)
             Xij_t_Ui[i] = Taylor1(constant_term(X[i]) * constant_term(ui[i]), order)
             Yij_t_Vi[i] = Taylor1(constant_term(Y[i]) * constant_term(vi[i]), order)
             Zij_t_Wi[i] = Taylor1(constant_term(Z[i]) * constant_term(wi[i]), order)
-            tmp52[i] = Taylor1(constant_term(Xij_t_Ui[i]) + constant_term(Yij_t_Vi[i]), order)
-            Rij_dot_Vi[i] = Taylor1(constant_term(tmp52[i]) + constant_term(Zij_t_Wi[i]), order)
-            tmp53[i] = Taylor1(constant_term(Rij_dot_Vi[i]) ^ float(constant_term(2)), order)
-            tmp54[i] = Taylor1(zero(constant_term(Rij_dot_Vi[i])), order)
-            pn1t7[i] = Taylor1(constant_term(tmp53[i]) / constant_term(r_p2[i]), order)
-            tmp55[i] = Taylor1(constant_term(1.5) * constant_term(pn1t7[i]), order)
-            pn1t2_7[i] = Taylor1(constant_term(ϕs_and_vs[i]) - constant_term(tmp55[i]), order)
+            tmp50[i] = Taylor1(constant_term(Xij_t_Ui[i]) + constant_term(Yij_t_Vi[i]), order)
+            Rij_dot_Vi[i] = Taylor1(constant_term(tmp50[i]) + constant_term(Zij_t_Wi[i]), order)
+            tmp51[i] = Taylor1(constant_term(Rij_dot_Vi[i]) ^ float(constant_term(2)), order)
+            tmp52[i] = Taylor1(zero(constant_term(Rij_dot_Vi[i])), order)
+            pn1t7[i] = Taylor1(constant_term(tmp51[i]) / constant_term(r_p2[i]), order)
+            tmp53[i] = Taylor1(constant_term(1.5) * constant_term(pn1t7[i]), order)
+            pn1t2_7[i] = Taylor1(constant_term(ϕs_and_vs[i]) - constant_term(tmp53[i]), order)
             pn1t1_7[i] = Taylor1(constant_term(c_p2) + constant_term(pn1t2_7[i]), order)
             pNX_t_X[i] = Taylor1(constant_term(acceph_ephU[3i - 2]) * constant_term(X[i]), order)
             pNY_t_Y[i] = Taylor1(constant_term(acceph_ephU[3i - 1]) * constant_term(Y[i]), order)
             pNZ_t_Z[i] = Taylor1(constant_term(acceph_ephU[3i]) * constant_term(Z[i]), order)
-            tmp56[i] = Taylor1(constant_term(pNX_t_X[i]) + constant_term(pNY_t_Y[i]), order)
-            tmp57[i] = Taylor1(constant_term(tmp56[i]) + constant_term(pNZ_t_Z[i]), order)
-            tmp58[i] = Taylor1(constant_term(0.5) * constant_term(tmp57[i]), order)
-            pn1[i] = Taylor1(constant_term(pn1t1_7[i]) + constant_term(tmp58[i]), order)
+            tmp54[i] = Taylor1(constant_term(pNX_t_X[i]) + constant_term(pNY_t_Y[i]), order)
+            tmp55[i] = Taylor1(constant_term(tmp54[i]) + constant_term(pNZ_t_Z[i]), order)
+            tmp56[i] = Taylor1(constant_term(0.5) * constant_term(tmp55[i]), order)
+            pn1[i] = Taylor1(constant_term(pn1t1_7[i]) + constant_term(tmp56[i]), order)
             X_t_pn1[i] = Taylor1(constant_term(newton_acc_X[i]) * constant_term(pn1[i]), order)
             Y_t_pn1[i] = Taylor1(constant_term(newton_acc_Y[i]) * constant_term(pn1[i]), order)
             Z_t_pn1[i] = Taylor1(constant_term(newton_acc_Z[i]) * constant_term(pn1[i]), order)
@@ -1752,9 +1717,9 @@ end
             pNY_t_pn3[i] = Taylor1(constant_term(acceph_ephU[3i - 1]) * constant_term(pn3[i]), order)
             pNZ_t_pn3[i] = Taylor1(constant_term(acceph_ephU[3i]) * constant_term(pn3[i]), order)
         end
-    tmp59 = Array{Taylor1{_S}}(undef, size(U_t_pn2))
-    for i = eachindex(tmp59)
-        tmp59[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp57 = Array{Taylor1{_S}}(undef, size(U_t_pn2))
+    for i = eachindex(tmp57)
+        tmp57[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     termpnx = Array{Taylor1{_S}}(undef, size(X_t_pn1))
     for i = eachindex(termpnx)
@@ -1764,9 +1729,9 @@ end
     for i = eachindex(sumpnx)
         sumpnx[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp60 = Array{Taylor1{_S}}(undef, size(V_t_pn2))
-    for i = eachindex(tmp60)
-        tmp60[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp58 = Array{Taylor1{_S}}(undef, size(V_t_pn2))
+    for i = eachindex(tmp58)
+        tmp58[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     termpny = Array{Taylor1{_S}}(undef, size(Y_t_pn1))
     for i = eachindex(termpny)
@@ -1776,9 +1741,9 @@ end
     for i = eachindex(sumpny)
         sumpny[i] = Taylor1(zero(constant_term(q[1])), order)
     end
-    tmp61 = Array{Taylor1{_S}}(undef, size(W_t_pn2))
-    for i = eachindex(tmp61)
-        tmp61[i] = Taylor1(zero(constant_term(q[1])), order)
+    tmp59 = Array{Taylor1{_S}}(undef, size(W_t_pn2))
+    for i = eachindex(tmp59)
+        tmp59[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     termpnz = Array{Taylor1{_S}}(undef, size(Z_t_pn1))
     for i = eachindex(termpnz)
@@ -1789,16 +1754,16 @@ end
         sumpnz[i] = Taylor1(zero(constant_term(q[1])), order)
     end
     for i = 1:10
-        tmp59[i] = Taylor1(constant_term(U_t_pn2[i]) + constant_term(pNX_t_pn3[i]), order)
-        termpnx[i] = Taylor1(constant_term(X_t_pn1[i]) + constant_term(tmp59[i]), order)
+        tmp57[i] = Taylor1(constant_term(U_t_pn2[i]) + constant_term(pNX_t_pn3[i]), order)
+        termpnx[i] = Taylor1(constant_term(X_t_pn1[i]) + constant_term(tmp57[i]), order)
         sumpnx[i] = Taylor1(constant_term(pntempX) + constant_term(termpnx[i]), order)
         pntempX = Taylor1(identity(constant_term(sumpnx[i])), order)
-        tmp60[i] = Taylor1(constant_term(V_t_pn2[i]) + constant_term(pNY_t_pn3[i]), order)
-        termpny[i] = Taylor1(constant_term(Y_t_pn1[i]) + constant_term(tmp60[i]), order)
+        tmp58[i] = Taylor1(constant_term(V_t_pn2[i]) + constant_term(pNY_t_pn3[i]), order)
+        termpny[i] = Taylor1(constant_term(Y_t_pn1[i]) + constant_term(tmp58[i]), order)
         sumpny[i] = Taylor1(constant_term(pntempY) + constant_term(termpny[i]), order)
         pntempY = Taylor1(identity(constant_term(sumpny[i])), order)
-        tmp61[i] = Taylor1(constant_term(W_t_pn2[i]) + constant_term(pNZ_t_pn3[i]), order)
-        termpnz[i] = Taylor1(constant_term(Z_t_pn1[i]) + constant_term(tmp61[i]), order)
+        tmp59[i] = Taylor1(constant_term(W_t_pn2[i]) + constant_term(pNZ_t_pn3[i]), order)
+        termpnz[i] = Taylor1(constant_term(Z_t_pn1[i]) + constant_term(tmp59[i]), order)
         sumpnz[i] = Taylor1(constant_term(pntempZ) + constant_term(termpnz[i]), order)
         pntempZ = Taylor1(identity(constant_term(sumpnz[i])), order)
     end
@@ -1824,15 +1789,15 @@ end
     dq[4] = Taylor1(constant_term(postNewtonX) + constant_term(accX), order)
     dq[5] = Taylor1(constant_term(postNewtonY) + constant_term(accY), order)
     dq[6] = Taylor1(constant_term(postNewtonZ) + constant_term(accZ), order)
-    return TaylorIntegration.RetAlloc{Taylor1{_S}}([tmp26, tmp28, tmp30, tmp31, pntempX, pntempY, pntempZ, temp_accX, temp_accY, temp_accZ, accX, accY, accZ, tmp27, tmp29, tmp32, _4dq1, _4dq2, _4dq3, postNewtonX, postNewtonY, postNewtonZ], [X, Y, Z, r_p2, r_p4, r_p1d2, r_p3d2, newtonianCoeff, ui, vi, wi, U, V, W, _4U_m_3X, _4V_m_3Y, _4W_m_3Z, UU, VV, WW, newtonian1b_Potential, newtonianNb_Potential, newton_acc_X, newton_acc_Y, newton_acc_Z, v2, vi_dot_vj, pn2, U_t_pn2, V_t_pn2, W_t_pn2, pn3, pNX_t_pn3, pNY_t_pn3, pNZ_t_pn3, _4ϕj, ϕi_plus_4ϕj, sj2_plus_2si2_minus_4vivj, ϕs_and_vs, pn1t1_7, pNX_t_X, pNY_t_Y, pNZ_t_Z, pn1, X_t_pn1, Y_t_pn1, Z_t_pn1, t31, t32, t33, r_sin_ϕ, sin_ϕ, sin2_ϕ, cos_ϕ, F_J2_x, F_J2_y, F_J2_z, F_J2_x1, F_J2_y1, F_J2_z1, F_J2_x2, F_J2_y2, F_J2_z2, P_2_sin_ϕ, ∂P_2_sin_ϕ, m_c_ϕ_∂P_2, Λ2j_div_r4, F_J2_ξ, F_J2_ζ, ξx, ξy, ξz, ζx, ζy, ζz, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16, tmp17, tmp18, tmp19, tmp20, tmp21, tmp22, tmp23, tmp24, tmp25, temp_004, tmp33, tmp34, tmp35, tmp36, tmp37, tmp38, pn2x, pn2y, pn2z, tmp39, tmp40, tmp41, tmp42, tmp43, tmp44, tmp45, tmp46, tmp47, tmp48, tmp49, tmp50, tmp51, Xij_t_Ui, Yij_t_Vi, Zij_t_Wi, tmp52, Rij_dot_Vi, tmp53, tmp54, pn1t7, tmp55, pn1t2_7, tmp56, tmp57, tmp58, tmp59, termpnx, sumpnx, tmp60, termpny, sumpny, tmp61, termpnz, sumpnz], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
+    return TaylorIntegration.RetAlloc{Taylor1{_S}}([tmp24, tmp26, tmp28, tmp29, pntempX, pntempY, pntempZ, temp_accX, temp_accY, temp_accZ, accX, accY, accZ, tmp25, tmp27, tmp30, _4dq1, _4dq2, _4dq3, postNewtonX, postNewtonY, postNewtonZ], [X, Y, Z, r_p2, r_p4, r_p1d2, r_p3d2, newtonianCoeff, ui, vi, wi, U, V, W, _4U_m_3X, _4V_m_3Y, _4W_m_3Z, UU, VV, WW, newtonian1b_Potential, newtonianNb_Potential, newton_acc_X, newton_acc_Y, newton_acc_Z, v2, vi_dot_vj, pn2, U_t_pn2, V_t_pn2, W_t_pn2, pn3, pNX_t_pn3, pNY_t_pn3, pNZ_t_pn3, _4ϕj, ϕi_plus_4ϕj, sj2_plus_2si2_minus_4vivj, ϕs_and_vs, pn1t1_7, pNX_t_X, pNY_t_Y, pNZ_t_Z, pn1, X_t_pn1, Y_t_pn1, Z_t_pn1, t31, t32, t33, r_sin_ϕ, sin_ϕ, sin2_ϕ, F_J2_x, F_J2_y, F_J2_z, F_J2_x1, F_J2_y1, F_J2_z1, F_J2_x2, F_J2_y2, F_J2_z2, P_2_sin_ϕ, ∂P_2_sin_ϕ, Λ2j_div_r4, F_J2_ξ, F_J2_ζ, ξx, ξy, ξz, ζx, ζy, ζz, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16, tmp17, tmp18, tmp19, tmp20, tmp21, tmp22, tmp23, temp_004, tmp31, tmp32, tmp33, tmp34, tmp35, tmp36, pn2x, pn2y, pn2z, tmp37, tmp38, tmp39, tmp40, tmp41, tmp42, tmp43, tmp44, tmp45, tmp46, tmp47, tmp48, tmp49, Xij_t_Ui, Yij_t_Vi, Zij_t_Wi, tmp50, Rij_dot_Vi, tmp51, tmp52, pn1t7, tmp53, pn1t2_7, tmp54, tmp55, tmp56, tmp57, termpnx, sumpnx, tmp58, termpny, sumpny, tmp59, termpnz, sumpnz], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
 end
 
 @cyclicbarrier function TaylorIntegration.jetcoeffs!(::Val{gravityonly!}, t::Taylor1{_T}, q::AbstractArray{Taylor1{_S}, _N}, dq::AbstractArray{Taylor1{_S}, _N}, params, __ralloc::TaylorIntegration.RetAlloc{Taylor1{_S}}) where {_T <: Real, _S <: Number, _N}
     order = TS.order(t)
-    tmp26 = __ralloc.v0[1]
-    tmp28 = __ralloc.v0[2]
-    tmp30 = __ralloc.v0[3]
-    tmp31 = __ralloc.v0[4]
+    tmp24 = __ralloc.v0[1]
+    tmp26 = __ralloc.v0[2]
+    tmp28 = __ralloc.v0[3]
+    tmp29 = __ralloc.v0[4]
     pntempX = __ralloc.v0[5]
     pntempY = __ralloc.v0[6]
     pntempZ = __ralloc.v0[7]
@@ -1842,9 +1807,9 @@ end
     accX = __ralloc.v0[11]
     accY = __ralloc.v0[12]
     accZ = __ralloc.v0[13]
-    tmp27 = __ralloc.v0[14]
-    tmp29 = __ralloc.v0[15]
-    tmp32 = __ralloc.v0[16]
+    tmp25 = __ralloc.v0[14]
+    tmp27 = __ralloc.v0[15]
+    tmp30 = __ralloc.v0[16]
     _4dq1 = __ralloc.v0[17]
     _4dq2 = __ralloc.v0[18]
     _4dq3 = __ralloc.v0[19]
@@ -1904,98 +1869,94 @@ end
     r_sin_ϕ = __ralloc.v1[51]
     sin_ϕ = __ralloc.v1[52]
     sin2_ϕ = __ralloc.v1[53]
-    cos_ϕ = __ralloc.v1[54]
-    F_J2_x = __ralloc.v1[55]
-    F_J2_y = __ralloc.v1[56]
-    F_J2_z = __ralloc.v1[57]
-    F_J2_x1 = __ralloc.v1[58]
-    F_J2_y1 = __ralloc.v1[59]
-    F_J2_z1 = __ralloc.v1[60]
-    F_J2_x2 = __ralloc.v1[61]
-    F_J2_y2 = __ralloc.v1[62]
-    F_J2_z2 = __ralloc.v1[63]
-    P_2_sin_ϕ = __ralloc.v1[64]
-    ∂P_2_sin_ϕ = __ralloc.v1[65]
-    m_c_ϕ_∂P_2 = __ralloc.v1[66]
-    Λ2j_div_r4 = __ralloc.v1[67]
-    F_J2_ξ = __ralloc.v1[68]
-    F_J2_ζ = __ralloc.v1[69]
-    ξx = __ralloc.v1[70]
-    ξy = __ralloc.v1[71]
-    ξz = __ralloc.v1[72]
-    ζx = __ralloc.v1[73]
-    ζy = __ralloc.v1[74]
-    ζz = __ralloc.v1[75]
-    tmp1 = __ralloc.v1[76]
-    tmp2 = __ralloc.v1[77]
-    tmp3 = __ralloc.v1[78]
-    tmp4 = __ralloc.v1[79]
-    tmp5 = __ralloc.v1[80]
-    tmp6 = __ralloc.v1[81]
-    tmp7 = __ralloc.v1[82]
-    tmp8 = __ralloc.v1[83]
-    tmp9 = __ralloc.v1[84]
-    tmp10 = __ralloc.v1[85]
-    tmp11 = __ralloc.v1[86]
-    tmp12 = __ralloc.v1[87]
-    tmp13 = __ralloc.v1[88]
-    tmp14 = __ralloc.v1[89]
-    tmp15 = __ralloc.v1[90]
-    tmp16 = __ralloc.v1[91]
-    tmp17 = __ralloc.v1[92]
-    tmp18 = __ralloc.v1[93]
-    tmp19 = __ralloc.v1[94]
-    tmp20 = __ralloc.v1[95]
-    tmp21 = __ralloc.v1[96]
-    tmp22 = __ralloc.v1[97]
-    tmp23 = __ralloc.v1[98]
-    tmp24 = __ralloc.v1[99]
-    tmp25 = __ralloc.v1[100]
-    temp_004 = __ralloc.v1[101]
-    tmp33 = __ralloc.v1[102]
-    tmp34 = __ralloc.v1[103]
-    tmp35 = __ralloc.v1[104]
-    tmp36 = __ralloc.v1[105]
-    tmp37 = __ralloc.v1[106]
-    tmp38 = __ralloc.v1[107]
-    pn2x = __ralloc.v1[108]
-    pn2y = __ralloc.v1[109]
-    pn2z = __ralloc.v1[110]
-    tmp39 = __ralloc.v1[111]
-    tmp40 = __ralloc.v1[112]
-    tmp41 = __ralloc.v1[113]
-    tmp42 = __ralloc.v1[114]
-    tmp43 = __ralloc.v1[115]
-    tmp44 = __ralloc.v1[116]
-    tmp45 = __ralloc.v1[117]
-    tmp46 = __ralloc.v1[118]
-    tmp47 = __ralloc.v1[119]
-    tmp48 = __ralloc.v1[120]
-    tmp49 = __ralloc.v1[121]
-    tmp50 = __ralloc.v1[122]
-    tmp51 = __ralloc.v1[123]
-    Xij_t_Ui = __ralloc.v1[124]
-    Yij_t_Vi = __ralloc.v1[125]
-    Zij_t_Wi = __ralloc.v1[126]
-    tmp52 = __ralloc.v1[127]
-    Rij_dot_Vi = __ralloc.v1[128]
-    tmp53 = __ralloc.v1[129]
+    F_J2_x = __ralloc.v1[54]
+    F_J2_y = __ralloc.v1[55]
+    F_J2_z = __ralloc.v1[56]
+    F_J2_x1 = __ralloc.v1[57]
+    F_J2_y1 = __ralloc.v1[58]
+    F_J2_z1 = __ralloc.v1[59]
+    F_J2_x2 = __ralloc.v1[60]
+    F_J2_y2 = __ralloc.v1[61]
+    F_J2_z2 = __ralloc.v1[62]
+    P_2_sin_ϕ = __ralloc.v1[63]
+    ∂P_2_sin_ϕ = __ralloc.v1[64]
+    Λ2j_div_r4 = __ralloc.v1[65]
+    F_J2_ξ = __ralloc.v1[66]
+    F_J2_ζ = __ralloc.v1[67]
+    ξx = __ralloc.v1[68]
+    ξy = __ralloc.v1[69]
+    ξz = __ralloc.v1[70]
+    ζx = __ralloc.v1[71]
+    ζy = __ralloc.v1[72]
+    ζz = __ralloc.v1[73]
+    tmp1 = __ralloc.v1[74]
+    tmp2 = __ralloc.v1[75]
+    tmp3 = __ralloc.v1[76]
+    tmp4 = __ralloc.v1[77]
+    tmp5 = __ralloc.v1[78]
+    tmp6 = __ralloc.v1[79]
+    tmp7 = __ralloc.v1[80]
+    tmp8 = __ralloc.v1[81]
+    tmp9 = __ralloc.v1[82]
+    tmp10 = __ralloc.v1[83]
+    tmp11 = __ralloc.v1[84]
+    tmp12 = __ralloc.v1[85]
+    tmp13 = __ralloc.v1[86]
+    tmp14 = __ralloc.v1[87]
+    tmp15 = __ralloc.v1[88]
+    tmp16 = __ralloc.v1[89]
+    tmp17 = __ralloc.v1[90]
+    tmp18 = __ralloc.v1[91]
+    tmp19 = __ralloc.v1[92]
+    tmp20 = __ralloc.v1[93]
+    tmp21 = __ralloc.v1[94]
+    tmp22 = __ralloc.v1[95]
+    tmp23 = __ralloc.v1[96]
+    temp_004 = __ralloc.v1[97]
+    tmp31 = __ralloc.v1[98]
+    tmp32 = __ralloc.v1[99]
+    tmp33 = __ralloc.v1[100]
+    tmp34 = __ralloc.v1[101]
+    tmp35 = __ralloc.v1[102]
+    tmp36 = __ralloc.v1[103]
+    pn2x = __ralloc.v1[104]
+    pn2y = __ralloc.v1[105]
+    pn2z = __ralloc.v1[106]
+    tmp37 = __ralloc.v1[107]
+    tmp38 = __ralloc.v1[108]
+    tmp39 = __ralloc.v1[109]
+    tmp40 = __ralloc.v1[110]
+    tmp41 = __ralloc.v1[111]
+    tmp42 = __ralloc.v1[112]
+    tmp43 = __ralloc.v1[113]
+    tmp44 = __ralloc.v1[114]
+    tmp45 = __ralloc.v1[115]
+    tmp46 = __ralloc.v1[116]
+    tmp47 = __ralloc.v1[117]
+    tmp48 = __ralloc.v1[118]
+    tmp49 = __ralloc.v1[119]
+    Xij_t_Ui = __ralloc.v1[120]
+    Yij_t_Vi = __ralloc.v1[121]
+    Zij_t_Wi = __ralloc.v1[122]
+    tmp50 = __ralloc.v1[123]
+    Rij_dot_Vi = __ralloc.v1[124]
+    tmp51 = __ralloc.v1[125]
+    tmp52 = __ralloc.v1[126]
+    pn1t7 = __ralloc.v1[127]
+    tmp53 = __ralloc.v1[128]
+    pn1t2_7 = __ralloc.v1[129]
     tmp54 = __ralloc.v1[130]
-    pn1t7 = __ralloc.v1[131]
-    tmp55 = __ralloc.v1[132]
-    pn1t2_7 = __ralloc.v1[133]
-    tmp56 = __ralloc.v1[134]
-    tmp57 = __ralloc.v1[135]
+    tmp55 = __ralloc.v1[131]
+    tmp56 = __ralloc.v1[132]
+    tmp57 = __ralloc.v1[133]
+    termpnx = __ralloc.v1[134]
+    sumpnx = __ralloc.v1[135]
     tmp58 = __ralloc.v1[136]
-    tmp59 = __ralloc.v1[137]
-    termpnx = __ralloc.v1[138]
-    sumpnx = __ralloc.v1[139]
-    tmp60 = __ralloc.v1[140]
-    termpny = __ralloc.v1[141]
-    sumpny = __ralloc.v1[142]
-    tmp61 = __ralloc.v1[143]
-    termpnz = __ralloc.v1[144]
-    sumpnz = __ralloc.v1[145]
+    termpny = __ralloc.v1[137]
+    sumpny = __ralloc.v1[138]
+    tmp59 = __ralloc.v1[139]
+    termpnz = __ralloc.v1[140]
+    sumpnz = __ralloc.v1[141]
     local jd0 = params.jd0
     local dsj2k = t + (jd0 - JD_J2000)
     local sseph_ephU = params.sseph(dsj2k)
@@ -2052,31 +2013,28 @@ end
                     TaylorSeries.add!(r_sin_ϕ[i], tmp12[i], t33[i], ord)
                     TaylorSeries.div!(sin_ϕ[i], r_sin_ϕ[i], r_p1d2[i], ord)
                     TaylorSeries.pow!(sin2_ϕ[i], sin_ϕ[i], tmp13[i], 2, ord)
-                    TaylorSeries.subst!(tmp14[i], 1, sin2_ϕ[i], ord)
-                    TaylorSeries.sqrt!(cos_ϕ[i], tmp14[i], tmp15[i], ord)
-                    TaylorSeries.mul!(tmp16[i], 1.5, sin2_ϕ[i], ord)
-                    TaylorSeries.subst!(P_2_sin_ϕ[i], tmp16[i], 0.5, ord)
+                    TaylorSeries.mul!(tmp14[i], 1.5, sin2_ϕ[i], ord)
+                    TaylorSeries.subst!(P_2_sin_ϕ[i], tmp14[i], 0.5, ord)
                     TaylorSeries.mul!(∂P_2_sin_ϕ[i], 3, sin_ϕ[i], ord)
                     TaylorSeries.mul!(r_p4[i], r_p2[i], r_p2[i], ord)
-                    TaylorSeries.div!(tmp17[i], Λ2[i], r_p4[i], ord)
-                    TaylorSeries.subst!(Λ2j_div_r4[i], tmp17[i], ord)
-                    TaylorSeries.subst!(tmp18[i], cos_ϕ[i], ord)
-                    TaylorSeries.mul!(m_c_ϕ_∂P_2[i], tmp18[i], ∂P_2_sin_ϕ[i], ord)
-                    TaylorSeries.mul!(tmp19[i], Λ2j_div_r4[i], 3, ord)
-                    TaylorSeries.mul!(F_J2_ξ[i], tmp19[i], P_2_sin_ϕ[i], ord)
-                    TaylorSeries.mul!(F_J2_ζ[i], Λ2j_div_r4[i], m_c_ϕ_∂P_2[i], ord)
-                    TaylorSeries.subst!(tmp20[i], X[i], ord)
-                    TaylorSeries.div!(ξx[i], tmp20[i], r_p1d2[i], ord)
-                    TaylorSeries.subst!(tmp21[i], Y[i], ord)
-                    TaylorSeries.div!(ξy[i], tmp21[i], r_p1d2[i], ord)
-                    TaylorSeries.subst!(tmp22[i], Z[i], ord)
-                    TaylorSeries.div!(ξz[i], tmp22[i], r_p1d2[i], ord)
-                    TaylorSeries.mul!(tmp23[i], sin_ϕ[i], ξx[i], ord)
-                    TaylorSeries.subst!(ζx[i], M_[1, 3, i], tmp23[i], ord)
-                    TaylorSeries.mul!(tmp24[i], sin_ϕ[i], ξy[i], ord)
-                    TaylorSeries.subst!(ζy[i], M_[2, 3, i], tmp24[i], ord)
-                    TaylorSeries.mul!(tmp25[i], sin_ϕ[i], ξz[i], ord)
-                    TaylorSeries.subst!(ζz[i], M_[3, 3, i], tmp25[i], ord)
+                    TaylorSeries.div!(tmp15[i], Λ2[i], r_p4[i], ord)
+                    TaylorSeries.subst!(Λ2j_div_r4[i], tmp15[i], ord)
+                    TaylorSeries.mul!(tmp16[i], Λ2j_div_r4[i], 3, ord)
+                    TaylorSeries.mul!(F_J2_ξ[i], tmp16[i], P_2_sin_ϕ[i], ord)
+                    TaylorSeries.subst!(tmp17[i], Λ2j_div_r4[i], ord)
+                    TaylorSeries.mul!(F_J2_ζ[i], tmp17[i], ∂P_2_sin_ϕ[i], ord)
+                    TaylorSeries.subst!(tmp18[i], X[i], ord)
+                    TaylorSeries.div!(ξx[i], tmp18[i], r_p1d2[i], ord)
+                    TaylorSeries.subst!(tmp19[i], Y[i], ord)
+                    TaylorSeries.div!(ξy[i], tmp19[i], r_p1d2[i], ord)
+                    TaylorSeries.subst!(tmp20[i], Z[i], ord)
+                    TaylorSeries.div!(ξz[i], tmp20[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(tmp21[i], sin_ϕ[i], ξx[i], ord)
+                    TaylorSeries.subst!(ζx[i], M_[1, 3, i], tmp21[i], ord)
+                    TaylorSeries.mul!(tmp22[i], sin_ϕ[i], ξy[i], ord)
+                    TaylorSeries.subst!(ζy[i], M_[2, 3, i], tmp22[i], ord)
+                    TaylorSeries.mul!(tmp23[i], sin_ϕ[i], ξz[i], ord)
+                    TaylorSeries.subst!(ζz[i], M_[3, 3, i], tmp23[i], ord)
                     TaylorSeries.mul!(F_J2_x1[i], F_J2_ξ[i], ξx[i], ord)
                     TaylorSeries.mul!(F_J2_y1[i], F_J2_ξ[i], ξy[i], ord)
                     TaylorSeries.mul!(F_J2_z1[i], F_J2_ξ[i], ξz[i], ord)
@@ -2088,23 +2046,23 @@ end
                     TaylorSeries.add!(F_J2_z[i], F_J2_z1[i], F_J2_z2[i], ord)
                 end
             end
-        TaylorSeries.pow!(tmp26, q[4], tmp27, 2, ord)
-        TaylorSeries.pow!(tmp28, q[5], tmp29, 2, ord)
-        TaylorSeries.add!(tmp30, tmp26, tmp28, ord)
-        TaylorSeries.pow!(tmp31, q[6], tmp32, 2, ord)
-        TaylorSeries.add!(v2[N], tmp30, tmp31, ord)
+        TaylorSeries.pow!(tmp24, q[4], tmp25, 2, ord)
+        TaylorSeries.pow!(tmp26, q[5], tmp27, 2, ord)
+        TaylorSeries.add!(tmp28, tmp24, tmp26, ord)
+        TaylorSeries.pow!(tmp29, q[6], tmp30, 2, ord)
+        TaylorSeries.add!(v2[N], tmp28, tmp29, ord)
         for i = 1:Nm1
             TaylorSeries.add!(temp_004[i], newtonian1b_Potential[i], newtonianNb_Potential[N], ord)
             TaylorSeries.identity!(newtonianNb_Potential[N], temp_004[i], ord)
             if UJ_interaction[i]
-                TaylorSeries.mul!(tmp33[i], μ[i], F_J2_x[i], ord)
-                TaylorSeries.subst!(temp_accX, accX, tmp33[i], ord)
+                TaylorSeries.mul!(tmp31[i], μ[i], F_J2_x[i], ord)
+                TaylorSeries.subst!(temp_accX, accX, tmp31[i], ord)
                 TaylorSeries.identity!(accX, temp_accX, ord)
-                TaylorSeries.mul!(tmp34[i], μ[i], F_J2_y[i], ord)
-                TaylorSeries.subst!(temp_accY, accY, tmp34[i], ord)
+                TaylorSeries.mul!(tmp32[i], μ[i], F_J2_y[i], ord)
+                TaylorSeries.subst!(temp_accY, accY, tmp32[i], ord)
                 TaylorSeries.identity!(accY, temp_accY, ord)
-                TaylorSeries.mul!(tmp35[i], μ[i], F_J2_z[i], ord)
-                TaylorSeries.subst!(temp_accZ, accZ, tmp35[i], ord)
+                TaylorSeries.mul!(tmp33[i], μ[i], F_J2_z[i], ord)
+                TaylorSeries.subst!(temp_accZ, accZ, tmp33[i], ord)
                 TaylorSeries.identity!(accZ, temp_accZ, ord)
             end
         end
@@ -2119,54 +2077,54 @@ end
                 TaylorSeries.subst!(U[i], ui[i], dq[1], ord)
                 TaylorSeries.subst!(V[i], vi[i], dq[2], ord)
                 TaylorSeries.subst!(W[i], wi[i], dq[3], ord)
-                TaylorSeries.mul!(tmp36[i], -3, ui[i], ord)
-                TaylorSeries.add!(_4U_m_3X[i], tmp36[i], _4dq1, ord)
-                TaylorSeries.mul!(tmp37[i], -3, vi[i], ord)
-                TaylorSeries.add!(_4V_m_3Y[i], tmp37[i], _4dq2, ord)
-                TaylorSeries.mul!(tmp38[i], -3, wi[i], ord)
-                TaylorSeries.add!(_4W_m_3Z[i], tmp38[i], _4dq3, ord)
+                TaylorSeries.mul!(tmp34[i], -3, ui[i], ord)
+                TaylorSeries.add!(_4U_m_3X[i], tmp34[i], _4dq1, ord)
+                TaylorSeries.mul!(tmp35[i], -3, vi[i], ord)
+                TaylorSeries.add!(_4V_m_3Y[i], tmp35[i], _4dq2, ord)
+                TaylorSeries.mul!(tmp36[i], -3, wi[i], ord)
+                TaylorSeries.add!(_4W_m_3Z[i], tmp36[i], _4dq3, ord)
                 TaylorSeries.mul!(pn2x[i], X[i], _4U_m_3X[i], ord)
                 TaylorSeries.mul!(pn2y[i], Y[i], _4V_m_3Y[i], ord)
                 TaylorSeries.mul!(pn2z[i], Z[i], _4W_m_3Z[i], ord)
                 TaylorSeries.mul!(UU[i], ui[i], dq[1], ord)
                 TaylorSeries.mul!(VV[i], vi[i], dq[2], ord)
                 TaylorSeries.mul!(WW[i], wi[i], dq[3], ord)
-                TaylorSeries.add!(tmp39[i], UU[i], VV[i], ord)
-                TaylorSeries.add!(vi_dot_vj[i], tmp39[i], WW[i], ord)
-                TaylorSeries.add!(tmp40[i], pn2x[i], pn2y[i], ord)
-                TaylorSeries.add!(tmp41[i], tmp40[i], pn2z[i], ord)
-                TaylorSeries.mul!(pn2[i], newtonianCoeff[i], tmp41[i], ord)
+                TaylorSeries.add!(tmp37[i], UU[i], VV[i], ord)
+                TaylorSeries.add!(vi_dot_vj[i], tmp37[i], WW[i], ord)
+                TaylorSeries.add!(tmp38[i], pn2x[i], pn2y[i], ord)
+                TaylorSeries.add!(tmp39[i], tmp38[i], pn2z[i], ord)
+                TaylorSeries.mul!(pn2[i], newtonianCoeff[i], tmp39[i], ord)
                 TaylorSeries.mul!(U_t_pn2[i], pn2[i], U[i], ord)
                 TaylorSeries.mul!(V_t_pn2[i], pn2[i], V[i], ord)
                 TaylorSeries.mul!(W_t_pn2[i], pn2[i], W[i], ord)
-                TaylorSeries.pow!(tmp42[i], ui[i], tmp43[i], 2, ord)
-                TaylorSeries.pow!(tmp44[i], vi[i], tmp45[i], 2, ord)
-                TaylorSeries.add!(tmp46[i], tmp42[i], tmp44[i], ord)
-                TaylorSeries.pow!(tmp47[i], wi[i], tmp48[i], 2, ord)
-                TaylorSeries.add!(v2[i], tmp46[i], tmp47[i], ord)
+                TaylorSeries.pow!(tmp40[i], ui[i], tmp41[i], 2, ord)
+                TaylorSeries.pow!(tmp42[i], vi[i], tmp43[i], 2, ord)
+                TaylorSeries.add!(tmp44[i], tmp40[i], tmp42[i], ord)
+                TaylorSeries.pow!(tmp45[i], wi[i], tmp46[i], 2, ord)
+                TaylorSeries.add!(v2[i], tmp44[i], tmp45[i], ord)
                 TaylorSeries.add!(ϕi_plus_4ϕj[i], poteph_ephU[i], _4ϕj[N], ord)
-                TaylorSeries.mul!(tmp49[i], 2, v2[i], ord)
-                TaylorSeries.mul!(tmp50[i], 4, vi_dot_vj[i], ord)
-                TaylorSeries.subst!(tmp51[i], tmp49[i], tmp50[i], ord)
-                TaylorSeries.add!(sj2_plus_2si2_minus_4vivj[i], tmp51[i], v2[N], ord)
+                TaylorSeries.mul!(tmp47[i], 2, v2[i], ord)
+                TaylorSeries.mul!(tmp48[i], 4, vi_dot_vj[i], ord)
+                TaylorSeries.subst!(tmp49[i], tmp47[i], tmp48[i], ord)
+                TaylorSeries.add!(sj2_plus_2si2_minus_4vivj[i], tmp49[i], v2[N], ord)
                 TaylorSeries.subst!(ϕs_and_vs[i], sj2_plus_2si2_minus_4vivj[i], ϕi_plus_4ϕj[i], ord)
                 TaylorSeries.mul!(Xij_t_Ui[i], X[i], ui[i], ord)
                 TaylorSeries.mul!(Yij_t_Vi[i], Y[i], vi[i], ord)
                 TaylorSeries.mul!(Zij_t_Wi[i], Z[i], wi[i], ord)
-                TaylorSeries.add!(tmp52[i], Xij_t_Ui[i], Yij_t_Vi[i], ord)
-                TaylorSeries.add!(Rij_dot_Vi[i], tmp52[i], Zij_t_Wi[i], ord)
-                TaylorSeries.pow!(tmp53[i], Rij_dot_Vi[i], tmp54[i], 2, ord)
-                TaylorSeries.div!(pn1t7[i], tmp53[i], r_p2[i], ord)
-                TaylorSeries.mul!(tmp55[i], 1.5, pn1t7[i], ord)
-                TaylorSeries.subst!(pn1t2_7[i], ϕs_and_vs[i], tmp55[i], ord)
+                TaylorSeries.add!(tmp50[i], Xij_t_Ui[i], Yij_t_Vi[i], ord)
+                TaylorSeries.add!(Rij_dot_Vi[i], tmp50[i], Zij_t_Wi[i], ord)
+                TaylorSeries.pow!(tmp51[i], Rij_dot_Vi[i], tmp52[i], 2, ord)
+                TaylorSeries.div!(pn1t7[i], tmp51[i], r_p2[i], ord)
+                TaylorSeries.mul!(tmp53[i], 1.5, pn1t7[i], ord)
+                TaylorSeries.subst!(pn1t2_7[i], ϕs_and_vs[i], tmp53[i], ord)
                 TaylorSeries.add!(pn1t1_7[i], c_p2, pn1t2_7[i], ord)
                 TaylorSeries.mul!(pNX_t_X[i], acceph_ephU[3i - 2], X[i], ord)
                 TaylorSeries.mul!(pNY_t_Y[i], acceph_ephU[3i - 1], Y[i], ord)
                 TaylorSeries.mul!(pNZ_t_Z[i], acceph_ephU[3i], Z[i], ord)
-                TaylorSeries.add!(tmp56[i], pNX_t_X[i], pNY_t_Y[i], ord)
-                TaylorSeries.add!(tmp57[i], tmp56[i], pNZ_t_Z[i], ord)
-                TaylorSeries.mul!(tmp58[i], 0.5, tmp57[i], ord)
-                TaylorSeries.add!(pn1[i], pn1t1_7[i], tmp58[i], ord)
+                TaylorSeries.add!(tmp54[i], pNX_t_X[i], pNY_t_Y[i], ord)
+                TaylorSeries.add!(tmp55[i], tmp54[i], pNZ_t_Z[i], ord)
+                TaylorSeries.mul!(tmp56[i], 0.5, tmp55[i], ord)
+                TaylorSeries.add!(pn1[i], pn1t1_7[i], tmp56[i], ord)
                 TaylorSeries.mul!(X_t_pn1[i], newton_acc_X[i], pn1[i], ord)
                 TaylorSeries.mul!(Y_t_pn1[i], newton_acc_Y[i], pn1[i], ord)
                 TaylorSeries.mul!(Z_t_pn1[i], newton_acc_Z[i], pn1[i], ord)
@@ -2175,16 +2133,16 @@ end
                 TaylorSeries.mul!(pNZ_t_pn3[i], acceph_ephU[3i], pn3[i], ord)
             end
         for i = 1:10
-            TaylorSeries.add!(tmp59[i], U_t_pn2[i], pNX_t_pn3[i], ord)
-            TaylorSeries.add!(termpnx[i], X_t_pn1[i], tmp59[i], ord)
+            TaylorSeries.add!(tmp57[i], U_t_pn2[i], pNX_t_pn3[i], ord)
+            TaylorSeries.add!(termpnx[i], X_t_pn1[i], tmp57[i], ord)
             TaylorSeries.add!(sumpnx[i], pntempX, termpnx[i], ord)
             TaylorSeries.identity!(pntempX, sumpnx[i], ord)
-            TaylorSeries.add!(tmp60[i], V_t_pn2[i], pNY_t_pn3[i], ord)
-            TaylorSeries.add!(termpny[i], Y_t_pn1[i], tmp60[i], ord)
+            TaylorSeries.add!(tmp58[i], V_t_pn2[i], pNY_t_pn3[i], ord)
+            TaylorSeries.add!(termpny[i], Y_t_pn1[i], tmp58[i], ord)
             TaylorSeries.add!(sumpny[i], pntempY, termpny[i], ord)
             TaylorSeries.identity!(pntempY, sumpny[i], ord)
-            TaylorSeries.add!(tmp61[i], W_t_pn2[i], pNZ_t_pn3[i], ord)
-            TaylorSeries.add!(termpnz[i], Z_t_pn1[i], tmp61[i], ord)
+            TaylorSeries.add!(tmp59[i], W_t_pn2[i], pNZ_t_pn3[i], ord)
+            TaylorSeries.add!(termpnz[i], Z_t_pn1[i], tmp59[i], ord)
             TaylorSeries.add!(sumpnz[i], pntempZ, termpnz[i], ord)
             TaylorSeries.identity!(pntempZ, sumpnz[i], ord)
         end
