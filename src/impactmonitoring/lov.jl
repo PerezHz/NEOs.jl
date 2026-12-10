@@ -92,8 +92,8 @@ _lovtransform(t::Real, x::AbstractVector, sun::AbstractVector, ::Val{:cartesian}
 _lovtransform(t::Real, x::AbstractVector, sun::AbstractVector, ::Val{:keplerian},
     ::Val{:cartesian}) = collect(ecliptic2equatorial(keplerian2cartesian(x, t)) + sun)
 
-# Return the jet transport expansion of the covariance matrix
-# of an orbit in the required coordinates
+# Return the jet transport expansion of the covariance matrix of an orbit in the
+# required coordinates; its order is `TaylorSeries.order(buffer) - 2`
 function covariance(
         IM::AbstractIMProblem{D, T}, coord00::Vector{T}, coord::Symbol,
         buffer::LineOfVariationsBuffer{T}, params::Parameters{T}
