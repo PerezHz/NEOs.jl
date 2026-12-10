@@ -30,6 +30,7 @@ function mmov(
     @unpack eph_su, mmoviter, mmovorder, mmovmode, mmovQtol, lspenalty, mmovproject,
             significance = params
     @unpack dynamics = od
+    Ndof = dof(od)
     variables = collect(1:6)
     # Initial time of integration [julian days TDB]
     _jd0_ = dtutc2jdtdb(A.date)
@@ -85,7 +86,7 @@ function mmov(
         end
         AE[6] = ae[6] + dae[6]
         # Barycentric state vector
-        q = attr2bary(A, AE)
+        q = initialcondition(attr2bary(A, AE), variables, Ndof, params)
         # Propagation and residuals
         # TO DO: `ρ::TaylorN` is too slow for `mmov` due to evaluations
         # within the dynamical model

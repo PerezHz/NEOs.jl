@@ -30,18 +30,19 @@ VirtualImpactor(
 ) where {T <: Real} = VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp)
 
 function VirtualImpactor(
-        RT::ReturnT1{T}, σ::T, σimp::T,
-        domain::NTuple{2, T}, ctol::T
+        RT::ReturnT1{T}, S::Segment{T}, σ::T,
+        σimp::T, domain::NTuple{2, T}
     ) where {T <: Real}
-    t = timeofca(RT, σ, ctol)
+    t = timeofca(RT, S, σ)
     ip = impact_probability(domain[1], domain[2])
-    a = semimajoraxis(RT, σ, ctol)
+    a = semimajoraxis(RT, S, σ)
     return VirtualImpactor(t, σ, σimp, ip, a, domain)
 end
 
+VirtualImpactor(RT::ReturnT1{T}, σ::T, σimp::T, domain::NTuple{2, T}) where {T <: Real} =
+    VirtualImpactor(RT, _segment(RT, σ), σ, σimp, domain)
+
 # Abbreviations
-const Shower{T, U} = AbstractVector{Return{T, U}}
-const ShowerT1{T} = Shower{T, Taylor1{T}}
 
 # AbstractVirtualImpactor interface
 sigma(x::VirtualImpactor) = x.σ
@@ -53,6 +54,8 @@ impact_probability(x::VirtualImpactor) = x.ip
 
 date(x::VirtualImpactor) = days2dtutc(nominaltime(x))
 
+lbound(x::VirtualImpactor) = x.domain[1]
+ubound(x::VirtualImpactor) = x.domain[2]
 width(x::VirtualImpactor) = width(x.domain)
 
 isoutlov(x::VirtualImpactor) = iszero(width(x))
@@ -164,9 +167,10 @@ function verifyvirtualimpactor(
     subres = view(res, 1:length(res)-1)
     # Reference epoch [Julian days TDB]
     jd0 = epoch(lov) + PE.J2000
-    # Jet transport initial condition
-    q00 = lov(σ)
-    q0 = q00 + 1E-8 * sigmas(orbit) .* TaylorSeries.variables(T, 2)
+    # Jet transport initial condition (full state vector)
+    dq = 1E-8 * sigmas(orbit) .* TaylorSeries.variables(T, 2)
+    q0 = initialcondition(IM, lov(σ) + dq, params)
+    q00 = constant_term.(q0)
     # Least squares method
     x0 = zeros(T, Npar)
     lsmethod = Newton(res, x0)
@@ -203,30 +207,30 @@ function verifyvirtualimpactor(
         any(<(0), E_tp.values) && break
         # Update the impact probability
         if i == 1
-            # 1D LOV density impact probability (Fenucci et al. (2024), eq. 22)
-            if width(domain) > 0
-                ip = impact_probability(domain[1], domain[2])
+            # 1D LOV density impact probability (Fenucci et al. (2024), eq. 22), only
+            # if the LOV orbit at σ impacts; otherwise, fall back to the 2D case
+            if width(domain) > 0 && hypot(cte(X), cte(Y)) ≤ cte(Z)
+                ip = impact_probability(lbound(VI), ubound(VI))
                 return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp)
-            # 2D linearized impact probability (Milani et al. (2005), p. 379)
-            else
-                # Semi-width and stretching
-                w, Λ = sqrt.(E_tp.values)
-                # Angle between the semimajor axis of the TP covariance ellipse and the Y-axis
-                α_Λ = atan(-E_tp.vectors[1, 2], E_tp.vectors[2, 2])
-                # Rotate TP coordinates by an angle of -α_Λ
-                _X_ =  cte(X) * cos(α_Λ) + cte(Y) * sin(α_Λ)
-                _Y_ = -cte(X) * sin(α_Λ) + cte(Y) * cos(α_Λ)
-                _Z_ = cte(Z)
-                # 2D linearized probability integral
-                iparams = (_X_, _Y_, _Z_, σ, w, Λ)
-                ip = min(one(T), impact_probability(iparams))
-                iszero(ip) && break
-                # Weight for the impact pseudo-observation
-                σ_b = _Z_ / α
-                # Point on the impact boundary of minimum distance from the LOV minimum
-                εx = cte(X) * (cte(Z) - ε) / hypot(cte(X), cte(Y))
-                εy = cte(Y) * (cte(Z) - ε) / hypot(cte(X), cte(Y))
             end
+            # 2D linearized impact probability (Milani et al. (2005), p. 379)
+            # Semi-width and stretching
+            w, Λ = sqrt.(E_tp.values)
+            # Angle between the semimajor axis of the TP covariance ellipse and the Y-axis
+            α_Λ = atan(-E_tp.vectors[1, 2], E_tp.vectors[2, 2])
+            # Rotate TP coordinates by an angle of -α_Λ
+            _X_ =  cte(X) * cos(α_Λ) + cte(Y) * sin(α_Λ)
+            _Y_ = -cte(X) * sin(α_Λ) + cte(Y) * cos(α_Λ)
+            _Z_ = cte(Z)
+            # 2D linearized probability integral
+            iparams = (_X_, _Y_, _Z_, σ, w, Λ)
+            ip = min(one(T), impact_probability(iparams))
+            iszero(ip) && break
+            # Weight for the impact pseudo-observation
+            σ_b = _Z_ / α
+            # Point on the impact boundary of minimum distance from the LOV minimum
+            εx = cte(X) * (cte(Z) - ε) / hypot(cte(X), cte(Y))
+            εy = cte(Y) * (cte(Z) - ε) / hypot(cte(X), cte(Y))
         end
         # Check impact condition
         if hypot(cte(X), cte(Y)) ≤ _Z_
@@ -240,8 +244,9 @@ function verifyvirtualimpactor(
             return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp)
         end
         # Impact pseudo-observation
-        res[end] = OpticalResidual{T, TaylorN{T}}((εx - X)/σ_b, (εy - Y)/σ_b, 1/σ_b, 1/σ_b,
-            zero(T), zero(T), zero(T), false)
+        w_b = 1 / σ_b^2
+        res[end] = OpticalResidual{T, TaylorN{T}}(εx - X, εy - Y,
+            SMatrix{2, 2, T, 4}(w_b, zero(T), zero(T), w_b), zero(T), zero(T), false)
         # Least squares fit
         update!(lsmethod, res, x0, lscache.idxs)
         fit = leastsquares!(lsmethod, lscache; Qtol = lsQtol, Mtol = lsMtol)
@@ -264,99 +269,129 @@ function verifyvirtualimpactor(
     return VI
 end
 
-function virtualimpactors(RT::ReturnT1{T}; ctol::Real = T(Inf), σmax::Real = 5.0,
-                          no_pts::Int = 100, dmax::Real = zero(T)) where {T <: Real}
+# Merge virtual impactors whose domains overlap, sorted by domain; `RTs[i]` and `Ss[i]`
+# are the return and segment where `VIs[i]` was found
+function mergevirtualimpactors(
+        VIs::Vector{VirtualImpactor{T}}, RTs::ShowerT1{T},
+        Ss::Vector{Segment{T}}
+    ) where {T <: Real}
+    newVIs, newRTs, newSs = VIs[1:1], RTs[1:1], Ss[1:1]
+    for (VI, RT, S) in Iterators.drop(zip(VIs, RTs, Ss), 1)
+        VIa, RTa, Sa = newVIs[end], newRTs[end], newSs[end]
+        # The intersection of both domains is empty
+        if !overlap(VIa.domain, VI.domain)
+            push!(newVIs, VI)
+            push!(newRTs, RT)
+            push!(newSs, S)
+            continue
+        end
+        domain = (min(lbound(VIa), lbound(VI)), max(ubound(VIa), ubound(VI)))
+        σ = midpoint(domain)
+        # Evaluate at the midpoint, in the earliest segment that covers it; otherwise,
+        # at the point of the first segment closest to the midpoint (never in a hole)
+        ina, inb = σ in Sa, σ in S
+        if ina && inb
+            flag = nominaltime(VIa) ≤ nominaltime(VI)
+        else
+            flag = !inb
+        end
+        RTn, Sn = flag ? (RTa, Sa) : (RT, S)
+        σ = clamp(σ, lbound(Sn), ubound(Sn))
+        newVIs[end] = VirtualImpactor(RTn, Sn, σ, zero(T), domain)
+        newRTs[end], newSs[end] = RTn, Sn
+    end
+    return newVIs, newRTs, newSs
+end
+
+function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
+                          no_pts::Int = 20, dmax::Real = zero(T),
+                          trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
+                          ) where {T <: Real}
     # Allocate memory
     VIs = Vector{VirtualImpactor{T}}(undef, 0)
-    # Convergence domain
-    cdomain = convergence_domain(RT, ctol)
-    if width(cdomain) < (1 + no_pts) * eps(T) || !overlap(cdomain, (-σmax, σmax))
-        return VIs
+    # Search domain
+    a, b = intersection(S.domain, (-σmax, σmax))
+    b - a < (1 + no_pts) * eps(T) && return VIs
+    # Pieces: the domain is split at the edges of the blending windows
+    bps = [a, b]
+    for (c, h) in zip(S.cuts, S.hws), p in (c - h, c + h)
+        a < p < b && push!(bps, p)
     end
-    a, b = max(cdomain[1], -σmax), min(cdomain[2], σmax)
-    # Find the roots of the radial velocity
-    rs = find_zeros(σ -> radialvelocity(RT, σ, ctol), (a, b); no_pts)
+    unique!(sort!(bps))
+    # Find the roots of the radial velocity in each piece
+    _rs_ = T[]
+    for (p, q) in zip(bps[1:end-1], bps[2:end])
+        append!(_rs_, find_zeros(σ -> radialvelocity(RT, S, σ), (p, q); no_pts))
+    end
+    # Roots shared by contiguous pieces are counted once
+    rs = T[]
+    for r in sort!(_rs_)
+        (isempty(rs) || r - rs[end] > 8 * eps(T) * max(one(T), abs(r))) && push!(rs, r)
+    end
     # Check if any of the roots of the radial velocity is a local minimum
     # with positive distance
     for σ in rs
-        VI = VirtualImpactor(RT, σ, zero(T), (σ, σ), ctol)
-        if 0 ≤ nominaltime(VI) ≤ 36525.0 && 0 < distance(RT, σ, ctol) < dmax &&
-            0 < concavity(RT, σ, ctol)
+        VI = VirtualImpactor(RT, S, σ, zero(T), (σ, σ))
+        if trange[1] ≤ nominaltime(VI) ≤ trange[2] && 0 < distance(RT, S, σ) < dmax &&
+            0 < concavity(RT, S, σ)
             push!(VIs, VI)
         end
     end
     # Search for virtual impactors between the roots of the radial velocity
     # Since there are no critical points in domain, the radial distance is monotonic
     for domain in zip(Iterators.flatten((a, rs)), Iterators.flatten((rs, b)))
-        da, db = distance(RT, domain[1], ctol), distance(RT, domain[2], ctol)
+        da, db = distance(RT, S, domain[1]), distance(RT, S, domain[2])
         # The radial distance is always positive in domain
         (da > 0 && db > 0) && continue
         # The radial distance changes sign in domain, so there is a root
         if da * db < 0
-            σ = find_zero(σ -> distance(RT, σ, ctol), domain, Bisection())
+            σ = find_zero(σ -> distance(RT, S, σ), domain, Bisection())
             domain = (da < 0 && db > 0) ? (domain[1], σ) : (σ, domain[2])
         end
         σ = midpoint(domain)
-        VI = VirtualImpactor(RT, σ, zero(T), domain, ctol)
-        if 0 ≤ nominaltime(VI) ≤ 36525.0 && distance(RT, σ, ctol) < dmax
+        VI = VirtualImpactor(RT, S, σ, zero(T), domain)
+        if trange[1] ≤ nominaltime(VI) ≤ trange[2] && distance(RT, S, σ) < dmax
             push!(VIs, VI)
         end
     end
     isempty(VIs) && return VIs
-    # Sort by domain
+    # Sort by domain and merge
     sort!(VIs, by = Base.Fix2(getfield, :domain))
-    # Merge virtual impactors
-    newVIs = [VIs[1]]
-    for VI in Iterators.drop(VIs, 1)
-        domaina, domainb = newVIs[end].domain, VI.domain
-        # The intersection of domaina and domainb is not empty
-        if overlap(domaina, domainb)
-            domain = (min(domaina[1], domainb[1]), max(domaina[2], domainb[2]))
-            σ = midpoint(domain)
-            newVIs[end] = VirtualImpactor(RT, σ, zero(T), domain, ctol)
-        # The intersection of domaina and domainb is empty
-        else
-            push!(newVIs, VI)
-        end
-    end
-
-    return newVIs
+    N = length(VIs)
+    return first(mergevirtualimpactors(VIs, fill(RT, N), fill(S, N)))
 end
 
-function virtualimpactors(RTs::ShowerT1{T}; ctol::Real = T(Inf), σmax::Real = 5.0,
-                          no_pts::Int = 100, dmax::Real = zero(T)) where {T <: Real}
-    # Search for virtual impactors in each return
-    _VIs_ = virtualimpactors.(RTs; ctol, σmax, no_pts, dmax)
-    ks = reduce(vcat, fill.(eachindex(_VIs_), length.(_VIs_)))
-    VIs = reduce(vcat, _VIs_)
-    isempty(VIs) && return VIs
-    # Sort by domain
-    perm = sortperm(VIs, by = Base.Fix2(getfield, :domain))
-    permute!(ks, perm)
-    permute!(VIs, perm)
-    # Merge virtual impactors
-    newks = [ks[1]]
-    newVIs = [VIs[1]]
-    for (k, VI) in zip(Iterators.drop(ks, 1), Iterators.drop(VIs, 1))
-        ka, domaina = newks[end], newVIs[end].domain
-        kb, domainb = k, VI.domain
-        # The intersection of domaina and domainb is not empty
-        if overlap(domaina, domainb)
-            domain = (min(domaina[1], domainb[1]), max(domaina[2], domainb[2]))
-            σ = midpoint(domain)
-            flaga, flagb = domaina[1] ≤ σ ≤ domaina[2], domainb[1] ≤ σ ≤ domainb[2]
-            if flaga && flagb
-                k = nominaltime(newVIs[end]) < nominaltime(VI) ? ka : kb
-            else
-                k = flaga ? ka : kb
-            end
-            newVIs[end] = VirtualImpactor(RTs[k], σ, zero(T), domain, ctol)
-        # The intersection of domaina and domainb is empty
-        else
-            push!(newks, k)
-            push!(newVIs, VI)
-        end
+function virtualimpactors(RT::ReturnT1{T}; σmax::Real = 5.0, no_pts::Int = 20,
+                          dmax::Real = zero(T),
+                          trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
+                          ) where {T <: Real}
+    VIs = Vector{VirtualImpactor{T}}(undef, 0)
+    # Segments are disjoint and sorted, so the result is sorted by domain
+    for S in segments(RT)
+        append!(VIs, virtualimpactors(RT, S; σmax, no_pts, dmax, trange))
     end
+    return VIs
+end
+
+function virtualimpactors(RTs::ShowerT1{T}; σmax::Real = 5.0, no_pts::Int = 20,
+                          dmax::Real = zero(T),
+                          trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
+                          ) where {T <: Real}
+    # Search for virtual impactors in each segment of each return
+    VIs = Vector{VirtualImpactor{T}}(undef, 0)
+    _RTs_ = similar(RTs, 0)
+    Ss = Vector{Segment{T}}(undef, 0)
+    for RT in RTs, S in segments(RT)
+        _VIs_ = virtualimpactors(RT, S; σmax, no_pts, dmax, trange)
+        N = length(_VIs_)
+        append!(VIs, _VIs_)
+        append!(_RTs_, fill(RT, N))
+        append!(Ss, fill(S, N))
+    end
+    isempty(VIs) && return VIs
+    # Sort by domain and merge
+    perm = sortperm(VIs, by = Base.Fix2(getfield, :domain))
+    newVIs, _, _ = mergevirtualimpactors(VIs[perm], _RTs_[perm], Ss[perm])
     # Sort by time of impact
     sort!(newVIs, by = nominaltime)
 
@@ -373,9 +408,8 @@ Return the virtual impactors, under the impact monitoring problem
 
 # Keyword arguments
 
-- `ctol::Real`: convergence tolerance (default: `Inf`).
-- `no_pts::Int`: number of points used to find the roots of
-    `radialvelocity` in each return (default: `100`).
+- `no_pts::Int`: number of points used to find the roots of `radialvelocity`
+    in each piece of each segment (default: `20`).
 - `dmax::Real`: maximum allowed value of [`distance`](@ref)
     (default: `0.0`).
 - `ε::Real`: numerical offset in Earth radii (default: `0.01`).
@@ -387,18 +421,20 @@ Return the virtual impactors, under the impact monitoring problem
 """
 function virtualimpactors(
         IM::AbstractIMProblem{D, T}, lov::LineOfVariations{D, T},
-        RTs::ShowerT1{T}, params::Parameters; ctol::Real = T(Inf),
-        no_pts::Int = 100, dmax::Real = zero(T), ε::Real = 0.01,
-        α::Real = 100, Qmax::Real = 100, Qtol::Real = 0.001,
+        RTs::ShowerT1{T}, params::Parameters;
+        no_pts::Int = 20, dmax::Real = zero(T), ε::Real = 0.01, α::Real = 100,
+        Qmax::Real = 100, Qtol::Real = 0.001,
         buffer::Union{Nothing, VirtualImpactorsBuffer{T}} = nothing
     ) where {D, T <: Real}
     # Virtual impactors buffer
     if isnothing(buffer)
         buffer = VirtualImpactorsBuffer(IM, params)
     end
-    # Find all the virtual impactors in RTs
+    # Find all the virtual impactors in RTs, within the time range covered
+    # by both the solar system and the target ephemerides
     σmax = ubound(lov)
-    VIs = virtualimpactors(RTs; ctol, σmax, no_pts, dmax)
+    trange = intersection((MINDAYSTDB, MAXDAYSTDB), minmaxdays(IM.target))
+    VIs = virtualimpactors(RTs; σmax, no_pts, dmax, trange)
     # Eliminate spurious virtual impactors
     newVIs = Vector{VirtualImpactor{T}}(undef, length(VIs))
     for (i, VI) in enumerate(VIs)

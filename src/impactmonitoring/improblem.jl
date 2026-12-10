@@ -30,9 +30,20 @@ end
 # AbstractIMProblem interface
 dynamicalmodel(x::IMProblem) = x.orbit.dynamics
 dof(x::IMProblem) = dof(Val(dynamicalmodel(x)))
+variables(x::IMProblem) = variables(x.orbit)
+numvars(x::IMProblem) = numvars(x.orbit)
 epoch(x::IMProblem) = epoch(x.orbit)
 
+# Expand a vector `q` of fitted parameters (length `numvars(IM)`, e.g. `orbit()`, a point
+# of the line of variations or the initial condition of a virtual asteroid) into the full
+# state vector propagated by `dynamicalmodel(IM)` (length `dof(IM)`). The entries that
+# are not fitted are taken from `params.marsden_coeffs`, so `params` must be consistent
+# with the one used to compute `IM.orbit`. Full-length vectors are returned unchanged.
+initialcondition(IM::AbstractIMProblem, q::AbstractVector, params::Parameters) =
+    initialcondition(q, variables(IM), dof(IM), params)
+
 noptical(x::IMProblem) = length(x.orbit.optical)
+covariances(x::IMProblem) = covariances(x.orbit)
 opticalindices(x::IMProblem) = eachindex(x.orbit.optical)
 
 gm(x::IMProblem) = gm(x.target)
@@ -57,8 +68,8 @@ function init_optical_residuals(
     @unpack ores = orbit
     res = Vector{OpticalResidual{T, U}}(undef, length(ores) + iobs)
     for (i, r) in enumerate(ores)
-        res[i] = OpticalResidual{T, U}(zero(U), zero(U), wra(r), wdec(r), dra(r), ddec(r),
-                                       corr(r), isoutlier(r))
+        res[i] = OpticalResidual{T, U}(zero(U), zero(U), weight(r), dra(r), ddec(r),
+                                       isoutlier(r))
     end
     res[end] = iobs ? zero(OpticalResidual{T, U}) : res[end]
     return res
@@ -103,8 +114,8 @@ function propres!(
     Nres = length(res)
     subres = Nres == noptical(IM) ? view(res, 1:Nres) : view(res, 1:Nres-1)
     try
-        residuals!(subres, optical, buffer.optical; niter = opticaliter,
-                   xvs = eph_su, xve = eph_ea, xva = (bwd, fwd))
+        residuals!(subres, optical, buffer.optical, covariances(IM);
+                   niter = opticaliter, xvs = eph_su, xve = eph_ea, xva = (bwd, fwd))
         return bwd, fwd
     catch
         empty!(res)

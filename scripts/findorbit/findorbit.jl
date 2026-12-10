@@ -390,7 +390,7 @@ function applyobssigmas!(od::ODProblem, overrides::Dict{String, Float64})
         code = observatory(optical[i]).code
         haskey(overrides, code) || continue
         sigma = overrides[code] * relaxation[i]
-        od.weights.weights[i] = (inv(sigma), inv(sigma))
+        covariances(od)[i] = radeccovariance(sigma, sigma)
     end
     return od
 end
@@ -477,8 +477,8 @@ function istrackletregression(reference::LeastSquaresOrbit, candidate::LeastSqua
                     " ", observatory(trk).code)
             return true
         end
-        before = residualarcsec.(reference.ores[idxs])
-        after = [residualarcsec(candidate.ores[indices[i]]) for i in idxs]
+        before = residual.(reference.ores[idxs])
+        after = [residual(candidate.ores[indices[i]]) for i in idxs]
         rms_before = sqrt(sum(x^2 + y^2 for (x, y) in before) / (2length(idxs)))
         rms_after = sqrt(sum(x^2 + y^2 for (x, y) in after) / (2length(idxs)))
         shift = hypot(mean(first, after) - mean(first, before),
@@ -488,12 +488,12 @@ function istrackletregression(reference::LeastSquaresOrbit, candidate::LeastSqua
             # A small seed scatter need not imply equally small absolute errors.
             # Include every protected residual, even if the candidate rejects it.
             residuals = [candidate.ores[indices[i]] for i in idxs]
-            normalized_rms = sqrt(sum(ra(res)^2 + dec(res)^2 for res in residuals) /
-                                  (2length(idxs)))
-            normalized_change = sqrt(sum(
-                ((after[k][1] - before[k][1]) * wra(residuals[k]))^2 +
-                ((after[k][2] - before[k][2]) * wdec(residuals[k]))^2
-                for k in eachindex(idxs)) / (2length(idxs)))
+            normalized_rms = sqrt(sum(chi2, residuals) / (2length(idxs)))
+            change_chi2 = sum(eachindex(idxs)) do k
+                delta = NEOs.SVector(after[k]) - NEOs.SVector(before[k])
+                dot(delta, weight(residuals[k]), delta)
+            end
+            normalized_change = sqrt(change_chi2 / (2length(idxs)))
             # Only an actual singleton gets the observation-level allowance;
             # rejecting other measurements must not turn a tracklet into one.
             allowance = nobs(trk) == 1 ? sqrt(χ2_rej / 2) : 1
@@ -1259,16 +1259,10 @@ function finalrefinement(dynamics, orbit::LeastSquaresOrbit,
     return candidate
 end
 
-function withoutlier(res::NEOs.OpticalResidual{T, U}, outlier::Bool) where {T, U}
-    return NEOs.OpticalResidual{T, U}(
-        ra(res), dec(res), wra(res), wdec(res), dra(res), ddec(res), corr(res), outlier
-    )
-end
-
 function withoutoutliers(orbit::LeastSquaresOrbit)
     return LeastSquaresOrbit(
         orbit.dynamics, orbit.variables, orbit.optical, orbit.tracklets, orbit.radar,
-        orbit.bwd, orbit.fwd, [withoutlier(res, false) for res in orbit.ores],
+        orbit.weights, orbit.bwd, orbit.fwd, setoutlier.(orbit.ores, outliers(orbit.weights)),
         orbit.rres, orbit.fit, orbit.qs, orbit.Qs
     )
 end
@@ -1336,28 +1330,26 @@ function attachfullresiduals(orbit::LeastSquaresOrbit, optical::AbstractOpticalV
     flags = fitoutlierflags(orbit, optical)
     flags[excluded] .= true
     for i in eachindex(ores)
-        ores[i] = withoutlier(ores[i], flags[i])
+        ores[i] = setoutlier(ores[i], flags[i] || isoutlier(ores[i]))
     end
     return LeastSquaresOrbit(
         orbit.dynamics, orbit.variables, optical, reduce_tracklets(optical), orbit.radar,
-        bwd, fwd, ores, orbit.rres, orbit.fit, orbit.qs, orbit.Qs
+        CustomWeights(od.weights), bwd, fwd, ores, orbit.rres, orbit.fit, orbit.qs, orbit.Qs
     )
 end
 
 function residualchi(res::NEOs.OpticalResidual)
-    ρ = corr(res)
-    abs(ρ) >= 1 && return NaN
-    ξα, ξδ = ra(res), dec(res)
-    return sqrt((ξα^2 + ξδ^2 - 2ρ * ξα * ξδ) / (1 - ρ^2))
+    NEOs.isposdefcov(weight(res)) || return NaN
+    return sqrt(chi2(setoutlier(res, false)))
 end
 
 # A held-out observation is independent of the fit: add the prediction
-# covariance to the measurement covariance in the same normalized RA/Dec units.
+# covariance to the measurement covariance in square arcseconds.
 function predictionchi2(res::NEOs.OpticalResidual, x0, covariance)
-    ρ = corr(res)
-    abs(ρ) < 1 || return NaN
+    W = weight(res)
+    NEOs.isposdefcov(W) || return NaN
     tangent = [ra(res), dec(res)]
-    Γ = Symmetric(NEOs.project(tangent, x0, covariance) + [1 ρ; ρ 1])
+    Γ = Symmetric(NEOs.project(tangent, x0, covariance) + inv(W))
     all(isfinite, Γ) && isposdef(Γ) || return NaN
     ξ = NEOs.cte.(tangent)
     return dot(ξ, Γ \ ξ)
@@ -1371,16 +1363,12 @@ function printexcludedresiduals(optical::AbstractOpticalVector,
     println(rpad("idx", 8), rpad("date", 28), rpad("RA", 16),
             rpad("Dec", 16), "chi")
     for i in excluded
-        α, δ = residualarcsec(ores[i])
+        α, δ = residual(ores[i])
         @printf("%-8d%-28s%+15.5f %+15.5f %12.5f\n",
                 i, string(date(optical[i])), α, δ, residualchi(ores[i]))
     end
     println("")
     return nothing
-end
-
-function residualarcsec(res::NEOs.OpticalResidual)
-    return ra(res) / wra(res), dec(res) / wdec(res)
 end
 
 dot3(x::AbstractVector, y::AbstractVector) = x[1]*y[1] + x[2]*y[2] + x[3]*y[3]
@@ -1489,7 +1477,7 @@ end
 
 function alongcrossresidualarcsec(x::AbstractOpticalAstrometry, res::NEOs.OpticalResidual,
                                   orbit::LeastSquaresOrbit, params::Parameters)
-    α, δ = residualarcsec(res)
+    α, δ = residual(res)
     αdot, δdot = computedradecrate(x, orbit, params)
     vα = αdot * cos(dec(x))
     vδ = δdot
@@ -1768,7 +1756,7 @@ are available for the complete tracklet.
 """
 function trackletrms(idxs::AbstractVector{Int}, orbit::LeastSquaresOrbit)
     isempty(idxs) && return NaN
-    offsets = residualarcsec.(orbit.ores[idxs])
+    offsets = residual.(orbit.ores[idxs])
     all(offset -> all(isfinite, offset), offsets) || return NaN
     return sqrt(sum(α^2 + δ^2 for (α, δ) in offsets) / (2length(offsets)))
 end
@@ -1959,7 +1947,7 @@ function printmpeclikeresiduals(orbit::LeastSquaresOrbit, H::Real, params::Param
     printitle(title, "*")
     perm = sortperm(collect(eachindex(orbit.optical)), by = i -> date(orbit.optical[i]))
     magres = include_mags ? magnituderesiduals(orbit, H, params) : nothing
-    radec = [residualarcsec(orbit.ores[i]) for i in perm]
+    radec = [residual(orbit.ores[i]) for i in perm]
     atct = include_track ?
         [alongcrossresidualarcsec(orbit.optical[i], orbit.ores[i], orbit, params) for i in perm] :
         nothing

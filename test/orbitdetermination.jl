@@ -114,6 +114,17 @@ end
     end
 
     @testset "Pérez-Hernández & Benet (2022) Apophis OR7 orbit" begin
+        # Physical parameters
+
+        # https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=Apophis
+        D = 0.34                # km
+        p = 0.35
+        A = p/3
+        # https://en.wikipedia.org/wiki/99942_Apophis
+        ρ = 2.6                 # g/cm³
+        # https://doi.org/10.1016/j.icarus.2014.01.026
+        ϕ = 165.0               # deg
+
         # Pérez-Hernández & Benet (2022) Apophis OR7 orbit
         # See Tables 2 and 3 of the Supplementary Information in
         # https://doi.org/10.1038/s43247-021-00337-x
@@ -164,8 +175,15 @@ end
         @test meananomaly(kep) ≈ M
         @test timeperipass(kep) ≈ tp
 
-        # Average semimajor axis drift [m/yr]
-        _adot_ = 1E3au * yr * yarkp2adot(A2, a, e)
+        # Expected vs reported average semimajor axis drift [m/yr]
+        _adot_ = expectedadot(a, e, D, ρ, ϕ, A) * au / 1E3
+        @test abs(adot / _adot_) ≤ 2
+        # Conversion between A2 and adot [au, day]
+        _adot_ = yarkp2adot(A2, a, e)
+        _A2_ = adot2yarkp(_adot_, a, e)
+        @test A2 ≈ _A2_
+        # Computed vs reported average semimajor axis drift [m/yr]
+        _adot_ = 1E3au * yr * _adot_
         _dadot_ = hypot(_adot_*dA2/A2, -_adot_*da/(2a), 2*_adot_*e*de/(1 - e^2))
         @test abs((adot - _adot_) / adot) < 1.6E-4
         @test abs((dadot - _dadot_) / dadot) < 1.4E-1
@@ -634,8 +652,9 @@ end
         q00 = [1.5, 0.5, 0.2, -0.005, 0.012, 0.004, 0.0, 1E-8, 0.0]
         polynomials = reshape([NEOs.Taylor1([q]) for q in q00], 1, 9)
         propagation = NEOs.TaylorSolution([t0, t0 + 1], polynomials)
-        res = [NEOs.OpticalResidual{Float64, Float64}(0.0, 0.0, 1.0, 1.0,
-                0.0, 0.0, 0.0, false) for _ in optical]
+        ws = CustomWeights(UniformWeights(optical))
+        res = [NEOs.OpticalResidual{Float64, Float64}(0.0, 0.0, weightmatrix(Γ),
+                0.0, 0.0) for Γ in covariances(ws)]
         # Exercise every subset of A2, A1 and A3, including a six-parameter fit.
         variable_sets = [vcat(collect(1:6), [6 + i for i in 1:3 if !iszero(mask & (1 << (i-1)))])
                          for mask in 0:7]
@@ -644,7 +663,7 @@ end
             fit = NEOs.LeastSquaresFit(true, zeros(length(source)), diagm(ss .^ 2),
                                       NEOs.Newton{Float64})
             orbit = LeastSquaresOrbit(nongravs!, source, optical, reduce_tracklets(optical),
-                nothing, propagation, propagation, res, nothing, fit,
+                nothing, ws, propagation, propagation, res, nothing, fit,
                 reshape(q00[source], length(source), 1), [0.0])
             # Match uncertainties by parameter even when the next fit uses a different subset.
             for target in variable_sets
@@ -1830,14 +1849,14 @@ end
 
         @testset "Fitting epoch" begin
             jd0 = epoch(seed) + PE.J2000
-            weights = copy(od.weights.weights)
+            Γs = copy(covariances(od))
             fixed = linkage(od, seed, params; jd0)
             @test !iszero(fixed)
             @test epoch(fixed) + PE.J2000 == jd0
             @test noptical(fixed) == noptical(od)
             @test notout(fixed) == notout(orbit)
             @test abs(nrms(fixed) - nrms(orbit)) < 0.01
-            @test od.weights.weights == weights
+            @test covariances(od) == Γs
 
             buffer = NEOs.JTLSBuffer(od, fixed, params; jd0)
             @test buffer.prbuffer.prop.dparams.jd0 == jd0

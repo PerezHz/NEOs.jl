@@ -55,10 +55,12 @@ function bopik(xae::AbstractVector{U}, xes::AbstractVector{U};
     # Computation of Öpik's frame (\mathbf{ξ}, \mathbf{ζ})
     # See equations (37)-(38) in page 14 of https://doi.org/10.1007/s10569-019-9914-4
 
+    # Asteroid geocentric cartesian state vector at closest approach [au, au/day]
+    rx, ry, rz, vx, vy, vz = xae
     # Asteroid geocentric range at closest approach [au]
-    rae = sqrt(xae[1]^2 + xae[2]^2 + xae[3]^2)
+    rae = sqrt(rx^2 + ry^2 + rz^2)
     # Osculating semimajor axis at closest approach (negative since hyperbolic)
-    a = semimajoraxis(xae..., μ, 0.0)
+    a = semimajoraxis(rx, ry, rz, vx, vy, vz, μ, 0.0)
     # Asymptotic inbound velocity v_\infty (au/day)
     # See equation (1) in page 2 of https://doi.org/10.1007/s10569-019-9914-4
     v_infty = sqrt(μ / (-a))
@@ -70,9 +72,9 @@ function bopik(xae::AbstractVector{U}, xes::AbstractVector{U};
     # \vec{e} = (\vec{v} × \vec{h})/μ - \vec{r}/r
     evec = cross(xae[4:6], hvec) / μ - xae[1:3]/rae
     # Osculating eccentricity
-    e = eccentricity(xae..., μ, 0.0)
+    e = eccentricity(rx, ry, rz, vx, vy, vz, μ, 0.0)
     # Osculating inclination
-    i = inclination(xae...)
+    i = inclination(rx, ry, rz, vx, vy, vz)
     # Periapsis position (unit vector) and periapsis velocity (unit vector)
     # See first sentence below equation (3) in page 2 of
     # https://doi.org/10.1007/s10569-019-9914-4

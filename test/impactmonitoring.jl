@@ -3,6 +3,7 @@
 using NEOs
 using Dates
 using Distributions
+using LinearAlgebra
 using TaylorSeries
 using PlanetaryEphemeris
 using Test
@@ -10,11 +11,255 @@ using Test
 using NEOs: dynamicalmodel, opticalindices, numtypes, nominaltime, radius,
       initialcondition, nominalstate, difft, domain_radius, convergence_radius,
       convergence_domain, isconvergent, timeofca, distance, radialvelocity,
-      concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity
+      concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity,
+      trusted_domain, tpderivatives, distancederivatives, linkstatus, holes, segments,
+      coverage, unresolvedprobability, iscandidate, lovdensity, refinereturns
 
 const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
+# Copy of a Taylor1 as a Taylor1S of the same order, and vice versa
+t1s(x::Taylor1) = NEOs.Taylor1S(Tuple(x.coeffs))
+t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
+
 @testset "Impact monitoring" begin
+
+    @testset "Taylor1S" begin
+        using NEOs: Taylor1S
+
+        # Nested Taylor1 kernels and their Taylor1S analogues must agree exactly
+        n, m = 12, 4
+        inner(k, s) = Taylor1([cos(s * k + j) / (1 + k + j) for j in 0:m], m)
+        a = Taylor1([inner(k, 3) + 2.0 * (k == 0) for k in 0:n], n)
+        b = Taylor1([inner(k, 5) + 1.5 * (k == 0) for k in 0:n], n)
+        T1S = Taylor1S{m + 1, Float64}
+        A, B = Taylor1(t1s.(a.coeffs), n), Taylor1(t1s.(b.coeffs), n)
+        function samekernel(f!)
+            cN, cS, auxN, auxS = zero(a), zero(A), zero(a), zero(A)
+            for k in 0:n
+                f!(cN, a, b, auxN, k)
+                f!(cS, A, B, auxS, k)
+            end
+            return all(t1s(cN[k]) == cS[k] for k in 0:n)
+        end
+        @test samekernel((c, x, y, aux, k) -> TaylorSeries.mul!(c, x, y, k))
+        @test samekernel((c, x, y, aux, k) -> TaylorSeries.div!(c, x, y, k))
+        @test samekernel((c, x, y, aux, k) -> TaylorSeries.div!(c, 0.7, y, k))
+        @test samekernel((c, x, y, aux, k) -> TaylorSeries.subst!(c, x, 0.3, k))
+        @test samekernel((c, x, y, aux, k) -> TaylorSeries.sqrt!(c, x, aux, k))
+        for r in (2, -2.0, 1.5)
+            @test samekernel((c, x, y, aux, k) -> TaylorSeries.pow!(c, x, aux, r, k))
+        end
+        x, y = A[0], B[0]
+        @test x + y == t1s(a[0] + b[0]) && x - y == t1s(a[0] - b[0])
+        @test x * y == t1s(a[0] * b[0]) && x / y == t1s(a[0] / b[0])
+        @test (x < y) == (a[0] < b[0]) && x + 1.0 == t1s(a[0] + 1.0)
+        @test x + Taylor1S{m + 1, Float32}(1.0) isa T1S
+        xN, xS = [zero(a[0])], [zero(A[0])]
+        TaylorSeries.evaluate!([a], 0.25, xN)
+        TaylorSeries.evaluate!([A], 0.25, xS)
+        @test t1s(xN[1]) == xS[1]
+        @test t1s(evaluate(a, b[0])) == evaluate(A, B[0])
+        @test (a < 3.0) == (A < 3.0) && (a > 3.0) == (A > 3.0)
+        # Series interface
+        p = a[1]
+        P = t1s(p)
+        @test TaylorSeries.order(P) == m && all(getcoeff(P, i) == p[i] for i in 0:m)
+        @test Taylor1S(Float64, Val(m + 1)) == t1s(Taylor1(m))
+        @test P(0.3) == p(0.3) && evaluate(P, -0.2) == evaluate(p, -0.2)
+        # Elementary functions must reproduce the Taylor1 ones exactly
+        q = Taylor1([0.4, 0.3, -0.2, 0.1, 0.05], m)
+        Q = t1s(q)
+        samefunc(f, q) = f(t1s(q)) == t1s(f(q))
+        for f in (sin, cos, tan, tanh, sinh, cosh, acos, atan, atanh,
+                  mod2pi, rad2deg, deg2rad)
+            @test samefunc(f, q)
+        end
+        @test samefunc(mod2pi, q + 7)
+        s, c = sincos(Q)
+        sN, cN = sincos(q)
+        @test s == t1s(sN) && c == t1s(cN)
+        @test_throws DomainError acos(T1S(1.0))
+        @test_throws DomainError atanh(T1S(-1.0))
+        # Dense TaylorSolution evaluated at a Taylor1S time: exact composition, i.e.
+        # all the time coefficients contribute (Taylor1 arguments of lower order
+        # truncate the time polynomials)
+        ts = [0.0, 1.0, 2.0]
+        ps = [Taylor1([(1.0 + i + j) / (1 + k)^2 for k in 0:m+2], m + 2) for i in 1:2, j in 1:3]
+        τS, τN = 1.3 + 0.1 * Taylor1S(Float64, Val(m + 1)), 1.3 + 0.1 * Taylor1(m + 2)
+        sol2, sol1 = NEOs.TaylorSolution(ts, ps), NEOs.TaylorSolution(ts, ps[:, 1])
+        @test sol2(τS) isa Vector{T1S} && sol1(τS) isa T1S
+        @test all(sol2(τS)[i].coeffs == Tuple(sol2(τN)[i].coeffs[1:m+1]) for i in 1:3)
+        @test sol1(τS).coeffs == Tuple(sol1(τN).coeffs[1:m+1])
+        # Taylor1S must not fall into the NumberNotSeries method of convergence_radius
+        @test convergence_radius(Q, 1E-8) == convergence_radius(q, 1E-8)
+        # Printing, as for Taylor1, with σ as the default variable
+        X = t1s(Taylor1([1.0, -0.5, 0.0, 2.0], 3))
+        @test sprint(show, X) == " 1.0 - 0.5 σ + 2.0 σ³ + 𝒪(σ⁴)"
+        @test sprint(show, zero(X)) == " 0.0 + 𝒪(σ⁴)"
+        @test NEOs.set_taylor1s_varname(" s ") == "s"
+        @test sprint(show, X) == " 1.0 - 0.5 s + 2.0 s³ + 𝒪(s⁴)"
+        NEOs.set_taylor1s_varname("σ")
+        TaylorSeries.set_taylor1_varname("t")
+        Y = Taylor1([t1s(Taylor1([0.0, 0.1], 1)), t1s(Taylor1([-2.0, -0.3], 1))], 1)
+        @test sprint(show, Y) == "  0.1 σ + 𝒪(σ²) + ( - 2.0 - 0.3 σ + 𝒪(σ²)) t + 𝒪(t²)"
+    end
+
+    @testset "Close approaches and returns" begin
+        T1S = NEOs.Taylor1S{5, Float64}
+        # Convergence radius from the last two coefficients
+        X = T1S((1.0, 0.0, 0.0, 1E-3, 0.0))
+        @test convergence_radius(X, 1.0) ≈ 10.0
+        @test convergence_radius(t1(X), 1.0) == convergence_radius(X, 1.0)
+        @test isinf(convergence_radius(T1S((1.0, 2.0, 0.0, 0.0, 0.0)), 1.0))
+        # Synthetic close approaches: expansions around σ over `dom` of a smooth
+        # target plane trace with a pole of ξ at σ = 2
+        fξ(s, Δ, a1 = 100.0) = 10.0 + a1 * s + 1.0 / (2.0 - s) + Δ
+        fζ(s) = -50.0 + 2000.0 * s^2
+        TP = BPlane{T1S}
+        function CA(σ, dom; Δ = 0.0, tp = TP, t0 = 1000.0, a1 = 100.0)
+            s = σ + max(dom[2] - σ, σ - dom[1]) * NEOs.Taylor1S(Float64, Val(5))
+            return CloseApproach(σ, dom, t0 + 3.0 * s, -0.01 + 0.0 * s, fξ(s, Δ, a1),
+                                 fζ(s), 2.0 + 0.0 * s, tp)
+        end
+        x, y = CA(0.0, (-0.1, 0.1)), CA(0.2, (0.1, 0.3))
+        # Intersection of domains
+        @test NEOs.intersection((0.0, 2.0), (1, 3)) === (1.0, 2.0)
+        @test NEOs.intersection((0.0, 1.0), (2.0, 3.0)) == (2.0, 1.0)
+        # Trusted domain
+        a, b = convergence_domain(x, 1E-3)
+        @test trusted_domain(x, 1E-3, (-5.0, 5.0)) == (a, b)
+        @test trusted_domain(x, 1E-3, (0.0, 0.05)) == (0.0, 0.05)
+        # Derivatives with respect to the LOV index
+        σ = 0.05
+        D = tpderivatives(x, σ)
+        @test D.x[1] ≈ fξ(σ, 0.0) && D.y[1] ≈ fζ(σ) && D.z[1] ≈ 2 && D.t[1] ≈ 1000 + 3σ
+        @test D.x[2] ≈ 100 + 1 / (2 - σ)^2 rtol = 1E-6
+        @test D.x[3] ≈ 2 / (2 - σ)^3 rtol = 1E-3
+        @test D.y[2] ≈ 4000σ && D.y[3] ≈ 4000 && D.t[2] ≈ 3
+        @test D.t[3] ≈ 0 atol = 1E-10
+        d0, d1, d2 = distancederivatives(x, σ)
+        ε = 1E-5
+        @test d0 == distance(x, σ)
+        @test d1 == radialvelocity(x, σ)
+        @test d2 == concavity(x, σ)
+        @test d1 ≈ (distance(x, σ + ε) - distance(x, σ - ε)) / 2ε rtol = 1E-6
+        @test d2 ≈ (radialvelocity(x, σ + ε) - radialvelocity(x, σ - ε)) / 2ε rtol = 1E-6
+        # Links
+        @test linkstatus(x, y, 1E-3, 1E-3) == :linked
+        @test linkstatus(x, CA(0.2, (0.1, 0.3); Δ = 1.0), 1E-3, 1E-3) == :mismatch
+        @test linkstatus(x, CA(0.2, (0.1, 0.3); tp = MTP{T1S}), 1E-3, 1E-3) == :mismatch
+        @test linkstatus(x, y, 1E-12, 1E-3) == :gap
+        @test linkstatus(x, y, Inf, 1E-3) == :linked
+        @test_throws AssertionError linkstatus(y, x, 1E-3, 1E-3)
+        # Returns: the last virtual asteroid has two close approaches that can continue
+        # the return; `z` is earlier in time, but `y` matches at the shared boundary
+        w = CA(-0.2, (-0.3, -0.1))
+        z = CA(0.2, (0.1, 0.3); Δ = 100.0, t0 = 999.6)
+        CAs = [y, z, x, w]
+        RTs = showersnreturns(CAs)
+        @test RTs == showersnreturns([[w, x], [y, z]])
+        @test length(RTs) == 2
+        @test closeapproaches(RTs[1]) == [w, x, y]
+        @test closeapproaches(RTs[2]) == [z]
+        @test RTs[1].domain == (-0.3, 0.3) && RTs[2].domain == (0.1, 0.3)
+        @test isempty(holes(RTs[1])) && isempty(holes(RTs[2]))
+        # Different target planes or times out of the window split the return
+        RTs = showersnreturns([w, x, CA(0.2, (0.1, 0.3); tp = MTP{T1S})])
+        @test length.(closeapproaches.(RTs)) == [2, 1]
+        RTs = showersnreturns([w, x, CA(0.2, (0.1, 0.3); t0 = 1100.0)])
+        @test length.(closeapproaches.(RTs)) == [2, 1]
+        # Segments: a single segment covers a linked return
+        ctol = 1E-3
+        RT = only(showersnreturns([w, x, y]; ctol))
+        S = only(segments(RT))
+        @test RT.ctol == ctol && RT.ltol == 10.0
+        @test S.idxs == 1:3
+        @test S.domain == (convergence_domain(w, ctol)[1], convergence_domain(y, ctol)[2])
+        @test isconvergent(RT)
+        @test length(S.cuts) == length(S.hws) == 2
+        @test all(S.cuts .- S.hws .> [sigma(w), sigma(x)])
+        @test all(S.cuts .+ S.hws .< [sigma(x), sigma(y)])
+        # Outside the blending windows, the owner polynomial is evaluated exactly
+        for (c, σ) in ((w, -0.2), (x, 0.0), (y, 0.2))
+            @test distance(RT, S, σ) == distance(c, σ) == distance(RT, σ)
+            @test targetplane(RT, σ) == targetplane(c, σ)
+            @test timeofca(RT, σ) == timeofca(c, σ)
+            @test distancederivatives(RT, σ) == distancederivatives(c, σ)
+        end
+        # Within a blending window, the result is smooth and consistent
+        σ, ε = S.cuts[1] + S.hws[1] / 2, 1E-6
+        @test distance(RT, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ)) - 2
+        @test radialvelocity(RT, σ) ≈ (distance(RT, σ + ε) - distance(RT, σ - ε)) / 2ε rtol = 1E-6
+        @test concavity(RT, σ) ≈
+            (radialvelocity(RT, σ + ε) - radialvelocity(RT, σ - ε)) / 2ε rtol = 1E-6
+        @test_throws AssertionError distance(RT, S, 1.0)
+        @test_throws ArgumentError distance(RT, 1.0)
+        # Gaps split the return and leave holes uncovered
+        RTg = only(showersnreturns([w, x, y]; ctol = 1E-12))
+        Ss = segments(RTg)
+        @test length(Ss) == 3
+        @test [S.idxs for S in Ss] == [1:1, 2:2, 3:3]
+        @test [S.domain for S in Ss] == convergence_domain.([w, x, y], 1E-12)
+        @test !isconvergent(RTg)
+        @test_throws ArgumentError distance(RTg, -0.1)
+        # Mismatched close approaches leave their overlap uncovered
+        ym = CA(0.2, (0.1, 0.3); Δ = 1.0)
+        dx, dy = convergence_domain(x, ctol), convergence_domain(ym, ctol)
+        RTm = only(showersnreturns([x, ym]; ctol, ltol = 1E-3))
+        @test [S.domain for S in segments(RTm)] == [(dx[1], dy[1]), (dx[2], dy[2])]
+        @test length(segments(only(showersnreturns([x, ym]; ctol)))) == 1
+        # Holes: none in a linked return covered beyond its extended domain
+        @test isempty(holes(RT))
+        @test coverage(RT) == 1
+        # Holes of a return with gaps
+        Hs = holes(RTg)
+        cw, cx, cy = convergence_domain.((w, x, y), 1E-12)
+        lo, hi = lbound(w) - domain_radius(w), ubound(y) + domain_radius(y)
+        @test [H.kind for H in Hs] == [:head, :gap, :gap, :tail]
+        @test [H.domain for H in Hs] ==
+            [(lo, cw[1]), (cw[2], cx[1]), (cx[2], cy[1]), (cy[2], hi)]
+        @test all(H -> H.status == :pending && iszero(H.nprobes), Hs)
+        @test coverage(RTg) < 3E-3
+        # Gap between w and x: probability bound from the minimum stretching
+        H = Hs[2]
+        a, b = H.domain
+        @test lbound(H) == a && ubound(H) == b && width(H) == b - a
+        @test NEOs.Hole(H, :unresolved, 2).status == :unresolved
+        @test NEOs.Hole(H, :unresolved, 2).nprobes == 2
+        Dw, Dx = tpderivatives(w, a), tpderivatives(x, b)
+        Smin = min(hypot(Dw.x[2], Dw.y[2]), hypot(Dx.x[2], Dx.y[2]))
+        @test H.ipbound ≈ min(impact_probability(a, b), 2 * 2 * lovdensity(b) / Smin)
+        @test !H.tip
+        # Second-order extrapolation of the trace into the gap
+        dtrue = minimum(σ -> hypot(fξ(σ, 0.0), fζ(σ)) - 2, range(a, b, length = 10_000))
+        @test H.dmin ≈ dtrue atol = 0.1
+        @test a ≤ H.σmin ≤ b
+        @test H.σmin ≈ -sqrt(50 / 2000) atol = 5E-3
+        @test iscandidate(H, 1E-6, 100.0) && !iscandidate(H, 1E-6, 1.0)
+        @test iszero(unresolvedprobability([RTg]))
+        @test unresolvedprobability([RTg]; status = (:pending,)) ≈ sum(H -> H.ipbound, Hs)
+        # Mismatched close approaches leave a hole over their overlap
+        Hm = only(holes(RTm))
+        @test Hm.kind == :mismatch && Hm.domain == (dy[1], dx[2])
+        # Tip: the stretching vanishes at σ = 0, within the tail of a singleton
+        Ht = holes(only(showersnreturns([CA(-0.1, (-0.2, 0.0); a1 = -0.25)]; ctol = 1E-12)))
+        @test [H.kind for H in Ht] == [:head, :tail]
+        @test !Ht[1].tip && Ht[2].tip
+        # Virtual impactors: shift ξ so that the trace crosses the planet where ζ = 0
+        σz = -sqrt(50 / 2000)
+        Δ = -fξ(σz, 0.0)
+        RTv = only(showersnreturns([CA(σ, (σ - 0.1, σ + 0.1); Δ) for σ in (-0.2, 0.0, 0.2)];
+                                   ctol))
+        VIs = virtualimpactors(RTv)
+        @test length(VIs) == 1
+        VI = VIs[1]
+        @test VI.domain[1] < σz < VI.domain[2] && width(VI) < 0.01
+        @test distance(RTv, VI.domain[1]) ≈ 0 atol = 1E-8
+        @test distance(RTv, VI.domain[2]) ≈ 0 atol = 1E-8
+        @test virtualimpactors([RTv, RTv]) == VIs
+        @test isempty(virtualimpactors(RTv; σmax = 0.1))
+        @test isempty(virtualimpactors(RTv; trange = (0.0, 999.0)))
+    end
 
     @testset "Common" begin
         using NEOs: PLANET_NAMES_TO_INDEX, PLANET_RADII, sseph, numtype,
@@ -88,6 +333,55 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         @test lovtransform(mjd0, eqn, sun, Val(:equinoctial), Val(:cartesian)) ≈ car
         attr = lovtransform(mjd0, car, sun, Val(:cartesian), Val(:attributable))
         @test lovtransform(mjd0, attr, sun, Val(:attributable), Val(:cartesian)) ≈ car
+
+        # Additional fitted parameters (e.g. the Yarkovsky coefficient A2) must be
+        # passed through unchanged
+        carA2 = vcat(car, -2.9E-14)
+        for coord in (:cartesian, :equinoctial, :keplerian, :attributable)
+            y = lovtransform(mjd0, carA2, sun, Val(:cartesian), Val(coord))
+            @test length(y) == 7 && y[7] == carA2[7]
+            @test y[1:6] == lovtransform(mjd0, car, sun, Val(:cartesian), Val(coord))
+            z = lovtransform(mjd0, y, sun, Val(coord), Val(:cartesian))
+            @test z[1:6] ≈ car && z[7] == carA2[7]
+        end
+    end
+
+    @testset "Nongravitational parameters" begin
+        using NEOs: jtperturbation, set_od_order
+
+        params = Parameters(marsden_coeffs = (1E-14, 2E-14, 3E-14))
+        q00 = collect(1.0:6.0)
+        # Non-fitted coefficients are taken from `marsden_coeffs`
+        @test initialcondition(q00, collect(1:6), 9, params) ==
+            vcat(q00, 1E-14, 2E-14, 3E-14)
+        # Fitted coefficients are never overwritten, even if they are zero
+        @test initialcondition(vcat(q00, 0.0), [1:6; 7], 9, params) ==
+            vcat(q00, 0.0, 2E-14, 3E-14)
+        @test initialcondition(vcat(q00, 5E-14), [1:6; 8], 9, params) ==
+            vcat(q00, 1E-14, 5E-14, 3E-14)
+        @test initialcondition(vcat(q00, 4E-14, 5E-14), [1:6; 7; 9], 9, params) ==
+            vcat(q00, 4E-14, 2E-14, 5E-14)
+        # Full state vectors are returned unchanged
+        q = vcat(q00, 0.0, 0.0, 0.0)
+        @test initialcondition(q, collect(1:6), 9, params) === q
+        @test initialcondition(q00, collect(1:6), 6, params) === q00
+        # The length of the initial condition must match the fitted variables
+        @test_throws AssertionError initialcondition(q00[1:5], collect(1:6), 9, params)
+        # Polynomial initial conditions
+        dσ = NEOs.Taylor1S(Float64, Val(3))
+        q0 = initialcondition(vcat(q00, 5E-14) .+ 1E-8 * dσ, [1:6; 8], 9, params)
+        @test eltype(q0) == typeof(dσ)
+        @test q0[7] == 1E-14 && q0[9] == 3E-14 && q0[8] == 5E-14 + 1E-8 * dσ
+
+        # Jet transport perturbation: `sigmas[k]` scales the `k`-th fitted variable
+        set_od_order(Float64, 1, 7)
+        params = Parameters(params; marsden_scalings = (0.0, 1E-15, 0.0))
+        dq = jtperturbation(vcat(fill(1E-6, 6), 4E-13), [1:6; 8], 9, 1, params)
+        @test iszero(dq[7]) && iszero(dq[9])
+        @test getcoeff(dq[8], [0, 0, 0, 0, 0, 0, 1]) == 4E-13
+        # Missing uncertainties fall back to `marsden_scalings`
+        dq = jtperturbation(fill(1E-6, 6), [1:6; 8], 9, 1, params)
+        @test getcoeff(dq[8], [0, 0, 0, 0, 0, 0, 1]) == 1E-15
     end
 
     @testset "BPlane" begin
@@ -137,7 +431,33 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         @test TaylorSeries.order(lov) == lovorder
         @test lov(0.0) == orbit()
         @test constant_term(lov(0.0, (-σmax, σmax))) == orbit()
+        # The Taylor1S expansion of the LOV must reproduce the Taylor1 one exactly
+        @test lov(0.0, (-σmax, σmax)) == t1s.(lov(σmax * Taylor1(lovorder)))
+        @test lov(0.5, (0.0, 1.5), Val(3)) ==
+            [t1s(Taylor1(x.coeffs[1:3], 2)) for x in lov(0.5 + Taylor1(lovorder))]
         @test isa(string(lov), String)
+        # The covariance matrix along the first step of the LOV must be exact up to
+        # order `lovorder - 1`, i.e. agree with that of a higher order jet
+        buffer = NEOs.LineOfVariationsBuffer(IM, lovorder, params)
+        @test TaylorSeries.order(buffer) == lovorder + 1
+        q = lov.fwd.p[1, :]
+        dx = buffer.Linv * (q .- constant_term.(q))
+        Γ1 = NEOs.covariance(IM, orbit(), :cartesian, buffer, params)(dx)
+        buffer2 = NEOs.LineOfVariationsBuffer(IM, lovorder + 1, params)
+        Γ2 = NEOs.covariance(IM, orbit(), :cartesian, buffer2, params)(dx)
+        @test all(k -> isapprox(getcoeff.(Γ1, k), getcoeff.(Γ2, k); rtol = 1E-6),
+                  0:lovorder-1)
+        # The jet transport scaling cancels out in the LOV: both scaling methods must
+        # agree to a small fraction of the nominal uncertainty
+        @test NEOs.numvars(IM) == 6 && NEOs.variables(IM) == collect(1:6)
+        L, Linv = NEOs.lovscalings(orbit, params)
+        @test L * Linv ≈ I(6) && L * L' ≈ NEOs.covariance(orbit)
+        Ls, Lsinv = NEOs.lovscalings(orbit, params; lovscaling = :sigmas)
+        @test Ls ≈ Diagonal(sigmas(orbit)) && Ls * Lsinv ≈ I(6)
+        lovs = lineofvariations(IM, params; σmax, lovorder, lovtol, lovscaling = :sigmas)
+        @test lovs.domain == lov.domain
+        @test all(σ -> maximum(abs, Linv * (lovs(σ) - lov(σ))) < 1E-3,
+                  (-σmax, -1.0, 0.0, 1.0, σmax))
 
         @test lov.domain == (-σmax, σmax)
         @test lbound(lov) == -σmax
@@ -186,13 +506,24 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
         # Close approaches
         nyears = 0.4 / yr
-        ctol = 0.01
+        ctol = 1.0
         CAs = closeapproaches(IM, VA, nyears, params; ctol)
         # Serial and multi-threaded close approaches must agree exactly
         @test params.threads
         Threads.threadpoolsize() == 1 && @warn "Running with a single thread; " *
             "both close approaches computations use serial code"
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
+        @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
+            NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
+        # Taylor1S (default) and nested Taylor1 close approaches must agree, up to the
+        # truncation of the ephemeris time polynomials in the nested Taylor1 path
+        VAN = VirtualAsteroid(epoch(VA), sigma(VA), VA.domain, t1.(initialcondition(VA)))
+        CAsN = closeapproaches(IM, VAN, nyears, params; ctol)
+        @test length(CAsN) == length(CAs)
+        @test all(nameof(CAsN[i].tp) == nameof(CAs[i].tp) for i in eachindex(CAs))
+        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).coeffs)
+                  for i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
+        @test all(<(1E-5), CADIFF)
         @test length(CAs) == 1
         CA = CAs[1]
 
@@ -200,7 +531,7 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         @test sigma(CA) == sigma(VA)
         @test semimajoraxis(CA) < 0
         @test TaylorSeries.order(CA) == TaylorSeries.order(VA) == vaorder
-        @test nominalstate(CA) == [CA.x[0], CA.y[0], CA.z[0]] == targetplane(CA, 0.0)
+        @test nominalstate(CA) == constant_term.([CA.x, CA.y, CA.z]) == targetplane(CA, 0.0)
         @test difft(CA, CA) == 0.0
         @test domain_radius(CA) == σmax
 
@@ -212,11 +543,11 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         a, b = convergence_domain(CA, ctol)
         @test a < -σmax && σmax < b
         @test isconvergent(CA, ctol)
-        @test targetplane(CA) == BPlane{Taylor1{Float64}}
+        @test targetplane(CA) == BPlane{NEOs.Taylor1S{vaorder + 1, Float64}}
         @test isa(string(CA), String)
 
         # Returns
-        RTs = showersnreturns(CAs)
+        RTs = showersnreturns(CAs; ctol)
         @test length(RTs) == 1
         RT = RTs[1]
 
@@ -234,23 +565,23 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
         @test 0.0 in RT
         @test TaylorSeries.order(RT) == TaylorSeries.order(CA)
-        @test nominaltime(RT, ctol) == timeofca(RT, 0.0, ctol) ≈ nominaltime(CA)
-        @test nominalstate(RT, ctol) == targetplane(RT, 0.0, ctol) ≈ nominalstate(CA)
-        @test convergence_domain(RT, ctol) == convergence_domain(CA, ctol)
-        @test isconvergent(RT, ctol)
+        @test timeofca(RT, 0.0) ≈ nominaltime(CA)
+        @test targetplane(RT, 0.0) ≈ nominalstate(CA)
+        @test only(segments(RT)).domain == convergence_domain(CA, ctol)
+        @test isconvergent(RT)
 
-        @test distance(CA, 0.0) ≈ distance(RT, 0.0, ctol) < 0
-        @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0, ctol)
-        @test concavity(CA, 0.0) ≈ concavity(RT, 0.0, ctol) > 0
+        @test distance(CA, 0.0) ≈ distance(RT, 0.0) < 0
+        @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0)
+        @test concavity(CA, 0.0) ≈ concavity(RT, 0.0) > 0
 
         # Virtual impactors
-        VIs = virtualimpactors(IM, lov, RTs, params; ctol)
+        VIs = virtualimpactors(IM, lov, RTs, params)
         @test length(VIs) == 1
         VI1 = VIs[1]
 
         σ = sigma(VI1)
         domain = (σ, σ)
-        subVI2 = VirtualImpactor(RT, σ, 0.0, domain, ctol)
+        subVI2 = VirtualImpactor(RT, σ, 0.0, domain)
         VI2 = verifyvirtualimpactor(IM, lov, subVI2, params)
 
         @test round(date(VI1), Minute) == round(date(VI2), Minute) == DateTime(2018, 06, 02, 16, 48)
@@ -260,6 +591,30 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         @test width(VI2) == 0.0
         @test !isspurious(VI1) && !isspurious(VI2)
         @test !isoutlov(VI1) && isoutlov(VI2)
+
+        # Refinement: the close approach covers the whole LOV, so there are no
+        # candidate holes within the domain of the LOV and no probes
+        RTr = only(refinereturns(IM, lov, RTs, params))
+        @test closeapproaches(RTr) == closeapproaches(RT)
+        @test segments(RTr) == segments(RT)
+        @test all(H -> H.status == :negligible && iszero(H.nprobes), holes(RTr))
+        # With a tiny convergence tolerance, the candidate holes are probed
+        RTs2 = showersnreturns(CAs; ctol = 1E-12)
+        RT2 = only(RTs2)
+        @test any(H -> iscandidate(H, 1E-6, 100.0), holes(RT2))
+        RTr2 = only(refinereturns(IM, lov, RTs2, params; maxprobes = 2,
+                                  maxprobes_total = 3))
+        @test RTr2.ctol == RT2.ctol && RTr2.ltol == RT2.ltol
+        @test issorted(closeapproaches(RTr2), by = sigma)
+        @test length(closeapproaches(RTr2)) ≤ 4
+        @test any(H -> H.nprobes > 0, holes(RTr2))
+        @test all(H -> H.status in (:negligible, :linked, :broken, :unresolved),
+                  holes(RTr2))
+        # Without probes, the candidate holes are unresolved
+        RTr3 = only(refinereturns(IM, lov, RTs2, params; maxprobes_total = 0))
+        @test closeapproaches(RTr3) == closeapproaches(RT2)
+        @test any(H -> H.status == :unresolved, holes(RTr3))
+        @test all(H -> iszero(H.nprobes), holes(RTr3))
 
         @test semiwidth(VI1) == semiwidth(VI2) > 0
         @test stretching(VI1) == stretching(VI2) > 0
@@ -335,6 +690,10 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         @test TaylorSeries.order(lov) == lovorder
         @test lov(0.0) == orbit()
         @test constant_term(lov(0.0, (-σmax, σmax))) == orbit()
+        # The Taylor1S expansion of the LOV must reproduce the Taylor1 one exactly
+        @test lov(0.0, (-σmax, σmax)) == t1s.(lov(σmax * Taylor1(lovorder)))
+        @test lov(0.5, (0.0, 1.5), Val(3)) ==
+            [t1s(Taylor1(x.coeffs[1:3], 2)) for x in lov(0.5 + Taylor1(lovorder))]
         @test isa(string(lov), String)
 
         @test lov.domain == (-σmax, σmax)
@@ -384,13 +743,24 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
         # Close approaches
         nyears = 26 / yr
-        ctol = 0.01
+        ctol = 1.0
         CAs = closeapproaches(IM, VA, nyears, params; ctol)
         # Serial and multi-threaded close approaches must agree exactly
         @test params.threads
         Threads.threadpoolsize() == 1 && @warn "Running with a single thread; " *
             "both close approaches computations use serial code"
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
+        @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
+            NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
+        # Taylor1S (default) and nested Taylor1 close approaches must agree, up to the
+        # truncation of the ephemeris time polynomials in the nested Taylor1 path
+        VAN = VirtualAsteroid(epoch(VA), sigma(VA), VA.domain, t1.(initialcondition(VA)))
+        CAsN = closeapproaches(IM, VAN, nyears, params; ctol)
+        @test length(CAsN) == length(CAs)
+        @test all(nameof(CAsN[i].tp) == nameof(CAs[i].tp) for i in eachindex(CAs))
+        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).coeffs)
+                  for i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
+        @test all(<(1E-5), CADIFF)
         @test length(CAs) == 1
         CA = CAs[1]
 
@@ -398,7 +768,7 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         @test sigma(CA) == sigma(VA)
         @test semimajoraxis(CA) > 0
         @test TaylorSeries.order(CA) == TaylorSeries.order(VA) == vaorder
-        @test nominalstate(CA) == [CA.x[0], CA.y[0], CA.z[0]] == targetplane(CA, 0.0)
+        @test nominalstate(CA) == constant_term.([CA.x, CA.y, CA.z]) == targetplane(CA, 0.0)
         @test difft(CA, CA) == 0.0
         @test domain_radius(CA) == σmax
 
@@ -410,11 +780,11 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         a, b = convergence_domain(CA, ctol)
         @test a < -σmax && σmax < b
         @test isconvergent(CA, ctol)
-        @test targetplane(CA) == MTP{Taylor1{Float64}}
+        @test targetplane(CA) == MTP{NEOs.Taylor1S{vaorder + 1, Float64}}
         @test isa(string(CA), String)
 
         # Returns
-        RTs = showersnreturns(CAs)
+        RTs = showersnreturns(CAs; ctol)
         @test length(RTs) == 1
         RT = RTs[1]
 
@@ -432,23 +802,23 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
         @test 0.0 in RT
         @test TaylorSeries.order(RT) == TaylorSeries.order(CA)
-        @test nominaltime(RT, ctol) == timeofca(RT, 0.0, ctol) ≈ nominaltime(CA)
-        @test nominalstate(RT, ctol) == targetplane(RT, 0.0, ctol) ≈ nominalstate(CA)
-        @test convergence_domain(RT, ctol) == convergence_domain(CA, ctol)
-        @test isconvergent(RT, ctol)
+        @test timeofca(RT, 0.0) ≈ nominaltime(CA)
+        @test targetplane(RT, 0.0) ≈ nominalstate(CA)
+        @test only(segments(RT)).domain == convergence_domain(CA, ctol)
+        @test isconvergent(RT)
 
-        @test distance(CA, 0.0) ≈ distance(RT, 0.0, ctol) > 0
-        @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0, ctol)
-        @test concavity(CA, 0.0) ≈ concavity(RT, 0.0, ctol) > 0
+        @test distance(CA, 0.0) ≈ distance(RT, 0.0) > 0
+        @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0)
+        @test concavity(CA, 0.0) ≈ concavity(RT, 0.0) > 0
 
         # Virtual impactors
-        VIs = virtualimpactors(IM, lov, RTs, params; ctol)
+        VIs = virtualimpactors(IM, lov, RTs, params)
         @test isempty(VIs)
 
         σ = 0.0
         domain1, domain2 = (-σmax, σmax), (0.0, 0.0)
-        subVI1 = VirtualImpactor(RT, σ, 0.0, domain1, ctol)
-        subVI2 = VirtualImpactor(RT, σ, 0.0, domain2, ctol)
+        subVI1 = VirtualImpactor(RT, σ, 0.0, domain1)
+        subVI2 = VirtualImpactor(RT, σ, 0.0, domain2)
         VI1 = verifyvirtualimpactor(IM, lov, subVI1, params)
         VI2 = verifyvirtualimpactor(IM, lov, subVI2, params)
 
@@ -457,11 +827,14 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         @test impact_probability(VI1) > impact_probability(VI2) == 0.0
         @test width(VI1) == 2σmax
         @test width(VI2) == 0.0
-        @test !isspurious(VI1) && isspurious(VI2)
+        # The LOV orbit at σ = 0 does not impact, so the 1D impact probability of
+        # `subVI1` cannot be verified
+        @test VI1 == subVI1
+        @test isspurious(VI1) && isspurious(VI2)
         @test !isoutlov(VI1) && isoutlov(VI2)
 
-        @test semiwidth(VI1) > 0 && isnan(semiwidth(VI2))
-        @test stretching(VI1) > 0 && isnan(stretching(VI2))
+        @test isnan(semiwidth(VI1)) && isnan(semiwidth(VI2))
+        @test isnan(stretching(VI1)) && isnan(stretching(VI2))
         @test semimajoraxis(VI1) ≈ semimajoraxis(VI2) > 0
         @test !ishyperbolic(VI1) && !ishyperbolic(VI2)
 
@@ -473,11 +846,11 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         VIs = [VI1, VI2]
         impactor_table(VIs)
         @test isa(summary(VIs), String)
-        @test sprint(show, VI1) == "VI t: 2024-10-28 23:41 σ: +0.0000 ip: 1.00E+00"
+        @test sprint(show, VI1) == "[Spurious] VI t: 2024-10-28 23:41 σ: +0.0000 ip: 1.00E+00"
         @test sprint(show, VI2) == "[Spurious] VI t: 2024-10-28 23:41 σ: +0.0000 ip: 0.00E+00"
         @test sprint(show, MIME("text/plain"), VI1) == """
         VirtualImpactor{Float64}
-            Spurious:            false
+            Spurious:            true
             Date:                2024-10-28 23:41
             Sigma:               +0.0000
             Impact probability:  1.00E+00\

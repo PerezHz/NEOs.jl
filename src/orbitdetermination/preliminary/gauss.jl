@@ -169,6 +169,7 @@ function gaussmethod(od::OpticalODProblem{D, T, O}, params::Parameters{T}) where
     # Unpack
     @unpack gaussorder, safegauss, gaussntrip, eph_su = params
     @unpack dynamics, optical, tracklets = od
+    Ndof = dof(od)
     variables = collect(1:6)
     dq = [arcsec2rad(1) * TaylorN(i, order = gaussorder) for i in 1:6]
     # Find the triplets with the smallest gaussmetric
@@ -192,7 +193,7 @@ function gaussmethod(od::OpticalODProblem{D, T, O}, params::Parameters{T}) where
             # Epoch (corrected for light-time)
             jd0 = _jd0_ - cte(ρ[2, i]) / c_au_per_day
             # Jet transport initial condition
-            q0 = r_vec[:, 2, i] + eph_su(jd0 - JD_J2000)
+            q0 = initialcondition(r_vec[:, 2, i] + eph_su(jd0 - JD_J2000), variables, Ndof, params)
             # Propagation and residuals
             bwd, fwd, res = propres(od, q0, jd0, params)
             isempty(res) && continue

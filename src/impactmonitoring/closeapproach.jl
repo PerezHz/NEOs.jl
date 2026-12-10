@@ -27,7 +27,7 @@ close approach with respect to a planet.
 end
 
 # Abbreviations
-const CloseApproachT1{T} = CloseApproach{T, Taylor1{T}}
+const CloseApproachT1{T} = CloseApproach{T, U} where {U <: TaylorLOV1{T}}
 
 # Outer constructors
 function CloseApproach(σ::T, domain::NTuple{2, T}, t::U, a::U, x::U, y::U, z::U,
@@ -57,15 +57,28 @@ nominalstate(x::CloseApproach) = [cte(x.x), cte(x.y), cte(x.z)]
 
 difft(x::CloseApproach, y::CloseApproach) = abs(nominaltime(x) - nominaltime(y))
 
-TaylorSeries.order(x::CloseApproach{T, U}) where {T, U <: AbstractSeries} =
+TaylorSeries.order(x::CloseApproach{T, U}) where {T, U <: TaylorLOV} =
     TaylorSeries.order(x.t)
 
 domain_radius(x::CloseApproach) = max(ubound(x) - sigma(x), sigma(x) - lbound(x))
 
-convergence_radius(x::NumberNotSeries, ctol::Real) = ctol / zero(x)
+convergence_radius(x::Number, ctol::Real) = ctol / zero(x)
 
-convergence_radius(x::AbstractSeries, ctol::Real) =
-    (ctol / norm(x[end], Inf))^(1 / TaylorSeries.order(x))
+# Coefficient of degree `k`; a `HomogeneousPolynomial` for `TaylorN`, which has
+# no `getcoeff(::TaylorN, ::Int)` method
+_coeff(x::AbstractSeries, k::Int) = x[k]
+_coeff(x::Taylor1S, k::Int) = getcoeff(x, k)
+
+# Radius at which the term of degree `k` of `x` reaches `ctol`
+_coeffradius(x::TaylorLOV, k::Int, ctol::Real) = (ctol / norm(_coeff(x, k), Inf))^(1 / k)
+
+# The convergence radius is estimated from the last two coefficients, as in the
+# step size control of TaylorIntegration
+function convergence_radius(x::TaylorLOV, ctol::Real)
+    n = TaylorSeries.order(x)
+    r = _coeffradius(x, n, ctol)
+    return n > 1 ? min(r, _coeffradius(x, n - 1, ctol)) : r
+end
 
 function convergence_radius(x::CloseApproach, ctol::Real)
     return min(
@@ -79,6 +92,11 @@ function convergence_domain(x::CloseApproach, ctol::Real)
     d = domain_radius(x)
     r = convergence_radius(x, ctol)
     return (sigma(x) - r*d, sigma(x) + r*d)
+end
+
+# Convergence domain of `x` clipped to `domain`, e.g. the domain of the LOV
+function trusted_domain(x::CloseApproach, ctol::Real, domain::NTuple{2, <:Real})
+    return intersection(convergence_domain(x, ctol), domain)
 end
 
 isconvergent(x, ctol::Real) = convergence_radius(x, ctol) > 1
@@ -105,47 +123,63 @@ function distance(x::CloseApproachT1, σ::Real)
     return hypot(x.x(dσ), x.y(dσ)) - x.z(dσ)
 end
 
-function radialvelocity(x::CloseApproachT1, σ::Real)
-    dσ = deltasigma(x, σ)
-    n = TaylorSeries.order(x)
-    ξ, ζ, b = x.x[end], x.y[end], x.z[end]
-    dξ, dζ, db = zero(ξ), zero(ζ), zero(b)
+# Value and first two derivatives of the polynomial `p` at `dx` (Horner's rule)
+function _horner2(p, dx::Number)
+    n = TaylorSeries.order(p)
+    v = getcoeff(p, n) + zero(dx)
+    d1, d2 = zero(v), zero(v)
     for i in n-1:-1:0
-        dξ = ξ + dσ * dξ
-        dζ = ζ + dσ * dζ
-        db = b + dσ * db
-        ξ = x.x[i] + dσ * ξ
-        ζ = x.y[i] + dσ * ζ
-        b = x.z[i] + dσ * b
+        d2 = d2 * dx + 2d1
+        d1 = d1 * dx + v
+        v = v * dx + getcoeff(p, i)
     end
-    r = hypot(ξ, ζ)
-    rv = ξ*dξ + ζ*dζ
-    return (rv/r - db) / domain_radius(x)
+    return v, d1, d2
 end
 
-function concavity(x::CloseApproachT1, σ::Real)
-    dσ = deltasigma(x, σ)
-    n = TaylorSeries.order(x)
-    ξ = x.x[end-1] + dσ * x.x[end]
-    ζ = x.y[end-1] + dσ * x.y[end]
-    b = x.z[end-1] + dσ * x.z[end]
-    dξ, dζ, db = x.x[end], x.y[end], x.z[end]
-    d2ξ, d2ζ, d2b = zero(ξ), zero(ζ), zero(b)
-    for i in n-2:-1:0
-        d2ξ = 2dξ + dσ * d2ξ
-        d2ζ = 2dζ + dσ * d2ζ
-        d2b = 2db + dσ * d2b
-        dξ = ξ + dσ * dξ
-        dζ = ζ + dσ * dζ
-        db = b + dσ * db
-        ξ = x.x[i] + dσ * ξ
-        ζ = x.y[i] + dσ * ζ
-        b = x.z[i] + dσ * b
-    end
+# Value and first two derivatives, with respect to the LOV index, of the target plane
+# coordinates (`x`, `y`), impact cross section (`z`) and time (`t`) of `x` at `σ`
+function tpderivatives(x::CloseApproachT1, σ::Real)
+    d, dσ = domain_radius(x), deltasigma(x, σ)
+    f = p -> (v = _horner2(p, dσ); (v[1], v[2] / d, v[3] / d^2))
+    return (x = f(x.x), y = f(x.y), z = f(x.z), t = f(x.t))
+end
+
+# Value and first two derivatives of `distance(x, σ)` with respect to the LOV index
+function distancederivatives(x::CloseApproachT1, σ::Real)
+    D = tpderivatives(x, σ)
+    (ξ, dξ, d2ξ), (ζ, dζ, d2ζ), (b, db, d2b) = D.x, D.y, D.z
     r = hypot(ξ, ζ)
-    rv = ξ*dξ + ζ*dζ
-    ra = ξ*d2ξ + dξ^2 + ζ*d2ζ + dζ^2
-    return ( ra / r - rv^2 / r^3 - d2b) / domain_radius(x)^2
+    rv = ξ * dξ + ζ * dζ
+    ra = ξ * d2ξ + dξ^2 + ζ * d2ζ + dζ^2
+    return r - b, rv / r - db, ra / r - rv^2 / r^3 - d2b
+end
+
+radialvelocity(x::CloseApproachT1, σ::Real) = distancederivatives(x, σ)[2]
+
+concavity(x::CloseApproachT1, σ::Real) = distancederivatives(x, σ)[3]
+
+"""
+    linkstatus(x, y, ctol, ltol)
+
+Classify the link between two close approaches `x` and `y`, with `sigma(x) < sigma(y)`,
+given a convergence tolerance `ctol` and a link tolerance `ltol` [planet radii]:
+- `:linked`: the convergence domains overlap and, at the endpoints and midpoint of
+    the overlap (restricted to `[sigma(x), sigma(y)]`), the target plane coordinates
+    and impact cross sections differ by at most `ltol`.
+- `:mismatch`: the convergence domains overlap, but the above condition fails or the
+    target planes are of different type.
+- `:gap`: the convergence domains do not overlap.
+"""
+function linkstatus(x::CloseApproachT1, y::CloseApproachT1, ctol::Real, ltol::Real)
+    @assert sigma(x) < sigma(y) "`x` must precede `y` on the line of variations"
+    dx, dy = convergence_domain(x, ctol), convergence_domain(y, ctol)
+    dx[2] < dy[1] && return :gap
+    targetplane(x) == targetplane(y) || return :mismatch
+    a, b = intersection(intersection(dx, dy), (sigma(x), sigma(y)))
+    for σ in (a, (a + b) / 2, b)
+        maximum(abs, targetplane(x, σ) - targetplane(y, σ)) > ltol && return :mismatch
+    end
+    return :linked
 end
 
 # Root-finding function for `closeapproaches`
@@ -242,13 +276,28 @@ list of parameters see the `Propagation` section of  [`Parameters`](@ref).
 - `nrabstol::Real`: allowed tolerance for the Newton-Raphson process
     (default: `eps()`).
 - `buffer::Union{Nothing, CloseApproachesBuffer}`: pre-allocated memory
-    (default: `nothing`).
+    (default: `nothing`). The number type of `buffer` must be the number type
+    `U` of `VA`, e.g. `Taylor1S{N, T}`, `Taylor1{T}` or `TaylorN{T}`; `VA` is
+    then propagated with `Taylor1{U}` series.
 """
 function closeapproaches(
         IM::AbstractIMProblem{D, T}, VA::VirtualAsteroid{T, U},
         nyears::T, params::Parameters{T}; R_TP::T = 0.2,
         ctol::T = T(Inf), newtoniter::Int = 25, nrabstol::T = eps(T),
         buffer::Union{Nothing, CloseApproachesBuffer{T, U}} = nothing
+    ) where {D, T <: Real, U <: Number}
+    # Close approaches buffer
+    if isnothing(buffer)
+        buffer = CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
+    end
+    return _closeapproaches(IM, VA, nyears, params, buffer; R_TP, ctol,
+                            newtoniter, nrabstol)
+end
+
+function _closeapproaches(
+        IM::AbstractIMProblem{D, T}, VA::VirtualAsteroid{T, U},
+        nyears::T, params::Parameters{T}, buffer::CloseApproachesBuffer{T, U};
+        R_TP::T, ctol::T, newtoniter::Int, nrabstol::T
     ) where {D, T <: Real, U <: Number}
     # Unpack problem and parameters
     @unpack target = IM
@@ -258,13 +307,9 @@ function closeapproaches(
     R_P = radius(target)
     # Dynamical model
     dynamics = dynamicalmodel(IM)
-    # Initial conditions
+    # Initial conditions (full state vector)
     t0, tmax = zero(T), nyears * yr
-    q0 = initialcondition(VA)
-    # Close approaches buffer
-    if isnothing(buffer)
-        buffer = CloseApproachesBuffer(IM, q0, nyears, params)
-    end
+    q0 = initialcondition(IM, initialcondition(VA), params)
     @unpack prop, root = buffer
     # Unpack propagation buffer
     @unpack cache, dparams = prop
@@ -318,8 +363,8 @@ function closeapproaches(
                        timerange; exiting.")
                 break
             end
-            # Asteroid's planetocentric state vector
-            xap = xold(dt_nr) - target(t_CA)
+            # Asteroid's planetocentric state vector (cartesian components only)
+            xap = [xold[i](dt_nr) for i in 1:6] - target(t_CA)
             # Planetocentric keplerian elements
             kep = KeplerianElements{T, U}(
                 gm(target),
@@ -333,7 +378,8 @@ function closeapproaches(
             # Asteroid's planetocentric state vector
             xap = kep(t_CA + MJD2000)
             # Asteroid's planetocentric semimajor axis
-            a = semimajoraxis(xap..., gm(target), zero(T))
+            a = semimajoraxis(xap[1], xap[2], xap[3], xap[4], xap[5], xap[6],
+                              gm(target), zero(T))
             if a < 0
                 # Planet's heliocentric state vector
                 xps = target(t_CA) - eph_su(t_CA)
@@ -358,10 +404,11 @@ function closeapproaches(
                        timerange; exiting.")
                 break
             end
-            # Asteroid's planetocentric state vector
-            xap = xold(dt_nr) - target(t_CA)
+            # Asteroid's planetocentric state vector (cartesian components only)
+            xap = [xold[i](dt_nr) for i in 1:6] - target(t_CA)
             # Asteroid's planetocentric semimajor axis
-            a = semimajoraxis(xap..., gm(target), zero(T))
+            a = semimajoraxis(xap[1], xap[2], xap[3], xap[4], xap[5], xap[6],
+                              gm(target), zero(T))
             if a < 0
                 # Planet's heliocentric state vector
                 xps = target(t_CA) - eph_su(t_CA)

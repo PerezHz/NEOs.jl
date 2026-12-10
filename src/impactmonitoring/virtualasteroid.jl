@@ -8,7 +8,9 @@ A segment of the line of variations (LOV).
 - `epoch::T`: reference epoch [days since J2000 TDB].
 - `σ::T`: LOV index.
 - `domain::NTuple{2, T}`: segment of the line of variations.
-- `q0::Vector{U}`: barycentric initial condition [au, au/day].
+- `q0::Vector{U}`: barycentric initial condition [au, au/day]; either the fitted
+    parameters of the orbit (as returned by the line of variations) or the full state
+    vector propagated by the dynamical model.
 """
 struct VirtualAsteroid{T, U <: Number} <: AbstractLineOfVariations{T}
     epoch::T
@@ -19,9 +21,6 @@ end
 
 numtypes(::VirtualAsteroid{T, U}) where {T, U} = T, U
 
-# This function assumes that order ≤ TaylorSeries.order(x)
-reduceorder(x::Taylor1, order::Int) = Taylor1(x[0:order], order)
-
 # Outer constructors
 VirtualAsteroid(epoch::T, σ::T, domain::NTuple{2, T}, q0::Vector{U}) where {T, U} =
     VirtualAsteroid{T, U}(epoch, σ, domain, q0)
@@ -29,8 +28,12 @@ VirtualAsteroid(epoch::T, σ::T, domain::NTuple{2, T}, q0::Vector{U}) where {T, 
 function VirtualAsteroid(lov::LineOfVariations, σ::Real,
                          domain::NTuple{2, <:Real}, vaorder::Int)
     @assert 0 ≤ vaorder ≤ TaylorSeries.order(lov)
-    return VirtualAsteroid(epoch(lov), σ, domain, reduceorder.(lov(σ, domain), vaorder))
+    return VirtualAsteroid(lov, σ, domain, Val(vaorder + 1))
 end
+
+# The initial condition is a vector of Taylor1S{N, T} polynomials of degree N - 1
+VirtualAsteroid(lov::LineOfVariations, σ::Real, domain::NTuple{2, <:Real}, ::Val{N}) where
+    {N} = VirtualAsteroid(epoch(lov), σ, domain, lov(σ, domain, Val(N)))
 
 # Print method for VirtualAsteroid
 function show(io::IO, x::VirtualAsteroid)
@@ -46,13 +49,13 @@ nominaltime(x::VirtualAsteroid) = x.epoch
 sigma(x::VirtualAsteroid) = x.σ
 initialcondition(x::VirtualAsteroid) = x.q0
 
-TaylorSeries.order(x::VirtualAsteroid{T, U}) where {T, U <: AbstractSeries} =
+TaylorSeries.order(x::VirtualAsteroid{T, U}) where {T, U <: TaylorLOV} =
     TaylorSeries.order(first(x.q0))
 
 """
     virtualasteroids(lov, method [, vaorder]; kwargs...)
 
-Divide the line of variations `lov` into a vector of `Taylor1` virtual
+Divide the line of variations `lov` into a vector of `Taylor1S` virtual
 asteroids using a given sampling `method` and truncating the polynomials
 to degree `vaorder` (default: `TaylorSeries.order(lov)`). Each of the following
 available methods have their own keyword arguments:

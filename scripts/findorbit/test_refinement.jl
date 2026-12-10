@@ -34,7 +34,7 @@ const params = Parameters(outrej=true, χ2_rec=8.21, χ2_rej=9.21, fudge=100.0, 
 const overrides = Dict{String,Float64}()
 
 testresidual(rms, outlier=false) =
-    NEOs.OpticalResidual{Float64,Float64}(rms, rms, 1.0, 1.0, 0.0, 0.0, 0.0, outlier)
+    NEOs.OpticalResidual{Float64,Float64}(rms, rms, weightmatrix(radeccovariance(1.0,1.0)), 0.0, 0.0, outlier)
 
 function testorbit(n, rms; dynamics=gravityonly!, covariance=Matrix{Float64}(I,6,6),
                    excluded=[1], optical=observations[1:n])
@@ -43,7 +43,7 @@ function testorbit(n, rms; dynamics=gravityonly!, covariance=Matrix{Float64}(I,6
     propagation = NEOs.TaylorSolution([0.0,1.0], polynomials)
     fit = NEOs.LeastSquaresFit(true, zeros(6), covariance, NEOs.Newton{Float64})
     return LeastSquaresOrbit(dynamics, collect(1:6), optical, reduce_tracklets(optical),
-        nothing, propagation, propagation,
+        nothing, CustomWeights(UniformWeights(optical)), propagation, propagation,
         [testresidual(rms,i in excluded) for i in 1:n], nothing, fit,
         reshape(q0,6,1), [rms])
 end
@@ -139,20 +139,23 @@ end
 
         NEOs.set_od_order(Float64, 1, 6)
         x = NEOs.TaylorSeries.variables(Float64, 1)
-        r = NEOs.OpticalResidual{Float64,eltype(x)}(5+x[1], x[2], 1.0, 1.0, 0.0, 0.0, 0.5)
+        W = weightmatrix(radeccovariance(1.0,1.0,0.5))
+        r = NEOs.OpticalResidual{Float64,eltype(x)}(5+x[1], x[2], W, 0.0, 0.0)
         x0 = zeros(6)
         @test predictionchi2(r, x0, zeros(6,6)) ≈ 25/(1-0.5^2)
         @test predictionchi2(r, x0, 4.0 * Matrix(I,6,6)) ≈ 25/(5-0.5^2/5)
         @test isnan(predictionchi2(r, x0, fill(NaN,6,6)))
+        held = setoutlier(r(x0), true)
+        @test residualchi(held)^2 ≈ predictionchi2(r, x0, zeros(6,6))
     end
 
     @testset "Tracklet RMS is unweighted and includes outliers" begin
         rejected_tracklet = testorbit(4, 2.5; excluded=collect(1:4))
         @test trackletrms(collect(1:4), rejected_tracklet) == 2.5
         rejected_tracklet.ores[1] = NEOs.OpticalResidual{Float64,Float64}(
-            6.0, -8.0, 2.0, 4.0, 0.0, 0.0, 0.0, false)
+            3.0, -2.0, weightmatrix(radeccovariance(0.5,0.25)), 0.0, 0.0, false)
         rejected_tracklet.ores[2] = NEOs.OpticalResidual{Float64,Float64}(
-            -5.0, 12.0, 5.0, 3.0, 0.0, 0.0, 0.0, true)
+            -1.0, 4.0, weightmatrix(radeccovariance(0.2,1/3)), 0.0, 0.0, true)
         @test trackletrms([1,2], rejected_tracklet) ≈ sqrt(7.5)
         @test trackletrms([2], rejected_tracklet) ≈ sqrt(8.5)
         @test isnan(trackletrms(Int[], rejected_tracklet))
@@ -172,7 +175,7 @@ end
         precise = testorbit(8,0.2;excluded=Int[])
         for i in 1:4
             precise.ores[i] = NEOs.OpticalResidual{Float64,Float64}(
-                2.5,2.5,12.5,12.5,0.0,0.0,0.0,false)
+                0.2,0.2,weightmatrix(radeccovariance(0.08,0.08)),0.0,0.0,false)
         end
         @test istrackletregression(reference,precise;full_arc=true)
         @test istrackletregression(testorbit(4,-2.0;excluded=Int[]),
@@ -199,20 +202,20 @@ end
         reference = testorbit(1,0.061;excluded=Int[])
         shifted = testorbit(8,0.01;excluded=Int[])
         shifted.ores[1] = NEOs.OpticalResidual{Float64,Float64}(
-            1.25,1.32,5.0,5.0,0.0,0.0,0.0,false)
+            0.25,0.264,weightmatrix(radeccovariance(0.2,0.2)),0.0,0.0,false)
         @test istrackletregression(reference,shifted)
         @test !istrackletregression(reference,shifted;full_arc=true)
         # Use the configured rejection threshold, not a separate fixed limit.
         @test istrackletregression(reference,shifted;full_arc=true,χ2_rej=2.0)
         precise = testorbit(8,0.01;excluded=Int[])
         precise.ores[1] = NEOs.OpticalResidual{Float64,Float64}(
-            2.5,2.64,10.0,10.0,0.0,0.0,0.0,false)
+            0.25,0.264,weightmatrix(radeccovariance(0.1,0.1)),0.0,0.0,false)
         @test istrackletregression(reference,precise;full_arc=true)
         # The original RMS cap and residual-change check still apply.
         @test istrackletregression(reference,testorbit(8,0.4;excluded=Int[]);full_arc=true)
         @test istrackletregression(testorbit(1,-0.2;excluded=Int[]),shifted;full_arc=true)
         dropped = testorbit(8,0.01;excluded=[1])
-        dropped.ores[1] = withoutlier(shifted.ores[1],true)
+        dropped.ores[1] = setoutlier(shifted.ores[1],true)
         @test istrackletregression(reference,dropped;full_arc=true)
         @test istrackletregression(reference,testorbit(8,NaN;excluded=Int[]);full_arc=true)
         # Two measurements on the same night remain a multi-observation tracklet,

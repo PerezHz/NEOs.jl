@@ -93,9 +93,12 @@ function meandate(x::AbstractOrbit)
     w = Vector{T}(undef, noptical(x))
     for (i, (obs, res)) in enumerate(zip(optical(x), x.ores))
         δ = dec(obs)
-        σα, σδ = 1 / wra(res), 1 / wdec(res)
+        # Note: 1 / (Γ[1, 1] cos(δ)² + Γ[2, 2]) = det(W) / (W[2, 2] cos(δ)² + W[1, 1]),
+        # with Γ = W⁻¹; observations with a degenerate weight matrix are ignored
+        W = weight(res)
+        detW = W[1, 1] * W[2, 2] - W[1, 2]^2
         t[i] = datetime2julian(obs) - PE.J2000
-        w[i] = 1 / (σα^2 * cos(δ)^2 + σδ^2)
+        w[i] = detW > 0 ? detW / (W[2, 2] * cos(δ)^2 + W[1, 1]) : zero(T)
     end
     tmean = mean(t, weights(w))
     return julian2datetime(tmean + PE.J2000)
@@ -133,21 +136,29 @@ function fittedvariables(Ndof::Int, params::Parameters)
 end
 
 # Initial condition and jet transport perturbation
+
+# Expand a vector `q00` of fitted `variables` into a full state vector of length `Ndof`;
+# the entries that are not fitted (i.e. not in `variables`) are the nongravitational
+# coefficients set by the user in `params.marsden_coeffs`
 function initialcondition(q00::AbstractVector, variables::AbstractVector{Int},
                           Ndof::Int, params::Parameters)
+    @assert !isempty(q00) "Initial condition `q00` must be non empty"
     @unpack marsden_coeffs = params
     if length(q00) == Ndof
         return q00
     elseif length(q00) < Ndof
-        q0 = zeros(eltype(q00), Ndof)
+        @assert length(q00) == length(variables) "The length of the initial condition \
+            `q00` must match the number of fitted `variables`"
+        q0 = [zero(q00[1]) for _ in 1:Ndof]
         q0[variables] .= q00
         for i in 7:min(9, Ndof)
-            q0[i] = iszero(q0[i]) ? marsden_coeffs[i-6] : q0[i]
+            i in variables && continue
+            q0[i] = marsden_coeffs[i-6] * one(q0[i])
         end
         return q0
     else
         throw(ArgumentError("The number of degrees of freedom `Ndof` cannot be smaller \
-            than the length of the preliminary initial condition `q00`"))
+            than the length of the initial condition `q00`"))
     end
 end
 
@@ -173,8 +184,8 @@ end
     jtperturbation(orbit, variables, Ndof, order, params)
 
 Construct jet transport perturbations for the state coordinates in `variables`.
-The entries of `sigmas` follow the full state order, including coordinates that
-are not fitted. Missing or NaN entries use `1E-8` for Cartesian coordinates and
+The entries of `sigmas` follow the order of the fitted `variables`.
+Missing or NaN entries use `1E-8` for Cartesian coordinates and
 `params.marsden_scalings` for nongravitational coefficients.
 
 For an `orbit`, match its fitted uncertainties to the corresponding state
@@ -189,8 +200,8 @@ function jtperturbation(sigmas::AbstractVector, variables::AbstractVector{Int},
     for i in eachindex(dq)
         !(i in variables) && continue
         scaling = 1 ≤ i ≤ 6 ? 1E-8 : marsden_scalings[i-6]
-        if i ≤ length(sigmas) && !isnan(sigmas[i])
-            scaling = sigmas[i]
+        if k ≤ length(sigmas) && !isnan(sigmas[k])
+            scaling = sigmas[k]
         end
         dq[i] = scaling * vars[k]
         k += 1
@@ -198,15 +209,18 @@ function jtperturbation(sigmas::AbstractVector, variables::AbstractVector{Int},
     return dq
 end
 
-function jtperturbation(orbit::AbstractOrbit, idxs::AbstractVector{Int}, Ndof::Int,
+# The uncertainties of `orbit` are rearranged to match `variables`, which may differ
+# from the variables fitted in `orbit` (e.g. when adding a nongravitational parameter)
+function jtperturbation(orbit::AbstractOrbit, variables::AbstractVector{Int}, Ndof::Int,
                         order::Int, params::Parameters)
-    ss = sigmas(orbit)
-    scalings = fill(NaN * one(eltype(ss)), Ndof)
-    # Covariance entries follow fitted variables, which can omit A2, A1 or A3.
-    for (i, k) in enumerate(variables(orbit))
-        k <= Ndof && (scalings[k] = ss[i])
+    σs = sigmas(orbit)
+    σv = fill(convert(eltype(σs), NaN), length(variables))
+    for (k, i) in enumerate(variables)
+        j = findfirst(==(i), orbit.variables)
+        (isnothing(j) || j > length(σs)) && continue
+        σv[k] = σs[j]
     end
-    return jtperturbation(scalings, idxs, Ndof, order, params)
+    return jtperturbation(σv, variables, Ndof, order, params)
 end
 
 function jtinitialcondition(od::ODProblem, orbit::AbstractOrbit, jd0::Real,
@@ -242,8 +256,8 @@ function init_optical_residuals(::Type{V}, orbit::AbstractOrbit{D, T, U}) where 
     # Initialize vector of optical residuals
     res = Vector{OpticalResidual{T, V}}(undef, noptical(orbit))
     for (i, r) in enumerate(orbit.ores)
-        res[i] = OpticalResidual{T, V}(zero(V), zero(V), wra(r), wdec(r), dra(r),
-                                       ddec(r), corr(r), isoutlier(r))
+        res[i] = OpticalResidual{T, V}(zero(V), zero(V), weight(r), dra(r), ddec(r),
+                                       isoutlier(r))
     end
     return res
 end
@@ -286,7 +300,7 @@ function opticalrms(x::AbstractOrbit)
     N = 0
     for res in x.ores
         isoutlier(res) && continue
-        S += (ra(res) / wra(res))^2 + (dec(res) / wdec(res))^2
+        S += ra(res)^2 + dec(res)^2
         N += 2
     end
     return iszero(N) ? NaN * one(S) : sqrt(S / N)

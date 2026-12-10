@@ -254,13 +254,12 @@ function fetch_neocp_orbits(desig::AbstractString, write_output::Bool)
     end
 end
 
-function fetch_neodys_weights(desig::AbstractString)
+function fetch_neodys_covariances(desig::AbstractString)
     url = "https://newton.spacedys.com/neodys/NEOScan/scan_neocp/$desig/$desig.rwo"
     resp = HTTP.get(url)
     text = String(resp.body)
     optical = parse_optical_rwo(text)
-    σs = rms.(optical)
-    return @. tuple(1 / first(σs), 1 / last(σs))
+    return [radeccovariance(rms(obs)...) for obs in optical]
 end
 
 @everywhere function radec_next_day(day_after_epoch::DateTime,
@@ -553,7 +552,12 @@ function main(dict::AbstractDict = Dict(); write_output::Bool = true)
 
     # Orbit determination problem
     od = ODProblem(newtonian!, optical)
-    local_input || (od.weights.weights .= fetch_neodys_weights(desig))
+    if !local_input
+        Γs = fetch_neodys_covariances(desig)
+        length(Γs) == noptical(od) || error("Number of NEODyS uncertainties does not match the observations")
+        covariances(od) .= Γs
+        outliers(od) .|= .!NEOs.isposdefcov.(Γs)
+    end
     # Parameters
     params = Parameters(
         maxsteps = 1_000, order = 15, abstol = 1E-12, parse_eqs = true,
