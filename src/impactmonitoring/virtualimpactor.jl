@@ -8,10 +8,14 @@ A segment of the line of variations that impacts the Earth.
 - `t::T`: time of impact [days since J2000 TDB].
 - `σ::T`: LOV index.
 - `σimp::T`: off-LOV index.
-- `ip::T`: impact probability.
+- `ip::T`: impact probability; if `status == :negligible`, the estimate or bound used
+    to discard the virtual impactor.
 - `a::T`: planetocentric semimajor axis [au].
 - `domain::NTuple{2, T}`: segment of the line of variations.
 - `covariance::Matrix{T}`: target plane covariance matrix.
+- `q0::Vector{T}`: fitted parameters of an impacting orbit (empty if none was found).
+- `status::Symbol`: either `:candidate` (not processed yet), `:verified`, `:negligible`,
+    `:spurious` or `:unresolved`; see [`virtualimpactors`](@ref).
 """
 @auto_hash_equals struct VirtualImpactor{T} <: AbstractVirtualImpactor{T}
     t::T
@@ -21,13 +25,20 @@ A segment of the line of variations that impacts the Earth.
     a::T
     domain::NTuple{2, T}
     covariance::Matrix{T}
+    q0::Vector{T}
+    status::Symbol
 end
 
-# Outer constructorss
+# Outer constructors
 VirtualImpactor(
     t::T, σ::T, σimp::T, ip::T, a::T, domain::NTuple{2, T},
-    Γ_tp::Matrix{T} = Matrix{T}(undef, 0, 0)
-) where {T <: Real} = VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp)
+    Γ_tp::Matrix{T} = Matrix{T}(undef, 0, 0), q0::Vector{T} = T[],
+    status::Symbol = :candidate
+) where {T <: Real} = VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp, q0, status)
+
+# Copy of `x` with another status
+VirtualImpactor(x::VirtualImpactor{T}, status::Symbol) where {T <: Real} =
+    VirtualImpactor{T}(x.t, x.σ, x.σimp, x.ip, x.a, x.domain, x.covariance, x.q0, status)
 
 function VirtualImpactor(
         RT::ReturnT1{T}, S::Segment{T}, σ::T,
@@ -51,6 +62,7 @@ nominaltime(x::VirtualImpactor) = x.t
 semimajoraxis(x::VirtualImpactor) = x.a
 covariance(x::VirtualImpactor) = x.covariance
 impact_probability(x::VirtualImpactor) = x.ip
+initialcondition(x::VirtualImpactor) = x.q0
 
 date(x::VirtualImpactor) = days2dtutc(nominaltime(x))
 
@@ -61,33 +73,55 @@ width(x::VirtualImpactor) = width(x.domain)
 isoutlov(x::VirtualImpactor) = iszero(width(x))
 ishyperbolic(x::VirtualImpactor) = semimajoraxis(x) < 0
 
-# A spurious virtual impactor is one that was detected
-# but could not be verified
-isspurious(x::VirtualImpactor) = isempty(covariance(x))
+isverified(x::VirtualImpactor) = x.status == :verified
+isnegligible(x::VirtualImpactor) = x.status == :negligible
+isspurious(x::VirtualImpactor) = x.status == :spurious
+isunresolved(x::VirtualImpactor) = x.status == :unresolved
 
 semiwidth(x::VirtualImpactor{T}) where {T <: Real} =
-    isspurious(x) ? T(NaN) : sqrt(first(eigvals(covariance(x))))
+    isempty(covariance(x)) ? T(NaN) : sqrt(first(eigvals(covariance(x))))
 
 stretching(x::VirtualImpactor{T}) where {T <: Real} =
-    isspurious(x) ? T(NaN) : sqrt(last(eigvals(covariance(x))))
+    isempty(covariance(x)) ? T(NaN) : sqrt(last(eigvals(covariance(x))))
 
-# Impactor table
+"""
+    unverifiedprobability(VIs; status = (:negligible, :unresolved))
+
+Return the sum of the impact probabilities of the virtual impactors `VIs` whose
+status is in `status`.
+"""
+unverifiedprobability(VIs::AbstractVector{VirtualImpactor{T}};
+                      status = (:negligible, :unresolved)) where {T <: Real} =
+    sum(impact_probability(VI) for VI in VIs if VI.status in status; init = zero(T))
+
+# Impactor table: columns are separated by two spaces and the last one fits the longest
+# status (`negligible` and `unresolved`)
+const IMPACTOR_TABLE_HEADERS = ("Date (UTC)", "Sigma", "Sigimp", "Semi-width [RE]",
+                                "Stretching [RE]", "IP", "Status")
+const IMPACTOR_TABLE_WIDTHS = (18, 9, 9, 17, 17, 10, 10)
+
+# Row of the impactor table; the last column is not padded
+_tablerow(x::NTuple{7, String}) =
+    string(join(rpad.(x[1:6], IMPACTOR_TABLE_WIDTHS[1:6])), x[7])
+
 function summary(VIs::AbstractVector{VirtualImpactor{T}}) where {T <: Real}
     s1 = string(
         "Impactor table{$T}\n",
-        repeat('-', 90), "\n",
-        "Date (UTC)          Sigma      Sigimp     Semi-width [RE]    Stretching [RE]    IP       S\n",
+        repeat('-', sum(IMPACTOR_TABLE_WIDTHS)), "\n",
+        _tablerow(IMPACTOR_TABLE_HEADERS), "\n",
     )
     s2 = Vector{String}(undef, length(VIs))
     for (i, VI) in enumerate(VIs)
-        t = rpad(Dates.format(date(VI), "yyyy-mm-dd HH:MM"), 20)
-        σ = rpad(@sprintf("%+.4f", sigma(VI)), 11)
-        σimp = rpad(@sprintf("%+.4f", sigmaimp(VI)), 11)
-        w = rpad(@sprintf("%.3f", semiwidth(VI)), 19)
-        Λ = rpad(@sprintf("%.2E", stretching(VI)), 19)
-        ip = rpad(@sprintf("%.2E", VI.ip), 9)
-        f = isspurious(VI) ? "T" : "F"
-        s2[i] = string(t, σ, σimp, w, Λ, ip, f)
+        row = (
+            Dates.format(date(VI), "yyyy-mm-dd HH:MM"),
+            @sprintf("%+.4f", sigma(VI)),
+            @sprintf("%+.4f", sigmaimp(VI)),
+            @sprintf("%.3f", semiwidth(VI)),
+            @sprintf("%.2E", stretching(VI)),
+            @sprintf("%.2E", VI.ip),
+            string(VI.status),
+        )
+        s2[i] = _tablerow(row)
     end
     return string(s1, join(s2, '\n'))
 end
@@ -132,9 +166,10 @@ end
 
 Check if a virtual impactor `VI` is spurious, with respect to the
 impact monitoring problem `IM` with line of variations `lov`, by
-looking for an explicit impact condition. If the virtual impactor
-is indeed spurious, return `VI`; otherwise, compute the target
-plane covariance matrix and update the impact probability.
+looking for an explicit impact condition. If one is found, return
+`VI` with status `:verified`, the target plane covariance matrix,
+the impacting orbit and the updated impact probability; otherwise,
+return `VI` with status `:spurious`.
 
 # Keyword arguments
 
@@ -168,9 +203,11 @@ function verifyvirtualimpactor(
     # Reference epoch [Julian days TDB]
     jd0 = epoch(lov) + PE.J2000
     # Jet transport initial condition (full state vector)
-    dq = 1E-8 * sigmas(orbit) .* TaylorSeries.variables(T, 2)
-    q0 = initialcondition(IM, lov(σ) + dq, params)
+    ds = 1E-8 * sigmas(orbit)
+    q0 = initialcondition(IM, lov(σ) + ds .* TaylorSeries.variables(T, 2), params)
     q00 = constant_term.(q0)
+    # Fitted parameters of the current orbit
+    xfit = lov(σ)
     # Least squares method
     x0 = zeros(T, Npar)
     lsmethod = Newton(res, x0)
@@ -211,7 +248,8 @@ function verifyvirtualimpactor(
             # if the LOV orbit at σ impacts; otherwise, fall back to the 2D case
             if width(domain) > 0 && hypot(cte(X), cte(Y)) ≤ cte(Z)
                 ip = impact_probability(lbound(VI), ubound(VI))
-                return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp)
+                return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp, copy(xfit),
+                                          :verified)
             end
             # 2D linearized impact probability (Milani et al. (2005), p. 379)
             # Semi-width and stretching
@@ -241,7 +279,8 @@ function verifyvirtualimpactor(
                 koff = exp(-0.5 * (χ2 - σ^2 - σimp^2))
                 ip = koff * ip
             end
-            return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp)
+            return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp, copy(xfit),
+                                      :verified)
         end
         # Impact pseudo-observation
         w_b = 1 / σ_b^2
@@ -257,6 +296,7 @@ function verifyvirtualimpactor(
         (i > 1 && abs(Qs[i-1] - Qs[i]) < Qtol) && break
         # Update initial condition
         TS.evaluate!(q0, fit.x, q00)
+        xfit .+= ds .* fit.x
     end
     @warn string(
         "The following virtual impactor was detected but could not be verified\n",
@@ -266,7 +306,7 @@ function verifyvirtualimpactor(
         @sprintf("%.2E", ip),
         width(domain) > 0 ? "" : " *"
     )
-    return VI
+    return VirtualImpactor(VI, :spurious)
 end
 
 # Merge virtual impactors whose domains overlap, sorted by domain; `RTs[i]` and `Ss[i]`
@@ -304,7 +344,7 @@ function mergevirtualimpactors(
 end
 
 function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
-                          no_pts::Int = 20, dmax::Real = zero(T),
+                          no_pts::Int = 20, dmax::Real = 200.0,
                           trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
                           ) where {T <: Real}
     # Allocate memory
@@ -362,7 +402,7 @@ function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
 end
 
 function virtualimpactors(RT::ReturnT1{T}; σmax::Real = 5.0, no_pts::Int = 20,
-                          dmax::Real = zero(T),
+                          dmax::Real = 200.0,
                           trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
                           ) where {T <: Real}
     VIs = Vector{VirtualImpactor{T}}(undef, 0)
@@ -374,7 +414,7 @@ function virtualimpactors(RT::ReturnT1{T}; σmax::Real = 5.0, no_pts::Int = 20,
 end
 
 function virtualimpactors(RTs::ShowerT1{T}; σmax::Real = 5.0, no_pts::Int = 20,
-                          dmax::Real = zero(T),
+                          dmax::Real = 200.0,
                           trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
                           ) where {T <: Real}
     # Search for virtual impactors in each segment of each return
@@ -401,17 +441,17 @@ end
 """
     virtualimpactors(IM, lov, RTs, params; kwargs...)
 
-Return the virtual impactors, under the impact monitoring problem
-`IM` with line of variations `lov`, found in a vector of returns
-`RTs`. For a list of parameters, see the `Propagation` section of
-[`Parameters`](@ref).
+Return the verified virtual impactors, under the impact monitoring
+problem `IM` with line of variations `lov`, found in a vector of
+returns `RTs`. For a list of parameters, see the `Propagation`
+section of [`Parameters`](@ref).
 
 # Keyword arguments
 
 - `no_pts::Int`: number of points used to find the roots of `radialvelocity`
     in each piece of each segment (default: `20`).
-- `dmax::Real`: maximum allowed value of [`distance`](@ref)
-    (default: `0.0`).
+- `dmax::Real`: maximum allowed value of [`distance`](@ref) [planet radii]
+    for a local minimum of the distance outside the planet (default: `200.0`).
 - `ε::Real`: numerical offset in Earth radii (default: `0.01`).
 - `α::Real`: impact pseudo-observation scale factor (default: `100`).
 - `Qmax::Real`: maximum allowed nrms (default: `100`).
@@ -422,7 +462,7 @@ Return the virtual impactors, under the impact monitoring problem
 function virtualimpactors(
         IM::AbstractIMProblem{D, T}, lov::LineOfVariations{D, T},
         RTs::ShowerT1{T}, params::Parameters;
-        no_pts::Int = 20, dmax::Real = zero(T), ε::Real = 0.01, α::Real = 100,
+        no_pts::Int = 20, dmax::Real = 200.0, ε::Real = 0.01, α::Real = 100,
         Qmax::Real = 100, Qtol::Real = 0.001,
         buffer::Union{Nothing, VirtualImpactorsBuffer{T}} = nothing
     ) where {D, T <: Real}
@@ -441,7 +481,7 @@ function virtualimpactors(
         newVIs[i] = verifyvirtualimpactor(IM, lov, VI, params;
             ε, α, Qmax, Qtol, buffer)
     end
-    filter!(!isspurious, newVIs)
+    filter!(isverified, newVIs)
     # Sort by time of impact
     sort!(newVIs, by = nominaltime)
 

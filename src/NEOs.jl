@@ -112,7 +112,8 @@ export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssecti
 export LineOfVariations, VirtualAsteroid, CloseApproach, Return, Hole, lineofvariations,
        virtualasteroids, closeapproaches, showersnreturns, sigma, lbound, ubound,
        segments, holes, coverage, refinereturns, unresolvedprobability
-export VirtualImpactor, isspurious, sigmaimp, semiwidth, stretching, virtualimpactors,
+export VirtualImpactor, isverified, isnegligible, isspurious, isunresolved,
+       unverifiedprobability, sigmaimp, semiwidth, stretching, virtualimpactors,
        verifyvirtualimpactor, impact_probability, impactor_table, vinf,
        impactenergy, palermoscale, torinoscale
 

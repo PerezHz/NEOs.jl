@@ -250,13 +250,28 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         Δ = -fξ(σz, 0.0)
         RTv = only(showersnreturns([CA(σ, (σ - 0.1, σ + 0.1); Δ) for σ in (-0.2, 0.0, 0.2)];
                                    ctol))
-        VIs = virtualimpactors(RTv)
+        VIs = virtualimpactors(RTv; dmax = 0.0)
         @test length(VIs) == 1
         VI = VIs[1]
         @test VI.domain[1] < σz < VI.domain[2] && width(VI) < 0.01
         @test distance(RTv, VI.domain[1]) ≈ 0 atol = 1E-8
         @test distance(RTv, VI.domain[2]) ≈ 0 atol = 1E-8
-        @test virtualimpactors([RTv, RTv]) == VIs
+        @test virtualimpactors([RTv, RTv]; dmax = 0.0) == VIs
+        # With the default `dmax`, the local minimum of the distance outside the
+        # planet (where ζ = 0) is also a candidate
+        VIs2 = virtualimpactors(RTv)
+        @test length(VIs2) == 2 && VIs2[1] == VI
+        @test isoutlov(VIs2[2]) && 0 < distance(RTv, sigma(VIs2[2])) < 200
+        @test all(x -> x.status == :candidate && isempty(initialcondition(x)), VIs2)
+        # Status predicates and probability of the unverified virtual impactors
+        VIn, VIu = VirtualImpactor(VI, :negligible), VirtualImpactor(VI, :unresolved)
+        @test isnegligible(VIn) && isunresolved(VIu) && !isverified(VIn)
+        @test VirtualImpactor(VIn, :spurious) == VirtualImpactor(VI, :spurious)
+        @test isspurious(VirtualImpactor(VI, :spurious))
+        @test unverifiedprobability([VI, VIn, VIu]) == 2 * impact_probability(VI)
+        @test unverifiedprobability([VI, VIn, VIu]; status = (:negligible,)) ==
+            impact_probability(VI)
+        @test iszero(unverifiedprobability(VIs))
         @test isempty(virtualimpactors(RTv; σmax = 0.1))
         @test isempty(virtualimpactors(RTv; trange = (0.0, 999.0)))
     end
@@ -589,8 +604,11 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test impact_probability(VI1) ≈ impact_probability(VI2) atol = 0.01
         @test width(VI1) == 2σmax
         @test width(VI2) == 0.0
+        @test isverified(VI1) && isverified(VI2)
         @test !isspurious(VI1) && !isspurious(VI2)
         @test !isoutlov(VI1) && isoutlov(VI2)
+        # The LOV orbit at σ = 0 impacts, so it is the impacting orbit of both
+        @test initialcondition(VI1) == initialcondition(VI2) == lov(0.0)
 
         # Refinement: the close approach covers the whole LOV, so there are no
         # candidate holes within the domain of the LOV and no probes
@@ -829,8 +847,9 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test width(VI2) == 0.0
         # The LOV orbit at σ = 0 does not impact, so the 1D impact probability of
         # `subVI1` cannot be verified
-        @test VI1 == subVI1
+        @test VI1 == VirtualImpactor(subVI1, :spurious)
         @test isspurious(VI1) && isspurious(VI2)
+        @test isempty(initialcondition(VI1)) && isempty(initialcondition(VI2))
         @test !isoutlov(VI1) && isoutlov(VI2)
 
         @test isnan(semiwidth(VI1)) && isnan(semiwidth(VI2))
