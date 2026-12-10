@@ -571,6 +571,137 @@ function profileseeds(A::AdmissibleRegion{T}) where {T}
     return seeds
 end
 
+"""
+    geocentrictrial(optical)
+
+Look for an Earth-bound starting orbit on a short, fast-moving arc. Estimate the
+direction and angular rate from a same-site pair near the middle of the arc.
+Compare trial ranges and range rates using Earth-only motion at up to twelve
+observing times. The result is only a starting state, not the fitted orbit.
+"""
+function geocentrictrial(optical::AbstractOpticalVector)
+    length(optical) >= 6 && 0.1 <= numberofdays(optical) <= 14 || return nothing
+    ts = NEOs.dtutc2days.(optical)
+    mid = (first(ts) + last(ts)) / 2
+    trks = reduce_tracklets(optical)
+    length(trks) >= 2 || return nothing
+    # Keep the trial inexpensive on ordinary asteroid arcs. A high angular rate
+    # is a reason to try a geocentric orbit, not a reason to accept one.
+    pair, nearest = (0, 0), Inf
+    for trk in trks
+        site = observatory(trk)
+        site.frame == "MPC" && NEOs.hascoord(site) || continue
+        idx = opticalindices(trk)
+        times = view(ts, idx)
+        for i in idx
+            lo = searchsortedfirst(times, ts[i] + 2/1440)
+            hi = searchsortedlast(times, ts[i] + 12/1440)
+            lo > hi && continue
+            j0 = searchsortedfirst(times, 2mid - ts[i])
+            for l in (clamp(j0-1, lo, hi), clamp(j0, lo, hi))
+                j = idx[l]
+                distance = abs((ts[i] + ts[j])/2 - mid)
+                distance < nearest || continue
+                rate = norm(NEOs.topounit(optical[j]) - NEOs.topounit(optical[i])) / (ts[j] - ts[i])
+                rad2deg(rate) < 4 && continue  # 10 arcsec/min
+                pair, nearest = (i, j), distance
+            end
+        end
+    end
+    isfinite(nearest) || return nothing
+    i, j = pair
+    site = observatory(optical[i])
+    t = (ts[i] + ts[j]) / 2
+    utc = (NEOs.datetime2julian(optical[i]) + NEOs.datetime2julian(optical[j])) / 2
+    observer = NEOs.obsposvelECI(site, utc)
+    ui, uj = NEOs.topounit(optical[i]), NEOs.topounit(optical[j])
+    u = normalize(ui + uj)
+    du = (uj - ui) / ((ts[j] - ts[i]) * NEOs.daysec)
+    idx = round.(Int, range(1, length(optical); length=min(12, length(optical))))
+    lines = NEOs.topounit.(view(optical, idx))
+    sites = NEOs.obsposvelECI.(view(optical, idx))
+    dt = (ts[idx] .- t) .* NEOs.daysec
+    μ = NEOs.μ_E * NEOs.au^3 / NEOs.daysec^2  # km^3/s^2
+    radius = NEOs.PLANET_RADII[NEOs.ea] * NEOs.au
+
+    # Score only bound, non-impacting ellipses. The radial speed is expressed
+    # as a fraction of the local escape speed.
+    function trial(ρ, f)
+        r = observer[1:3] + ρ*u
+        v = observer[4:6] + ρ*du + f*sqrt(2μ/norm(r))*u
+        h = cross(r, v)
+        e = norm(cross(v, h)/μ - r/norm(r))
+        e < 1 && dot(h,h) > μ*radius*(1+e) || return Inf, nothing
+        q = vcat(r, v)
+        err = 0.0
+        for k in eachindex(dt)
+            x = NEOs.prop2b(μ, q, dt[k])
+            direction = normalize(view(x,1:3) - sites[k][1:3])
+            err += sum(abs2, direction - lines[k])
+        end
+        return err, q
+    end
+    # Search out to the Earth's approximate Hill radius at 1 au.
+    ranges = range(log(radius/4), log(cbrt(NEOs.μ_E / (3 * NEOs.μ_S)) * NEOs.au); length=100)
+    rates = range(-1, 1; length=29)
+    best, state, logr, frac = Inf, nothing, 0.0, 0.0
+    for lr in ranges, f in rates
+        err, q = trial(exp(lr), f)
+        if err < best
+            best, state, logr, frac = err, q, lr, f
+        end
+    end
+    isnothing(state) && return nothing
+    dr, df = step(ranges), step(rates)
+    for _ in 1:12
+        ls, fs = logr .+ (-dr, 0., dr), frac .+ (-df, 0., df)
+        for lr in ls, f in fs
+            err, q = trial(exp(lr), f)
+            if err < best
+                best, state, logr, frac = err, q, lr, f
+            end
+        end
+        dr *= 0.65
+        df *= 0.65
+    end
+    sqrt(best / length(dt)) < deg2rad(1) || return nothing
+    return (; state = NEOs.kmsec2auday(state), t)
+end
+
+"""
+    geocentricseed(trial, dynamics, optical, params, obs_sigmas)
+
+Fit a geocentric starting state with the requested dynamics and weights.
+Try all observations first. A trial that does not converge, or whose covariance
+does not distinguish a bound orbit from an unbound one, is not a preliminary orbit.
+"""
+function geocentricseed(trial, dynamics, optical, params, obs_sigmas)
+    od = overriddenod(dynamics, optical, obs_sigmas)
+    p = Parameters(params; jtlsproject=false, outrej=false)
+    q = collect(p.eph_ea(trial.t)) + trial.state
+    dynamics === nongravs! && append!(q, p.marsden_coeffs)
+    seed = LeastSquaresOrbit(od, q, trial.t + PE.J2000, p)
+    candidate = jtls(od, seed, p)
+    iszero(candidate) && return nothing
+    nfitoptical(candidate) == length(optical) && hasvalidcovariance(candidate) || return nothing
+    attr = attributable(candidate, p)
+    geocentricc3(attr) + 3geocentricc3sigma(attr) < 0 || return nothing
+    if !(nrms(candidate) < MAX_ACCEPTABLE_NRMS)
+        # A bound orbit can describe the motion even if some positions do not fit.
+        # Try the user's normal rejection settings before giving up on this seed.
+        params.outrej && params.max_per > 0 || return nothing
+        candidate = jtls(od, candidate, Parameters(p; outrej=true))
+        iszero(candidate) && return nothing
+        hasvalidcovariance(candidate) && nrms(candidate) < MAX_ACCEPTABLE_NRMS || return nothing
+        length(reduce_tracklets(notoutoptical(candidate))) >= 2 || return nothing
+        attr = attributable(candidate, p)
+        geocentricc3(attr) + 3geocentricc3sigma(attr) < 0 || return nothing
+    end
+    println("• Earth-bound starting orbit: ", nfitoptical(candidate), " of ",
+            length(optical), " observations fitted")
+    return candidate
+end
+
 function admissibleregionfallbackseed(od::ODProblem, params::Parameters)
     tracklet = fullarctracklet(NEOs.optical(od))
     seed_tracklets = isnothing(tracklet) ? collect(enumerate(od.tracklets)) : [(1, tracklet)]
@@ -2214,6 +2345,11 @@ such as `["X05=0.1"]`. `epoch` is a Julian Date in TDB. `max_rej_perc` sets the
 maximum automatic rejection percentage (0 to 100) throughout the fit, including
 preliminary orbits and linkage refinement. It does not change rejection thresholds
 or the observations explicitly excluded with `exclude_fit`.
+For fast-moving, short arcs, try an Earth-bound starting orbit on all observations
+before rejecting any. Keep it only with a valid covariance, acceptable
+residuals and geocentric energy negative by more than three formal uncertainties.
+Rejection, if needed, follows the requested settings. Otherwise use the usual
+preliminary methods. Radiation pressure is fitted only if requested.
 If a single apparition with four to eight tracklets has no preliminary orbit,
 try leaving out one tracklet within the rejection budget. Only a unique fit
 with inconsistent held-out positions is accepted. `force_all_fit` skips this retry.
@@ -2377,15 +2513,37 @@ function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}
 
     # Split observational arc into apparitions
     apps = apparitions(fit_optical, Day(split_gap_days))
-    # Compute orbit by apparition type (single/multiple apparition)
-    (; orbit, reference) = orbitapptype(apps, params, obs_sigmas;
-                         all_seeds, cometary_nongravs, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
-                         max_rms_jump_factor, max_rms_jump_arcsec)
+    # Try Earth-only motion before the preliminary heliocentric fits. Use the
+    # requested gravity or SRP model, not two-body motion, for fitting the data.
+    trial = length(apps) == 1 && !all_seeds && !use_cometary_nongravs && !use_nongravs ?
+            geocentrictrial(fit_optical) : nothing
+    refinement_params = params
+    geo = nothing
+    if !isnothing(trial)
+        gp = Parameters(params; marsden_scalings=nongrav_scalings, threads=false,
+                        bwdoffset=0.05, maxsteps=min(params.maxsteps, 1024),
+                        outrej=params.outrej && !force_all_fit)
+        geo = try
+            geocentricseed(trial, final_dynamics, fit_optical, gp, obs_sigmas)
+        catch err
+            # A failed propagation may leave no residuals for least squares.
+            err isa Union{ArgumentError, DomainError, SingularException, PosDefException,
+                          LinearAlgebra.LAPACKException} || rethrow()
+            nothing
+        end
+        !isnothing(geo) && (refinement_params = gp)
+    end
+    if isnothing(geo)
+        (; orbit, reference) = orbitapptype(apps, params, obs_sigmas;
+            all_seeds, cometary_nongravs, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
+            max_rms_jump_factor, max_rms_jump_arcsec)
+    else
+        orbit, reference = geo, nothing
+    end
     # The reference-based gravity fit already tested all additions. Do not undo
     # its selection by repeating the same full-arc attempt during final refinement.
     refinement_optical = !isnothing(reference) && !force_all_fit &&
                          final_dynamics === gravityonly! ? orbit.optical : fit_optical
-    refinement_params = params
     if iszero(orbit) && length(apps) == 1 && !force_all_fit && max_rej_perc > 0
         seed = trackletholdoutseed(fit_optical, params, obs_sigmas)
         if !isnothing(seed)
@@ -2398,11 +2556,13 @@ function findorbit(input::Union{AbstractString, AbstractVector{<:AbstractString}
         end
     end
     iszero(orbit) && error("Unable to determine a preliminary orbit from the fitted observations")
-    orbit = finalrefinement(final_dynamics, orbit, refinement_optical, refinement_params, obs_sigmas;
-                            marsden_scalings = nongrav_scalings,
-                            reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
-                            force_all_fit, max_rms_jump_factor, max_rms_jump_arcsec,
-                            full_arc = !isnothing(reference) && noptical(orbit) == length(fit_optical))
+    if isnothing(geo) || (!force_all_fit && max_rej_perc > 0)
+        orbit = finalrefinement(final_dynamics, orbit, refinement_optical, refinement_params, obs_sigmas;
+            marsden_scalings = nongrav_scalings,
+            reference, max_tracklet_rms_factor, max_tracklet_shift_arcsec,
+            force_all_fit, max_rms_jump_factor, max_rms_jump_arcsec,
+            full_arc = !isnothing(reference) && noptical(orbit) == length(fit_optical))
+    end
 
     # JTLS fits at the weighted mean observational epoch; only shift when requested.
     if !isnothing(solution_epoch)
@@ -2486,6 +2646,20 @@ function printreport(result; ephem_days::Real = 0.0, ephem_step::Real = 1.0,
     println("H  = ", @sprintf("%.3f", H), " +/- ", @sprintf("%.3f", dH), " mag")
     println("")
     printkepleriansnrs(kep)
+    c3, σ = geocentricc3(attr), geocentricc3sigma(attr)
+    if c3 + 3σ < 0
+        # Earth-centered, J2000 equatorial; the MPC elements below remain heliocentric.
+        x = orbit()[1:6] - params.eph_ea(epoch(orbit))
+        r, v = x[1:3], x[4:6]
+        h = cross(r, v)
+        a = -NEOs.μ_E / c3
+        e = norm(cross(v, h) / NEOs.μ_E - normalize(r))
+        printitle("Geocentric osculating orbit at fitted epoch (J2000 equator)", "*")
+        @printf("a = %.1f km   e = %.6f   i = %.3f deg   Period = %.5f days\n",
+                a * NEOs.au, e, atand(hypot(h[1], h[2]), h[3]), 2π * sqrt(a^3 / NEOs.μ_E))
+        @printf("Perigee = %.1f km   Apogee = %.1f km (from Earth's center)\n\n",
+                a * (1 - e) * NEOs.au, a * (1 + e) * NEOs.au)
+    end
     printele220arguments(ele220_name, orbit, kep, H, params, gap_days)
     try
         printpostfitephemeris(orbit, params, H, ephem_days, ephem_step,
