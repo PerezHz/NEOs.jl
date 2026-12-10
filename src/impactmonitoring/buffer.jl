@@ -21,6 +21,7 @@ struct LineOfVariationsBuffer{T <: Real, P <: Val} <: AbstractBuffer
     propres::PropresBuffer{T, TaylorN{T}, T, P}
 end
 
+# Jet transport order, i.e. `lovorder + 1`
 TaylorSeries.order(x::LineOfVariationsBuffer) =
     TaylorSeries.order(x.propres.prop.cache.x[1][0])
 
@@ -107,8 +108,10 @@ function LineOfVariationsBuffer(
     # Unpack
     @unpack orbit = IM
     @unpack eph_su = params
-    # Set jet transport variables (one per fitted parameter)
-    set_od_order(T, lovorder, numvars(IM))
+    # Set jet transport variables (one per fitted parameter); the order is `lovorder + 1`
+    # so that the covariance matrix along the LOV is exact up to order `lovorder - 1`
+    jetorder = lovorder + 1
+    set_od_order(T, jetorder, numvars(IM))
     # Refence epoch [julian date TDB]
     t0 = epoch(orbit)
     jd0 = t0 + PE.J2000
@@ -117,7 +120,7 @@ function LineOfVariationsBuffer(
     # Jet transport scaling matrix
     L, Linv = lovscalings(orbit, params; lovscaling)
     # Initial condition (full state vector)
-    q0TN = initialcondition(IM, orbit() + L * TaylorSeries.variables(T, lovorder),
+    q0TN = initialcondition(IM, orbit() + L * TaylorSeries.variables(T, jetorder),
                             params)
     # Vector of residuals
     res = init_optical_residuals(TaylorN{T}, IM)

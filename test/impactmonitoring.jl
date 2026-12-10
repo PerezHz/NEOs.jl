@@ -436,6 +436,17 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test lov(0.5, (0.0, 1.5), Val(3)) ==
             [t1s(Taylor1(x.coeffs[1:3], 2)) for x in lov(0.5 + Taylor1(lovorder))]
         @test isa(string(lov), String)
+        # The covariance matrix along the first step of the LOV must be exact up to
+        # order `lovorder - 1`, i.e. agree with that of a higher order jet
+        buffer = NEOs.LineOfVariationsBuffer(IM, lovorder, params)
+        @test TaylorSeries.order(buffer) == lovorder + 1
+        q = lov.fwd.p[1, :]
+        dx = buffer.Linv * (q .- constant_term.(q))
+        Γ1 = NEOs.covariance(IM, orbit(), :cartesian, buffer, params)(dx)
+        buffer2 = NEOs.LineOfVariationsBuffer(IM, lovorder + 1, params)
+        Γ2 = NEOs.covariance(IM, orbit(), :cartesian, buffer2, params)(dx)
+        @test all(k -> isapprox(getcoeff.(Γ1, k), getcoeff.(Γ2, k); rtol = 1E-6),
+                  0:lovorder-1)
         # The jet transport scaling cancels out in the LOV: both scaling methods must
         # agree to a small fraction of the nominal uncertainty
         @test NEOs.numvars(IM) == 6 && NEOs.variables(IM) == collect(1:6)
