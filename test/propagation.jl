@@ -200,6 +200,36 @@ end
         end
     end
 
+    @testset "Earth J2 acceleration" begin
+        jd0 = datetime2julian(DateTime(2023, 2, 25))
+        t0 = jd0 - PE.J2000
+        dt = 1e-4 # days
+        R = 42_000 / PE.au # geocentric distance [au]
+        M = NEOs.EARTH_ORIENTATION_MODEL == "DE430" ? PE.t2c_jpl_de430(t0) : PE.t2c_jpl_de440(t0)
+        earth = Parameters().eph_ea(t0)
+        for lat in (-45, 0, 45, 90)
+            s = sind(lat)
+            u = M * [cosd(lat), 0.0, s]
+            # Cartesian J2 acceleration in the inertial frame, in au/day^2.
+            expected = (1.5 * NEOs.SSEPHGMS[PE.ea] * NEOs.Λ2[PE.ea] / R^4) *
+                       ((5s^2 - 1) * u - 2s * M[:, 3])
+            state = vcat(earth[1:3] + R * u, earth[4:6])
+            for (model, q0) in ((gravityonly!, state), (nongravs!, vcat(state, zeros(3)))),
+                    parsed in (false, true)
+                params = Parameters(order = 4, parse_eqs = parsed, threads = false)
+                buf = NEOs.PropagationBuffer(model, q0, jd0, (t0, t0 + dt), params)
+                @test buf.cache.parse_eqs === Val(parsed)
+                # The linear coefficient of velocity is the acceleration at the epoch.
+                sol = NEOs._propagate(model, q0, jd0, dt / PE.yr, buf, params)
+                with_j2 = getindex.(sol.p[1, 4:6], 1)
+                buf.dparams.UJ_interaction[PE.ea] = false
+                sol = NEOs._propagate(model, q0, jd0, dt / PE.yr, buf, params)
+                without_j2 = getindex.(sol.p[1, 4:6], 1)
+                @test with_j2 - without_j2 ≈ expected rtol = 1e-8
+            end
+        end
+    end
+
     @testset "Solar system ephemeris evaluation" begin
         using NEOs: EphemerisEvaluationBuffer, SSEPHORDER, POST_NEWTONIAN_BODIES,
             sseph, acceph, poteph
@@ -479,9 +509,9 @@ end
         @test mean_dop ≈ -0.096 atol=1e-3
         @test std_del ≈ 1.012 atol=1e-3
         @test std_dop ≈ 0.419 atol=1e-3
-        @test chi2_del ≈ 28.736 atol=1e-3
+        @test chi2_del ≈ 28.755 atol=1e-3
         @test chi2_dop ≈ 5.185 atol=1e-3
-        @test nms_del ≈ 1.690 atol=1e-3
+        @test nms_del ≈ 1.691 atol=1e-3
         @test nms_dop ≈ 0.179 atol=1e-3
         @test nrms_del ≈ 1.300 atol=1e-3
         @test nrms_dop ≈ 0.423 atol=1e-3
@@ -491,7 +521,7 @@ end
         # Total statistics
         @test mean(res) ≈ -0.017 atol=1e-3
         @test std(res) ≈ 0.203 atol=1e-3
-        @test chi2(res) ≈ 37.841 atol=1e-3
+        @test chi2(res) ≈ 37.859 atol=1e-3
         @test nms(res) ≈ 0.042 atol=1e-3
         @test nrms(res) ≈ 0.204 atol=1e-3
     end

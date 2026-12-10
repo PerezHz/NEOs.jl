@@ -16,8 +16,8 @@ include("findorbit.jl")
     @test nfitoptical(orbit) == length(optical) == 28
     @test hasvalidcovariance(orbit)
     @test geocentricc3(result.attr) + 3geocentricc3sigma(result.attr) < 0
-    @test sqrt(2) * NEOs.opticalrms(orbit) ≈ 4.8 atol=0.1
-    @test orbit()[end] ≈ 4.78e-6 rtol=0.02
+    @test sqrt(2) * NEOs.opticalrms(orbit) ≈ 2.95 atol=0.1
+    @test orbit()[end] ≈ 5.82e-6 rtol=0.02
     with_rejection = findorbit(joinpath(data, "C46XZL1.txt"); srp_nongravs=true,
                                max_rej_perc=40).orbit
     @test 0 < NEOs.nout(with_rejection) <= round(Int, 0.4 * length(optical))
