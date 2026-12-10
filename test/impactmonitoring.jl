@@ -182,6 +182,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         # Outside the blending windows, the owner polynomial is evaluated exactly
         for (c, σ) in ((w, -0.2), (x, 0.0), (y, 0.2))
             @test distance(RT, S, σ) == distance(c, σ) == distance(RT, σ)
+            @test tpderivatives(RT, σ) == tpderivatives(c, σ)
             @test targetplane(RT, σ) == targetplane(c, σ)
             @test timeofca(RT, σ) == timeofca(c, σ)
             @test distancederivatives(RT, σ) == distancederivatives(c, σ)
@@ -192,6 +193,10 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test radialvelocity(RT, σ) ≈ (distance(RT, σ + ε) - distance(RT, σ - ε)) / 2ε rtol = 1E-6
         @test concavity(RT, σ) ≈
             (radialvelocity(RT, σ + ε) - radialvelocity(RT, σ - ε)) / 2ε rtol = 1E-6
+        D, Dp, Dm = tpderivatives(RT, σ), tpderivatives(RT, σ + ε), tpderivatives(RT, σ - ε)
+        @test [D.x[1], D.y[1], D.z[1]] ≈ targetplane(RT, σ)
+        @test D.x[2] ≈ (Dp.x[1] - Dm.x[1]) / 2ε rtol = 1E-6
+        @test D.y[3] ≈ (Dp.y[2] - Dm.y[2]) / 2ε rtol = 1E-6
         @test_throws AssertionError distance(RT, S, 1.0)
         @test_throws ArgumentError distance(RT, 1.0)
         # Gaps split the return and leave holes uncovered
@@ -250,19 +255,31 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         Δ = -fξ(σz, 0.0)
         RTv = only(showersnreturns([CA(σ, (σ - 0.1, σ + 0.1); Δ) for σ in (-0.2, 0.0, 0.2)];
                                    ctol))
-        VIs = virtualimpactors(RTv; dmax = 0.0)
-        @test length(VIs) == 1
-        VI = VIs[1]
+        VIs = virtualimpactors(RTv)
+        @test length(VIs) == 2
+        VI, VIo = VIs
         @test VI.domain[1] < σz < VI.domain[2] && width(VI) < 0.01
         @test distance(RTv, VI.domain[1]) ≈ 0 atol = 1E-8
         @test distance(RTv, VI.domain[2]) ≈ 0 atol = 1E-8
-        @test virtualimpactors([RTv, RTv]; dmax = 0.0) == VIs
-        # With the default `dmax`, the local minimum of the distance outside the
-        # planet (where ζ = 0) is also a candidate
-        VIs2 = virtualimpactors(RTv)
-        @test length(VIs2) == 2 && VIs2[1] == VI
-        @test isoutlov(VIs2[2]) && 0 < distance(RTv, sigma(VIs2[2])) < 200
-        @test all(x -> x.status == :candidate && isempty(initialcondition(x)), VIs2)
+        # Overlapping on-LOV virtual impactors are merged, off-LOV ones are kept
+        @test virtualimpactors([RTv, RTv]) == [VI, VIo, VIo]
+        @test all(x -> x.status == :candidate && isempty(initialcondition(x)), VIs)
+        # Off-LOV candidate: local minimum of the distance outside the planet
+        σo = sigma(VIo)
+        @test isoutlov(VIo) && 0 < distance(RTv, σo) < 200
+        @test VIo.ip == NEOs.offlovbound(RTv, σo) > 1E-6
+        # The bound exceeds the 2D linearized impact probability, whatever the semi-width
+        D = tpderivatives(RTv, σo)
+        r, Λ, b = hypot(D.x[1], D.y[1]), hypot(D.x[2], D.y[2]), D.z[1]
+        Pmax = maximum(w -> NEOs.impact_probability((r, 0.0, b, σo, w, Λ)),
+                       exp10.(range(-1, 4, length = 1_000)))
+        @test 0.5 * VIo.ip < Pmax ≤ VIo.ip
+        # Beyond `dmax` or below `ipmin`, the off-LOV minimum is negligible
+        for kw in ((dmax = 10.0,), (ipmin = 1.0,))
+            VIsn = virtualimpactors(RTv; kw...)
+            @test VIsn == [VI, VirtualImpactor(VIo, :negligible)]
+        end
+        @test unverifiedprobability(virtualimpactors(RTv; ipmin = 1.0)) == VIo.ip
         # Status predicates and probability of the unverified virtual impactors
         VIn, VIu = VirtualImpactor(VI, :negligible), VirtualImpactor(VI, :unresolved)
         @test isnegligible(VIn) && isunresolved(VIu) && !isverified(VIn)
@@ -592,6 +609,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         # Virtual impactors
         VIs = virtualimpactors(IM, lov, RTs, params)
         @test length(VIs) == 1
+        @test virtualimpactors(IM, lov, RTs, params; keepall = true) == VIs
         VI1 = VIs[1]
 
         σ = sigma(VI1)
@@ -832,6 +850,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         # Virtual impactors
         VIs = virtualimpactors(IM, lov, RTs, params)
         @test isempty(VIs)
+        @test all(!isverified, virtualimpactors(IM, lov, RTs, params; keepall = true))
 
         σ = 0.0
         domain1, domain2 = (-σmax, σmax), (0.0, 0.0)

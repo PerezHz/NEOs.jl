@@ -8,8 +8,8 @@ A segment of the line of variations that impacts the Earth.
 - `t::T`: time of impact [days since J2000 TDB].
 - `σ::T`: LOV index.
 - `σimp::T`: off-LOV index.
-- `ip::T`: impact probability; if `status == :negligible`, the estimate or bound used
-    to discard the virtual impactor.
+- `ip::T`: impact probability; for an off-LOV `:candidate` or a `:negligible` virtual
+    impactor, the bound or estimate used to select or discard it.
 - `a::T`: planetocentric semimajor axis [au].
 - `domain::NTuple{2, T}`: segment of the line of variations.
 - `covariance::Matrix{T}`: target plane covariance matrix.
@@ -36,9 +36,9 @@ VirtualImpactor(
     status::Symbol = :candidate
 ) where {T <: Real} = VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp, q0, status)
 
-# Copy of `x` with another status
-VirtualImpactor(x::VirtualImpactor{T}, status::Symbol) where {T <: Real} =
-    VirtualImpactor{T}(x.t, x.σ, x.σimp, x.ip, x.a, x.domain, x.covariance, x.q0, status)
+# Copy of `x` with another status (and impact probability)
+VirtualImpactor(x::VirtualImpactor{T}, status::Symbol, ip::Real = x.ip) where {T <: Real} =
+    VirtualImpactor{T}(x.t, x.σ, x.σimp, T(ip), x.a, x.domain, x.covariance, x.q0, status)
 
 function VirtualImpactor(
         RT::ReturnT1{T}, S::Segment{T}, σ::T,
@@ -130,6 +130,26 @@ impactor_table(x::AbstractVector{VirtualImpactor{T}}) where {T} = println(summar
 
 # Impact probability computation
 impact_probability(a::Real, b::Real) = erf(a/sqrt(2), b/sqrt(2)) / 2
+
+"""
+    offlovbound(RT, [S,] σ)
+
+Upper bound of the impact probability of an off-LOV virtual impactor near the local
+minimum of the distance, outside the planet, at LOV index `σ` of the return `RT`
+(segment `S`). In the linear strip approximation, the bound is `π b² p / (√(2πe) Λ d)`,
+where `b` is the impact cross section, `p` the LOV density, `Λ` the stretching and `d`
+the distance to the planet; `1 / (√(2πe) d)` bounds the lateral density of the strip
+over the impact cross section, whatever its semi-width.
+"""
+function offlovbound(x::ReturnT1{T}, S::Segment{T}, σ::Real) where {T <: Real}
+    D = tpderivatives(x, S, σ)
+    (ξ, dξ, _), (ζ, dζ, _), b = D.x, D.y, D.z[1]
+    d = hypot(ξ, ζ) - b
+    Λ = hypot(dξ, dζ)
+    return π * b^2 * lovdensity(σ) / (sqrt(2π * ℯ) * Λ * d)
+end
+
+offlovbound(x::ReturnT1, σ::Real) = offlovbound(x, _segment(x, σ), σ)
 
 function impact_probability(params::NTuple{6, T}) where {T <: Real}
     w = params[5]
@@ -309,22 +329,24 @@ function verifyvirtualimpactor(
     return VirtualImpactor(VI, :spurious)
 end
 
-# Merge virtual impactors whose domains overlap, sorted by domain; `RTs[i]` and `Ss[i]`
-# are the return and segment where `VIs[i]` was found
+# Merge the on-LOV virtual impactors whose domains overlap, sorted by domain; `RTs[i]`
+# and `Ss[i]` are the return and segment where `VIs[i]` was found. Off-LOV virtual
+# impactors are near misses of the LOV, so they are kept as they are
 function mergevirtualimpactors(
         VIs::Vector{VirtualImpactor{T}}, RTs::ShowerT1{T},
         Ss::Vector{Segment{T}}
     ) where {T <: Real}
-    newVIs, newRTs, newSs = VIs[1:1], RTs[1:1], Ss[1:1]
-    for (VI, RT, S) in Iterators.drop(zip(VIs, RTs, Ss), 1)
-        VIa, RTa, Sa = newVIs[end], newRTs[end], newSs[end]
+    newVIs, newRTs, newSs = similar(VIs, 0), similar(RTs, 0), similar(Ss, 0)
+    for (VI, RT, S) in zip(VIs, RTs, Ss)
+        isoutlov(VI) && continue
         # The intersection of both domains is empty
-        if !overlap(VIa.domain, VI.domain)
+        if isempty(newVIs) || !overlap(newVIs[end].domain, VI.domain)
             push!(newVIs, VI)
             push!(newRTs, RT)
             push!(newSs, S)
             continue
         end
+        VIa, RTa, Sa = newVIs[end], newRTs[end], newSs[end]
         domain = (min(lbound(VIa), lbound(VI)), max(ubound(VIa), ubound(VI)))
         σ = midpoint(domain)
         # Evaluate at the midpoint, in the earliest segment that covers it; otherwise,
@@ -340,11 +362,18 @@ function mergevirtualimpactors(
         newVIs[end] = VirtualImpactor(RTn, Sn, σ, zero(T), domain)
         newRTs[end], newSs[end] = RTn, Sn
     end
-    return newVIs, newRTs, newSs
+    for (VI, RT, S) in zip(VIs, RTs, Ss)
+        isoutlov(VI) || continue
+        push!(newVIs, VI)
+        push!(newRTs, RT)
+        push!(newSs, S)
+    end
+    perm = sortperm(newVIs, by = Base.Fix2(getfield, :domain))
+    return newVIs[perm], newRTs[perm], newSs[perm]
 end
 
 function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
-                          no_pts::Int = 20, dmax::Real = 200.0,
+                          no_pts::Int = 20, dmax::Real = 200.0, ipmin::Real = 1E-6,
                           trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
                           ) where {T <: Real}
     # Allocate memory
@@ -368,14 +397,17 @@ function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
     for r in sort!(_rs_)
         (isempty(rs) || r - rs[end] > 8 * eps(T) * max(one(T), abs(r))) && push!(rs, r)
     end
-    # Check if any of the roots of the radial velocity is a local minimum
-    # with positive distance
+    # Local minima of the distance outside the planet: off-LOV candidates if they are
+    # closer than `dmax` and their impact probability bound is at least `ipmin`;
+    # otherwise, negligible
     for σ in rs
+        d = distance(RT, S, σ)
+        (0 < d && 0 < concavity(RT, S, σ)) || continue
         VI = VirtualImpactor(RT, S, σ, zero(T), (σ, σ))
-        if trange[1] ≤ nominaltime(VI) ≤ trange[2] && 0 < distance(RT, S, σ) < dmax &&
-            0 < concavity(RT, S, σ)
-            push!(VIs, VI)
-        end
+        trange[1] ≤ nominaltime(VI) ≤ trange[2] || continue
+        P = offlovbound(RT, S, σ)
+        status = (d < dmax && P ≥ ipmin) ? :candidate : :negligible
+        push!(VIs, VirtualImpactor(VI, status, P))
     end
     # Search for virtual impactors between the roots of the radial velocity
     # Since there are no critical points in domain, the radial distance is monotonic
@@ -402,19 +434,19 @@ function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
 end
 
 function virtualimpactors(RT::ReturnT1{T}; σmax::Real = 5.0, no_pts::Int = 20,
-                          dmax::Real = 200.0,
+                          dmax::Real = 200.0, ipmin::Real = 1E-6,
                           trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
                           ) where {T <: Real}
     VIs = Vector{VirtualImpactor{T}}(undef, 0)
     # Segments are disjoint and sorted, so the result is sorted by domain
     for S in segments(RT)
-        append!(VIs, virtualimpactors(RT, S; σmax, no_pts, dmax, trange))
+        append!(VIs, virtualimpactors(RT, S; σmax, no_pts, dmax, ipmin, trange))
     end
     return VIs
 end
 
 function virtualimpactors(RTs::ShowerT1{T}; σmax::Real = 5.0, no_pts::Int = 20,
-                          dmax::Real = 200.0,
+                          dmax::Real = 200.0, ipmin::Real = 1E-6,
                           trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
                           ) where {T <: Real}
     # Search for virtual impactors in each segment of each return
@@ -422,7 +454,7 @@ function virtualimpactors(RTs::ShowerT1{T}; σmax::Real = 5.0, no_pts::Int = 20,
     _RTs_ = similar(RTs, 0)
     Ss = Vector{Segment{T}}(undef, 0)
     for RT in RTs, S in segments(RT)
-        _VIs_ = virtualimpactors(RT, S; σmax, no_pts, dmax, trange)
+        _VIs_ = virtualimpactors(RT, S; σmax, no_pts, dmax, ipmin, trange)
         N = length(_VIs_)
         append!(VIs, _VIs_)
         append!(_RTs_, fill(RT, N))
@@ -441,17 +473,26 @@ end
 """
     virtualimpactors(IM, lov, RTs, params; kwargs...)
 
-Return the verified virtual impactors, under the impact monitoring
-problem `IM` with line of variations `lov`, found in a vector of
-returns `RTs`. For a list of parameters, see the `Propagation`
-section of [`Parameters`](@ref).
+Return the virtual impactors, under the impact monitoring problem `IM` with line of
+variations `lov`, found in a vector of returns `RTs`. For a list of parameters, see
+the `Propagation` section of [`Parameters`](@ref).
+
+The candidates are the segments of the line of variations inside the planet and the
+local minima of the distance outside the planet (off-LOV) closer than `dmax` whose
+impact probability bound, see [`offlovbound`](@ref), is at least `ipmin`; the other
+local minima are `:negligible`. Then, each candidate is verified with
+[`verifyvirtualimpactor`](@ref).
 
 # Keyword arguments
 
 - `no_pts::Int`: number of points used to find the roots of `radialvelocity`
     in each piece of each segment (default: `20`).
-- `dmax::Real`: maximum allowed value of [`distance`](@ref) [planet radii]
-    for a local minimum of the distance outside the planet (default: `200.0`).
+- `dmax::Real`: maximum distance of an off-LOV candidate [planet radii]
+    (default: `200.0`).
+- `ipmin::Real`: minimum impact probability bound of an off-LOV candidate
+    (default: `1E-6`).
+- `keepall::Bool`: whether to return all the virtual impactors, whatever their
+    status, or only the verified ones (default: `false`).
 - `ε::Real`: numerical offset in Earth radii (default: `0.01`).
 - `α::Real`: impact pseudo-observation scale factor (default: `100`).
 - `Qmax::Real`: maximum allowed nrms (default: `100`).
@@ -462,8 +503,8 @@ section of [`Parameters`](@ref).
 function virtualimpactors(
         IM::AbstractIMProblem{D, T}, lov::LineOfVariations{D, T},
         RTs::ShowerT1{T}, params::Parameters;
-        no_pts::Int = 20, dmax::Real = 200.0, ε::Real = 0.01, α::Real = 100,
-        Qmax::Real = 100, Qtol::Real = 0.001,
+        no_pts::Int = 20, dmax::Real = 200.0, ipmin::Real = 1E-6, keepall::Bool = false,
+        ε::Real = 0.01, α::Real = 100, Qmax::Real = 100, Qtol::Real = 0.001,
         buffer::Union{Nothing, VirtualImpactorsBuffer{T}} = nothing
     ) where {D, T <: Real}
     # Virtual impactors buffer
@@ -474,14 +515,14 @@ function virtualimpactors(
     # by both the solar system and the target ephemerides
     σmax = ubound(lov)
     trange = intersection((MINDAYSTDB, MAXDAYSTDB), minmaxdays(IM.target))
-    VIs = virtualimpactors(RTs; σmax, no_pts, dmax, trange)
-    # Eliminate spurious virtual impactors
+    VIs = virtualimpactors(RTs; σmax, no_pts, dmax, ipmin, trange)
+    # Verify the candidates
     newVIs = Vector{VirtualImpactor{T}}(undef, length(VIs))
     for (i, VI) in enumerate(VIs)
-        newVIs[i] = verifyvirtualimpactor(IM, lov, VI, params;
-            ε, α, Qmax, Qtol, buffer)
+        newVIs[i] = VI.status == :candidate ? verifyvirtualimpactor(IM, lov, VI, params;
+            ε, α, Qmax, Qtol, buffer) : VI
     end
-    filter!(isverified, newVIs)
+    keepall || filter!(isverified, newVIs)
     # Sort by time of impact
     sort!(newVIs, by = nominaltime)
 

@@ -343,6 +343,19 @@ function distancederivatives(x::ReturnT1, S::Segment, σ::Real)
            (1 - φ) * f2 + φ * g2 + 2dφ * (g1 - f1) + d2φ * (g0 - f0)
 end
 
+# As `tpderivatives(::CloseApproachT1, σ)`, including the derivatives of the blending
+# weight
+function tpderivatives(x::ReturnT1, S::Segment, σ::Real)
+    k, blend, φ, dφ, d2φ = _owner(x, S, σ)
+    blend || return tpderivatives(x.CAs[k], σ)
+    F, G = tpderivatives(x.CAs[k], σ), tpderivatives(x.CAs[k+1], σ)
+    return map(F, G) do (f0, f1, f2), (g0, g1, g2)
+        ((1 - φ) * f0 + φ * g0,
+         (1 - φ) * f1 + φ * g1 + dφ * (g0 - f0),
+         (1 - φ) * f2 + φ * g2 + 2dφ * (g1 - f1) + d2φ * (g0 - f0))
+    end
+end
+
 radialvelocity(x::ReturnT1, S::Segment, σ::Real) = distancederivatives(x, S, σ)[2]
 concavity(x::ReturnT1, S::Segment, σ::Real) = distancederivatives(x, S, σ)[3]
 
@@ -352,7 +365,7 @@ end
 
 # Evaluation on a return, through the segment that covers `σ`
 for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(distance),
-          :(distancederivatives), :(radialvelocity), :(concavity))
+          :(tpderivatives), :(distancederivatives), :(radialvelocity), :(concavity))
     @eval $f(x::ReturnT1, σ::Real) = $f(x, _segment(x, σ), σ)
 end
 
