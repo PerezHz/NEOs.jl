@@ -71,6 +71,8 @@ Every instance `x` of `AbstractVirtualImpactor` has a:
 - `sigma(x)`: sigma parameter, whose interpretation depends
     on the type of virtual impactor.
 - `impact_probability(x)`: impact probability.
+- `status(x)`: status (default: `:verified`, e.g. for the virtual
+    impactors of a risk list).
 """
 abstract type AbstractVirtualImpactor{T <: Real} <: AbstractImpactMonitoring end
 
@@ -81,18 +83,22 @@ overlap(a::NTuple{2, T}, b::NTuple{2, T}) where {T <: Real} =
 intersection(a::NTuple{2, Real}, b::NTuple{2, Real}) =
     promote(max(a[1], b[1]), min(a[2], b[2]))
 
-isspurious(::AbstractVirtualImpactor) = false
+status(::AbstractVirtualImpactor) = :verified
+
+isverified(x::AbstractVirtualImpactor) = status(x) == :verified
+isnegligible(x::AbstractVirtualImpactor) = status(x) == :negligible
+isspurious(x::AbstractVirtualImpactor) = status(x) == :spurious
+isunresolved(x::AbstractVirtualImpactor) = status(x) == :unresolved
 
 # Print methods for AbstractVirtualImpactor
 function show(io::IO, ::MIME"text/plain", x::AbstractVirtualImpactor)
     t = repeat(' ', 4)
-    f = isspurious(x) ? "true" : "false"
     d = Dates.format(round(date(x), Minute), "yyyy-mm-dd HH:MM")
     σ = @sprintf("%+.4f", sigma(x))
     ip = @sprintf("%.2E", impact_probability(x))
     print(io,
         typeof(x), "\n",
-        t, rpad("Spurious:", 21), f, "\n",
+        t, rpad("Status:", 21), status(x), "\n",
         t, rpad("Date:", 21), d, "\n",
         t, rpad("Sigma:", 21), σ, "\n",
         t, rpad("Impact probability:", 21), ip,
@@ -101,9 +107,8 @@ function show(io::IO, ::MIME"text/plain", x::AbstractVirtualImpactor)
 end
 
 function show(io::IO, x::AbstractVirtualImpactor)
-    f = isspurious(x) ? "[Spurious] " : ""
     d = Dates.format(round(date(x), Minute), "yyyy-mm-dd HH:MM")
     σ = @sprintf("%+.4f", sigma(x))
     ip = @sprintf("%.2E", impact_probability(x))
-    print(io, f, "VI t: ", d, " σ: ", σ, " ip: ", ip)
+    print(io, "VI t: ", d, " σ: ", σ, " ip: ", ip, " status: ", status(x))
 end

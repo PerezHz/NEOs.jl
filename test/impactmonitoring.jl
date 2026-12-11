@@ -182,6 +182,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         # Outside the blending windows, the owner polynomial is evaluated exactly
         for (c, σ) in ((w, -0.2), (x, 0.0), (y, 0.2))
             @test distance(RT, S, σ) == distance(c, σ) == distance(RT, σ)
+            @test tpderivatives(RT, σ) == tpderivatives(c, σ)
             @test targetplane(RT, σ) == targetplane(c, σ)
             @test timeofca(RT, σ) == timeofca(c, σ)
             @test distancederivatives(RT, σ) == distancederivatives(c, σ)
@@ -192,6 +193,10 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test radialvelocity(RT, σ) ≈ (distance(RT, σ + ε) - distance(RT, σ - ε)) / 2ε rtol = 1E-6
         @test concavity(RT, σ) ≈
             (radialvelocity(RT, σ + ε) - radialvelocity(RT, σ - ε)) / 2ε rtol = 1E-6
+        D, Dp, Dm = tpderivatives(RT, σ), tpderivatives(RT, σ + ε), tpderivatives(RT, σ - ε)
+        @test [D.x[1], D.y[1], D.z[1]] ≈ targetplane(RT, σ)
+        @test D.x[2] ≈ (Dp.x[1] - Dm.x[1]) / 2ε rtol = 1E-6
+        @test D.y[3] ≈ (Dp.y[2] - Dm.y[2]) / 2ε rtol = 1E-6
         @test_throws AssertionError distance(RT, S, 1.0)
         @test_throws ArgumentError distance(RT, 1.0)
         # Gaps split the return and leave holes uncovered
@@ -251,12 +256,39 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         RTv = only(showersnreturns([CA(σ, (σ - 0.1, σ + 0.1); Δ) for σ in (-0.2, 0.0, 0.2)];
                                    ctol))
         VIs = virtualimpactors(RTv)
-        @test length(VIs) == 1
-        VI = VIs[1]
+        @test length(VIs) == 2
+        VI, VIo = VIs
         @test VI.domain[1] < σz < VI.domain[2] && width(VI) < 0.01
         @test distance(RTv, VI.domain[1]) ≈ 0 atol = 1E-8
         @test distance(RTv, VI.domain[2]) ≈ 0 atol = 1E-8
-        @test virtualimpactors([RTv, RTv]) == VIs
+        # Overlapping on-LOV virtual impactors are merged, off-LOV ones are kept
+        @test virtualimpactors([RTv, RTv]) == [VI, VIo, VIo]
+        @test all(x -> x.status == :candidate && isempty(initialcondition(x)), VIs)
+        # Off-LOV candidate: local minimum of the distance outside the planet
+        σo = sigma(VIo)
+        @test isoutlov(VIo) && 0 < distance(RTv, σo) < 200
+        @test VIo.ip == NEOs.offlovbound(RTv, σo) > 1E-6
+        # The bound exceeds the 2D linearized impact probability, whatever the semi-width
+        D = tpderivatives(RTv, σo)
+        r, Λ, b = hypot(D.x[1], D.y[1]), hypot(D.x[2], D.y[2]), D.z[1]
+        Pmax = maximum(w -> NEOs.impact_probability((r, 0.0, b, σo, w, Λ)),
+                       exp10.(range(-1, 4, length = 1_000)))
+        @test 0.5 * VIo.ip < Pmax ≤ VIo.ip
+        # Beyond `dmax` or below `ipmin`, the off-LOV minimum is negligible
+        for kw in ((dmax = 10.0,), (ipmin = 1.0,))
+            VIsn = virtualimpactors(RTv; kw...)
+            @test VIsn == [VI, VirtualImpactor(VIo, :negligible)]
+        end
+        @test unverifiedprobability(virtualimpactors(RTv; ipmin = 1.0)) == VIo.ip
+        # Status predicates and probability of the unverified virtual impactors
+        VIn, VIu = VirtualImpactor(VI, :negligible), VirtualImpactor(VI, :unresolved)
+        @test isnegligible(VIn) && isunresolved(VIu) && !isverified(VIn)
+        @test VirtualImpactor(VIn, :spurious) == VirtualImpactor(VI, :spurious)
+        @test isspurious(VirtualImpactor(VI, :spurious))
+        @test unverifiedprobability([VI, VIn, VIu]) == 2 * impact_probability(VI)
+        @test unverifiedprobability([VI, VIn, VIu]; status = (:negligible,)) ==
+            impact_probability(VI)
+        @test iszero(unverifiedprobability(VIs))
         @test isempty(virtualimpactors(RTv; σmax = 0.1))
         @test isempty(virtualimpactors(RTv; trange = (0.0, 999.0)))
     end
@@ -577,6 +609,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         # Virtual impactors
         VIs = virtualimpactors(IM, lov, RTs, params)
         @test length(VIs) == 1
+        @test virtualimpactors(IM, lov, RTs, params; keepall = true) == VIs
         VI1 = VIs[1]
 
         σ = sigma(VI1)
@@ -589,8 +622,21 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test impact_probability(VI1) ≈ impact_probability(VI2) atol = 0.01
         @test width(VI1) == 2σmax
         @test width(VI2) == 0.0
+        @test isverified(VI1) && isverified(VI2)
         @test !isspurious(VI1) && !isspurious(VI2)
         @test !isoutlov(VI1) && isoutlov(VI2)
+        # The LOV orbit at σ = 0 impacts, so it is the impacting orbit of both
+        @test initialcondition(VI1) == initialcondition(VI2) == lov(0.0)
+        # Below `ipmin`, the virtual impactor is negligible
+        @test isnegligible(verifyvirtualimpactor(IM, lov, subVI2, params; ipmin = 2.0))
+        # The residuals of a buffer emptied by a failed propagation are restored
+        buffer = NEOs.VirtualImpactorsBuffer(IM, params)
+        empty!(buffer.res)
+        @test verifyvirtualimpactor(IM, lov, subVI2, params; buffer) == VI2
+        @test length(buffer.res) == noptical(IM) + 1
+        # The correction factor of an off-LOV virtual impactor is one in the linear case
+        @test NEOs.koff(25.0, 3.0, 4.0) == 1
+        @test NEOs.koff(30.0, 3.0, 4.0) < 1 < NEOs.koff(20.0, 3.0, 4.0)
 
         # Refinement: the close approach covers the whole LOV, so there are no
         # candidate holes within the domain of the LOV and no probes
@@ -630,11 +676,11 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         impactor_table(VIs)
         @test isa(summary(VIs), String)
         @test sprint(show, VI1) == sprint(show, VI2) ==
-            "VI t: 2018-06-02 16:48 σ: +0.0000 ip: 1.00E+00"
+            "VI t: 2018-06-02 16:48 σ: +0.0000 ip: 1.00E+00 status: verified"
         @test sprint(show, MIME("text/plain"), VI1) ==
               sprint(show, MIME("text/plain"), VI2) == """
         VirtualImpactor{Float64}
-            Spurious:            false
+            Status:              verified
             Date:                2018-06-02 16:48
             Sigma:               +0.0000
             Impact probability:  1.00E+00\
@@ -814,6 +860,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         # Virtual impactors
         VIs = virtualimpactors(IM, lov, RTs, params)
         @test isempty(VIs)
+        @test all(!isverified, virtualimpactors(IM, lov, RTs, params; keepall = true))
 
         σ = 0.0
         domain1, domain2 = (-σmax, σmax), (0.0, 0.0)
@@ -824,40 +871,35 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
 
         @test round(date(VI1), Minute) == round(date(VI2), Minute) == DateTime(2024, 10, 28, 23, 41)
         @test sigma(VI1) == sigma(VI2) == 0.0
-        @test impact_probability(VI1) > impact_probability(VI2) == 0.0
+        @test impact_probability(VI1) == impact_probability(VI2) == 0.0
         @test width(VI1) == 2σmax
         @test width(VI2) == 0.0
-        # The LOV orbit at σ = 0 does not impact, so the 1D impact probability of
-        # `subVI1` cannot be verified
-        @test VI1 == subVI1
-        @test isspurious(VI1) && isspurious(VI2)
+        # The LOV orbit at σ = 0 does not impact and its 2D linearized impact
+        # probability vanishes, so both virtual impactors are negligible
+        @test isnegligible(VI1) && isnegligible(VI2)
+        @test isempty(initialcondition(VI1)) && isempty(initialcondition(VI2))
         @test !isoutlov(VI1) && isoutlov(VI2)
+        @test sigmaimp(VI1) == sigmaimp(VI2) > 0
 
-        @test isnan(semiwidth(VI1)) && isnan(semiwidth(VI2))
-        @test isnan(stretching(VI1)) && isnan(stretching(VI2))
+        @test semiwidth(VI1) == semiwidth(VI2) > 0
+        @test stretching(VI1) == stretching(VI2) > 0
         @test semimajoraxis(VI1) ≈ semimajoraxis(VI2) > 0
         @test !ishyperbolic(VI1) && !ishyperbolic(VI2)
 
         @test vinf(IM, VI1) == vinf(IM, VI2) == 0.0
         @test impactenergy(IM, VI1, params) == impactenergy(IM, VI2, params) > 0
-        @test palermoscale(IM, VI1, params) > palermoscale(IM, VI2, params) == -Inf
+        @test palermoscale(IM, VI1, params) == palermoscale(IM, VI2, params) == -Inf
         @test torinoscale(IM, VI1, params) == torinoscale(IM, VI1, params) == 0
 
         VIs = [VI1, VI2]
         impactor_table(VIs)
         @test isa(summary(VIs), String)
-        @test sprint(show, VI1) == "[Spurious] VI t: 2024-10-28 23:41 σ: +0.0000 ip: 1.00E+00"
-        @test sprint(show, VI2) == "[Spurious] VI t: 2024-10-28 23:41 σ: +0.0000 ip: 0.00E+00"
-        @test sprint(show, MIME("text/plain"), VI1) == """
+        @test sprint(show, VI1) == sprint(show, VI2) ==
+            "VI t: 2024-10-28 23:41 σ: +0.0000 ip: 0.00E+00 status: negligible"
+        @test sprint(show, MIME("text/plain"), VI1) ==
+              sprint(show, MIME("text/plain"), VI2) == """
         VirtualImpactor{Float64}
-            Spurious:            true
-            Date:                2024-10-28 23:41
-            Sigma:               +0.0000
-            Impact probability:  1.00E+00\
-        """
-        @test sprint(show, MIME("text/plain"), VI2) == """
-        VirtualImpactor{Float64}
-            Spurious:            true
+            Status:              negligible
             Date:                2024-10-28 23:41
             Sigma:               +0.0000
             Impact probability:  0.00E+00\
