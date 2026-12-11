@@ -73,10 +73,7 @@ width(x::VirtualImpactor) = width(x.domain)
 isoutlov(x::VirtualImpactor) = iszero(width(x))
 ishyperbolic(x::VirtualImpactor) = semimajoraxis(x) < 0
 
-isverified(x::VirtualImpactor) = x.status == :verified
-isnegligible(x::VirtualImpactor) = x.status == :negligible
-isspurious(x::VirtualImpactor) = x.status == :spurious
-isunresolved(x::VirtualImpactor) = x.status == :unresolved
+status(x::VirtualImpactor) = x.status
 
 semiwidth(x::VirtualImpactor{T}) where {T <: Real} =
     isempty(covariance(x)) ? T(NaN) : sqrt(first(eigvals(covariance(x))))
@@ -191,8 +188,16 @@ looking for an explicit impact condition. If one is found, return
 the impacting orbit and the updated impact probability; otherwise,
 return `VI` with status `:spurious`.
 
+If the orbit at the LOV index of `VI` does not impact, `VI` is
+`:negligible` when its 2D linearized impact probability is below
+`ipmin`, or when the increase of the target function at the LOV
+index plus the squared off-LOV index exceeds `σmax^2`.
+
 # Keyword arguments
 
+- `ipmin::Real`: minimum impact probability (default: `1E-6`).
+- `σmax::Real`: maximum confidence level (default: the maximum
+    absolute LOV index of `lov`).
 - `ε::Real`: numerical offset in Earth radii (default: `0.01`).
 - `α::Real`: impact pseudo-observation scale factor (default: `100`).
 - `Qmax::Real`: maximum allowed nrms (default: `100`).
@@ -202,7 +207,8 @@ return `VI` with status `:spurious`.
 """
 function verifyvirtualimpactor(
         IM::AbstractIMProblem{D, T}, lov::LineOfVariations{D, T},
-        VI::VirtualImpactor{T}, params::Parameters; ε::Real = 0.01,
+        VI::VirtualImpactor{T}, params::Parameters; ipmin::Real = 1E-6,
+        σmax::Real = max(-lbound(lov), ubound(lov)), ε::Real = 0.01,
         α::Real = 100, Qmax::Real = 100, Qtol::Real = 0.001,
         buffer::Union{Nothing, VirtualImpactorsBuffer{T}} = nothing
     ) where {D, T <: Real}
@@ -232,6 +238,8 @@ function verifyvirtualimpactor(
     x0 = zeros(T, Npar)
     lsmethod = Newton(res, x0)
     lscache = LeastSquaresCache(x0, 1:Npar, lsiter)
+    # Normalized mean square of the residuals of the nominal orbit
+    Q0 = nms(orbit)
     # Pre-allocate variables and arrays
     _X_, _Z_, w, σ_b, εx, εy = zero(T), zero(T), zero(T), zero(T), zero(T), zero(T)
     Qs = Vector{T}(undef, jtlsiter)
@@ -264,14 +272,6 @@ function verifyvirtualimpactor(
         any(<(0), E_tp.values) && break
         # Update the impact probability
         if i == 1
-            # 1D LOV density impact probability (Fenucci et al. (2024), eq. 22), only
-            # if the LOV orbit at σ impacts; otherwise, fall back to the 2D case
-            if width(domain) > 0 && hypot(cte(X), cte(Y)) ≤ cte(Z)
-                ip = impact_probability(lbound(VI), ubound(VI))
-                return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp, copy(xfit),
-                                          :verified)
-            end
-            # 2D linearized impact probability (Milani et al. (2005), p. 379)
             # Semi-width and stretching
             w, Λ = sqrt.(E_tp.values)
             # Angle between the semimajor axis of the TP covariance ellipse and the Y-axis
@@ -280,10 +280,26 @@ function verifyvirtualimpactor(
             _X_ =  cte(X) * cos(α_Λ) + cte(Y) * sin(α_Λ)
             _Y_ = -cte(X) * sin(α_Λ) + cte(Y) * cos(α_Λ)
             _Z_ = cte(Z)
-            # 2D linearized probability integral
+            # 2D linearized impact probability (Milani et al. (2005), p. 379)
             iparams = (_X_, _Y_, _Z_, σ, w, Λ)
-            ip = min(one(T), impact_probability(iparams))
-            iszero(ip) && break
+            ip2D = min(one(T), impact_probability(iparams))
+            # The LOV orbit at σ of an on-LOV virtual impactor impacts: 1D LOV density
+            # impact probability (Fenucci et al. (2024), eq. 22), unless the semi-width
+            # is not small compared to the impact cross section (Milani et al. (2002))
+            if width(domain) > 0 && hypot(cte(X), cte(Y)) ≤ _Z_
+                ip = w ≤ _Z_ / 10 ? impact_probability(lbound(VI), ubound(VI)) : ip2D
+                return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp, copy(xfit),
+                                          :verified)
+            end
+            # Otherwise, the virtual impactor is negligible if its impact probability
+            # is below `ipmin` or it lies outside the confidence region
+            ip = ip2D
+            σimp = max(zero(T), abs(_X_) - _Z_) / w
+            Δχ2 = notoutobs(subres) * (cte(Q) - Q0)
+            if iszero(ip) || ip < ipmin || Δχ2 + σimp^2 > σmax^2
+                return VirtualImpactor{T}(t, σ, σimp, ip, a, domain, Γ_tp, T[],
+                                          :negligible)
+            end
             # Weight for the impact pseudo-observation
             σ_b = _Z_ / α
             # Point on the impact boundary of minimum distance from the LOV minimum
@@ -520,7 +536,7 @@ function virtualimpactors(
     newVIs = Vector{VirtualImpactor{T}}(undef, length(VIs))
     for (i, VI) in enumerate(VIs)
         newVIs[i] = VI.status == :candidate ? verifyvirtualimpactor(IM, lov, VI, params;
-            ε, α, Qmax, Qtol, buffer) : VI
+            ipmin, σmax, ε, α, Qmax, Qtol, buffer) : VI
     end
     keepall || filter!(isverified, newVIs)
     # Sort by time of impact

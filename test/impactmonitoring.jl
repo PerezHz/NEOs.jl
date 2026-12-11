@@ -627,6 +627,8 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test !isoutlov(VI1) && isoutlov(VI2)
         # The LOV orbit at σ = 0 impacts, so it is the impacting orbit of both
         @test initialcondition(VI1) == initialcondition(VI2) == lov(0.0)
+        # Below `ipmin`, the virtual impactor is negligible
+        @test isnegligible(verifyvirtualimpactor(IM, lov, subVI2, params; ipmin = 2.0))
 
         # Refinement: the close approach covers the whole LOV, so there are no
         # candidate holes within the domain of the LOV and no probes
@@ -666,11 +668,11 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         impactor_table(VIs)
         @test isa(summary(VIs), String)
         @test sprint(show, VI1) == sprint(show, VI2) ==
-            "VI t: 2018-06-02 16:48 σ: +0.0000 ip: 1.00E+00"
+            "VI t: 2018-06-02 16:48 σ: +0.0000 ip: 1.00E+00 status: verified"
         @test sprint(show, MIME("text/plain"), VI1) ==
               sprint(show, MIME("text/plain"), VI2) == """
         VirtualImpactor{Float64}
-            Spurious:            false
+            Status:              verified
             Date:                2018-06-02 16:48
             Sigma:               +0.0000
             Impact probability:  1.00E+00\
@@ -861,41 +863,35 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
 
         @test round(date(VI1), Minute) == round(date(VI2), Minute) == DateTime(2024, 10, 28, 23, 41)
         @test sigma(VI1) == sigma(VI2) == 0.0
-        @test impact_probability(VI1) > impact_probability(VI2) == 0.0
+        @test impact_probability(VI1) == impact_probability(VI2) == 0.0
         @test width(VI1) == 2σmax
         @test width(VI2) == 0.0
-        # The LOV orbit at σ = 0 does not impact, so the 1D impact probability of
-        # `subVI1` cannot be verified
-        @test VI1 == VirtualImpactor(subVI1, :spurious)
-        @test isspurious(VI1) && isspurious(VI2)
+        # The LOV orbit at σ = 0 does not impact and its 2D linearized impact
+        # probability vanishes, so both virtual impactors are negligible
+        @test isnegligible(VI1) && isnegligible(VI2)
         @test isempty(initialcondition(VI1)) && isempty(initialcondition(VI2))
         @test !isoutlov(VI1) && isoutlov(VI2)
+        @test sigmaimp(VI1) == sigmaimp(VI2) > 0
 
-        @test isnan(semiwidth(VI1)) && isnan(semiwidth(VI2))
-        @test isnan(stretching(VI1)) && isnan(stretching(VI2))
+        @test semiwidth(VI1) == semiwidth(VI2) > 0
+        @test stretching(VI1) == stretching(VI2) > 0
         @test semimajoraxis(VI1) ≈ semimajoraxis(VI2) > 0
         @test !ishyperbolic(VI1) && !ishyperbolic(VI2)
 
         @test vinf(IM, VI1) == vinf(IM, VI2) == 0.0
         @test impactenergy(IM, VI1, params) == impactenergy(IM, VI2, params) > 0
-        @test palermoscale(IM, VI1, params) > palermoscale(IM, VI2, params) == -Inf
+        @test palermoscale(IM, VI1, params) == palermoscale(IM, VI2, params) == -Inf
         @test torinoscale(IM, VI1, params) == torinoscale(IM, VI1, params) == 0
 
         VIs = [VI1, VI2]
         impactor_table(VIs)
         @test isa(summary(VIs), String)
-        @test sprint(show, VI1) == "[Spurious] VI t: 2024-10-28 23:41 σ: +0.0000 ip: 1.00E+00"
-        @test sprint(show, VI2) == "[Spurious] VI t: 2024-10-28 23:41 σ: +0.0000 ip: 0.00E+00"
-        @test sprint(show, MIME("text/plain"), VI1) == """
+        @test sprint(show, VI1) == sprint(show, VI2) ==
+            "VI t: 2024-10-28 23:41 σ: +0.0000 ip: 0.00E+00 status: negligible"
+        @test sprint(show, MIME("text/plain"), VI1) ==
+              sprint(show, MIME("text/plain"), VI2) == """
         VirtualImpactor{Float64}
-            Spurious:            true
-            Date:                2024-10-28 23:41
-            Sigma:               +0.0000
-            Impact probability:  1.00E+00\
-        """
-        @test sprint(show, MIME("text/plain"), VI2) == """
-        VirtualImpactor{Float64}
-            Spurious:            true
+            Status:              negligible
             Date:                2024-10-28 23:41
             Sigma:               +0.0000
             Impact probability:  0.00E+00\
