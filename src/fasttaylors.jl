@@ -13,6 +13,9 @@ auxzero(a::AbstractSeries) = zero(a)
 # Return a `TaylorN` with zero coefficients of the same type as `a.coeffs`
 # auxzero(a::TaylorN{Taylor1{T}}) where {T <: Number} = TaylorN(zero.(a.coeffs))
 
+# Mahalanobis length of `x` in the metric of the normal matrix `C`
+mahalanobis(x::AbstractVector, C::AbstractMatrix) = sqrt(dot(x, C, x))
+
 # Extract the linear scaling factor from a TaylorN
 scalingfactor(x::TaylorN{T}) where {T <: Real} = x[1][findfirst(x[1])]
 

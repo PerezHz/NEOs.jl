@@ -629,6 +629,14 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test initialcondition(VI1) == initialcondition(VI2) == lov(0.0)
         # Below `ipmin`, the virtual impactor is negligible
         @test isnegligible(verifyvirtualimpactor(IM, lov, subVI2, params; ipmin = 2.0))
+        # The residuals of a buffer emptied by a failed propagation are restored
+        buffer = NEOs.VirtualImpactorsBuffer(IM, params)
+        empty!(buffer.res)
+        @test verifyvirtualimpactor(IM, lov, subVI2, params; buffer) == VI2
+        @test length(buffer.res) == noptical(IM) + 1
+        # The correction factor of an off-LOV virtual impactor is one in the linear case
+        @test NEOs.koff(25.0, 3.0, 4.0) == 1
+        @test NEOs.koff(30.0, 3.0, 4.0) < 1 < NEOs.koff(20.0, 3.0, 4.0)
 
         # Refinement: the close approach covers the whole LOV, so there are no
         # candidate holes within the domain of the LOV and no probes
