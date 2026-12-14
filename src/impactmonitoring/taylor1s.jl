@@ -24,9 +24,7 @@ struct Taylor1S{N, T <: Real} <: Real
 end
 
 # Abbreviations
-const TaylorLOV = Union{AbstractSeries, Taylor1S}
-# Univariate polynomials, i.e. those that can be evaluated at a LOV index
-const TaylorLOV1{T} = Union{Taylor1{T}, Taylor1S{N, T} where {N}}
+const TaylorLOV = Union{TaylorN, Taylor1S}
 
 # Outer constructors
 Taylor1S(c::Tuple{T, Vararg{T}}) where {T <: Real} = Taylor1S{length(c), T}(c)
