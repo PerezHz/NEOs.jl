@@ -276,7 +276,7 @@ function unfold_ephemeris(ex::Expr)
     b_, c_, i_, δ_ = Symbol.(eph, (:_buffer, :_active, :_ind, :_δt))
     decls = Any[
         :(local $b_ = $p.$eph),
-        :(local $x = $b_.ephU),
+        :(local $x = $b_.ephT),
         :(local $c_ = $b_.active),
         Expr(:local, Expr(:(=), Expr(:tuple, i_, δ_), :(ephemeristime($b_, $tt)))),
     ]

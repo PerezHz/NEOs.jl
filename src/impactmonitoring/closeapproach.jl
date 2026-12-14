@@ -277,7 +277,7 @@ list of parameters see the `Propagation` section of  [`Parameters`](@ref).
     (default: `eps()`).
 - `buffer::Union{Nothing, CloseApproachesBuffer}`: pre-allocated memory
     (default: `nothing`). The number type of `buffer` must be the number type
-    `U` of `VA`, e.g. `Taylor1S{N, T}`, `Taylor1{T}` or `TaylorN{T}`; `VA` is
+    `U` of `VA`, e.g. `Taylor1S{N, T}` or `TaylorN{T}`; `VA` is
     then propagated with `Taylor1{U}` series.
 """
 function closeapproaches(

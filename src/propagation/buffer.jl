@@ -1,5 +1,5 @@
 """
-    EphemerisEvaluationBuffer{T <: Real, U <: Number} <: AbstractBuffer
+    EphemerisEvaluationBuffer{T <: Real} <: AbstractBuffer
 
 Pre-allocated memory for the evaluation of solar system ephemerides within
 the dynamical models.
@@ -12,25 +12,23 @@ the dynamical models.
 - `ind::RefValue{Int}`: index of the segment of `eph` used in the last evaluation.
 - `active::Vector{Int}`: columns of `eph` evaluated at each call; the others are
     left untouched.
-- `ephT::Vector{Taylor1{T}}`: evaluation of each column of `eph` as a `Taylor1{T}`.
-- `ephU::Vector{Taylor1{U}}`: evaluation of each column of `eph` embedded into a
-    `Taylor1{U}`.
+- `ephT::Vector{Taylor1{T}}`: evaluation of each column of `eph` as a `Taylor1{T}`;
+    the dynamical models read it directly, whatever the number type of the propagation.
 """
-struct EphemerisEvaluationBuffer{T <: Real, U <: Number} <: AbstractBuffer
+struct EphemerisEvaluationBuffer{T <: Real} <: AbstractBuffer
     eph::DensePropagation2{T, T}
     forward::Bool
     ind::RefValue{Int}
     active::Vector{Int}
     ephT::Vector{Taylor1{T}}
-    ephU::Vector{Taylor1{U}}
 end
 
 # Outer constructor
 function EphemerisEvaluationBuffer(
-        eph::DensePropagation2{T, T}, tlim::NTuple{2, T}, order::Int,
-        q0::Vector{U}; cols::AbstractVector{Int} = axes(eph.p, 2),
+        eph::DensePropagation2{T, T}, tlim::NTuple{2, T}, order::Int;
+        cols::AbstractVector{Int} = axes(eph.p, 2),
         active::AbstractVector{Int} = eachindex(cols)
-    ) where {T <: Real, U <: Number}
+    ) where {T <: Real}
     # Check order
     @assert order <= SSEPHORDER "order ($order) must be less or equal than solar system \
         ephemerides order ($SSEPHORDER)"
@@ -45,13 +43,11 @@ function EphemerisEvaluationBuffer(
     forward = issorted(_eph_.t)
     @assert forward || issorted(_eph_.t, rev = true) "ephemeris times must be sorted \
         in increasing or decreasing order"
-    # Evaluation vectors
+    # Evaluation vector
     ephT = [Taylor1(zeros(T, order + 1)) for _ in cols]
-    zeroU = Taylor1(zero(q0[1]), order)
-    ephU = [zero(zeroU) for _ in cols]
 
-    return EphemerisEvaluationBuffer{T, U}(_eph_, forward, Ref(firstindex(_eph_.t)),
-        collect(active), ephT, ephU)
+    return EphemerisEvaluationBuffer{T}(_eph_, forward, Ref(firstindex(_eph_.t)),
+        collect(active), ephT)
 end
 
 # Return the index of the segment of `y.eph` that contains (the constant term of) `t`
@@ -90,17 +86,17 @@ insegment(ts::AbstractVector, i::Int, x, forward::Bool) =
     (forward ? ts[i] ≤ x < ts[i+1] : ts[i] ≥ x > ts[i+1])
 
 # Evaluation method for EphemerisEvaluationBuffer
-function (y::EphemerisEvaluationBuffer{T, U})(t::Taylor1{T},
-                                              threads::Bool = true) where {T <: Real, U <: Number}
+function (y::EphemerisEvaluationBuffer{T})(t::Taylor1{T},
+                                           threads::Bool = true) where {T <: Real}
     # Index of the segment of y.eph that contains t and time since its start
     ind, δt = ephemeristime(y, t)
-    # Evaluate the active columns of y.eph at t and embed them into Taylor1{U}
+    # Evaluate the active columns of y.eph at t
     if threads
         _evaluate_ephemeris!(Val(true), y, ind, δt)
     else
         _evaluate_ephemeris!(Val(false), y, ind, δt)
     end
-    return y.ephU
+    return y.ephT
 end
 
 # Serial and multi-threaded evaluation loops of an EphemerisEvaluationBuffer
@@ -122,7 +118,6 @@ end
 # start of the `ind`-th segment.
 function _evaluate_ephemeris_component!(y::EphemerisEvaluationBuffer, ind::Int, δt, i::Int)
     @inbounds taylorshift!(y.ephT[i], y.eph.p[ind, i], δt)
-    @inbounds taylorembed!(y.ephU[i], y.ephT[i])
     return nothing
 end
 
@@ -133,10 +128,10 @@ mutable struct DynamicalParameters{T <: Real, U <: Number, V <: Number}
     R_TP::T
     μ::Vector{T}
     marsden_radial::NTuple{5, T}
-    sseph::EphemerisEvaluationBuffer{T, U}
+    sseph::EphemerisEvaluationBuffer{T}
     UJ_interaction::Union{Nothing, Vector{Bool}}
-    acceph::Union{Nothing, EphemerisEvaluationBuffer{T, U}}
-    poteph::Union{Nothing, EphemerisEvaluationBuffer{T, U}}
+    acceph::Union{Nothing, EphemerisEvaluationBuffer{T}}
+    poteph::Union{Nothing, EphemerisEvaluationBuffer{T}}
     orientAlloc::Union{Nothing, RetAlloc{Taylor1{T}}}
     Mmatrix::Array{Taylor1{U},3}
     zeroq1::Taylor1{U}
@@ -182,6 +177,10 @@ function PropagationBuffer(
         dynamics::D, q0::Vector{U}, jd0::V, tlim::NTuple{2, T},
         params::Parameters{T}; R_TP::T = 0.2
     ) where {D, T <: Real, U <: Number, V <: Number}
+    # The mixed operations of nested Taylor1s with the ephemeris (Taylor1{T}) would
+    # dispatch to the Taylor1{Taylor1{T}} kernels of TaylorSeries
+    @assert !(U <: Taylor1) "nested Taylor1 propagations are not supported, use \
+        Taylor1S initial conditions instead"
     # Unpack parameters
     @unpack order, maxsteps, marsden_radial, parse_eqs, threads = params
     # Number of bodies (perturbers + asteroid)
@@ -194,7 +193,7 @@ function PropagationBuffer(
     # Solar system ephemeris [au, au/day]; only the positions of all perturbers and
     # the velocities of velocitybodies are read
     vidxs = findall(in(velocitybodies(Val(dynamics))), idxs)
-    _sseph_ = EphemerisEvaluationBuffer(sseph, tlim, order, q0; cols,
+    _sseph_ = EphemerisEvaluationBuffer(sseph, tlim, order; cols,
         active = vcat(1:3(N-1), [3(N-1+i)-k for i in vidxs for k in 2:-1:0]))
     # Accelerations, Newtonian potentials and interaction matrix with flattened bodies
     if dynamics in (sunearthmoon!, newtonian!)
@@ -202,10 +201,10 @@ function PropagationBuffer(
         _orientation_ = nothing
     else
         # Only the accelerations and potentials of POST_NEWTONIAN_BODIES are read
-        _acceph_ = EphemerisEvaluationBuffer(acceph, tlim, order, q0;
+        _acceph_ = EphemerisEvaluationBuffer(acceph, tlim, order;
             cols = view(cols, 1:3(N-1)),
             active = [3i-k for i in POST_NEWTONIAN_BODIES for k in 2:-1:0])
-        _poteph_ = EphemerisEvaluationBuffer(poteph, tlim, order, q0;
+        _poteph_ = EphemerisEvaluationBuffer(poteph, tlim, order;
             cols = idxs, active = POST_NEWTONIAN_BODIES)
         UJ_interaction = falses(N)
         # Turn on Earth interaction

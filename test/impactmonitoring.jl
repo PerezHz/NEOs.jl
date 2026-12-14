@@ -573,15 +573,9 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
         @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
             NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
-        # Taylor1S (default) and nested Taylor1 close approaches must agree, up to the
-        # truncation of the ephemeris time polynomials in the nested Taylor1 path
+        # Nested Taylor1 propagations are not supported
         VAN = VirtualAsteroid(epoch(VA), sigma(VA), VA.domain, t1.(initialcondition(VA)))
-        CAsN = closeapproaches(IM, VAN, nyears, params; ctol)
-        @test length(CAsN) == length(CAs)
-        @test all(nameof(CAsN[i].tp) == nameof(CAs[i].tp) for i in eachindex(CAs))
-        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).coeffs)
-                  for i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
-        @test all(<(1E-5), CADIFF)
+        @test_throws AssertionError closeapproaches(IM, VAN, nyears, params; ctol)
         @test length(CAs) == 1
         CA = CAs[1]
 
@@ -824,15 +818,6 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
         @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
             NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
-        # Taylor1S (default) and nested Taylor1 close approaches must agree, up to the
-        # truncation of the ephemeris time polynomials in the nested Taylor1 path
-        VAN = VirtualAsteroid(epoch(VA), sigma(VA), VA.domain, t1.(initialcondition(VA)))
-        CAsN = closeapproaches(IM, VAN, nyears, params; ctol)
-        @test length(CAsN) == length(CAs)
-        @test all(nameof(CAsN[i].tp) == nameof(CAs[i].tp) for i in eachindex(CAs))
-        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).coeffs)
-                  for i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
-        @test all(<(1E-5), CADIFF)
         @test length(CAs) == 1
         CA = CAs[1]
 

@@ -760,12 +760,6 @@ function TaylorSeries.sqrt!(c::Taylor1{Taylor1S{N, T}}, a::Taylor1{Taylor1S{N, T
     return nothing
 end
 
-# In-place copy of the k-th coefficient of a `Taylor1{T}` as a constant Taylor1S
-function taylorembed!(c::Taylor1{Taylor1S{N, T}}, a::Taylor1{T}, k::Int) where {N, T <: Real}
-    @inbounds c.coeffs[k+1] = Taylor1S{N, T}(a.coeffs[k+1])
-    return nothing
-end
-
 # Earth's orientation matrix (only the constant Taylor1S terms are non-zero)
 for (t2c, c2t, idx) in (
         (:t2c_jpl_de430!, :c2t_jpl_de430!, 12),
