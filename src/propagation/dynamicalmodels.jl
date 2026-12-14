@@ -83,8 +83,8 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
     # Distance between the i-th body and the asteroid
     r_p2 = Array{S}(undef, N)      # r_{i,asteroid}^2
     r_p4 = Array{S}(undef, N)      # r_{i,asteroid}^4
-    r_p1d2 = Array{S}(undef, N)    # sqrt(r_p2) <-> r_{i, asteroid}
-    r_p3d2 = Array{S}(undef, N)    # r_p2^1.5 <-> r_{i, asteroid}^3
+    r_m1 = Array{S}(undef, N)      # 1 / r_{i, asteroid}
+    r_m3 = Array{S}(undef, N)      # 1 / r_{i, asteroid}^3
 
     # Newtonian coefficient, i.e., mass parameter / distance^3 -> \mu_i / r_{i, asteroid}^3
     newtonianCoeff = Array{S}(undef, N)
@@ -258,11 +258,11 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
 
         # Distance between the i-th body and the asteroid
         r_p2[i] = ( (X[i]^2)+(Y[i]^2) ) + (Z[i]^2)  # r_{i,asteroid}^2
-        r_p1d2[i] = sqrt(r_p2[i])                   # sqrt(r_p2) <-> r_{i,asteroid}
-        r_p3d2[i] = r_p2[i] * r_p1d2[i]             # r_p2^1.5 <-> r_{i, asteroid}^3
+        r_m3[i] = r_p2[i]^(-1.5)                    # 1 / r_{i, asteroid}^3
+        r_m1[i] = r_p2[i] * r_m3[i]                 # 1 / r_{i, asteroid}
 
         # Newtonian coefficient, i.e., mass parameter / distance^3 -> \mu_i / r_{i, asteroid}^3
-        newtonianCoeff[i] =  μ[i]/r_p3d2[i]
+        newtonianCoeff[i] =  μ[i]*r_m3[i]
 
         # Newtonian coefficient * difference between two positions, i.e.,
         # \mu_i * (\mathbf{r_i} - \mathbf{r_asteroid}) / r_{ij}^3
@@ -271,7 +271,7 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
         newton_acc_Z[i] = Z[i]*newtonianCoeff[i]
 
         # Newtonian potential of 1 body \mu_i / r_{i, asteroid}
-        newtonian1b_Potential[i] = μ[i]/r_p1d2[i]
+        newtonian1b_Potential[i] = μ[i]*r_m1[i]
         # Third term without newtonian accelerations \mathbf{a}_i
         pn3[i] = 3.5newtonian1b_Potential[i]
 
@@ -293,7 +293,7 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
             # Trigonometric functions of latitude ϕ and longitude λ in the body-fixed coordinate system
             # See equations (165)-(168) in page 33 of https://ui.adsabs.harvard.edu/abs/1971mfdo.book.....M/abstract
 
-            sin_ϕ[i] = r_sin_ϕ[i]/r_p1d2[i]       # sin(latitude ϕ)
+            sin_ϕ[i] = r_sin_ϕ[i]*r_m1[i]         # sin(latitude ϕ)
             sin2_ϕ[i] = sin_ϕ[i]^2                # sin(latitude ϕ)^2
 
             # Legendre polynomials
@@ -319,9 +319,9 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
             # Compute ξ and ζ in inertial frame
 
             # ξ components in inertial frame
-            ξx[i] = -X[i]/r_p1d2[i]
-            ξy[i] = -Y[i]/r_p1d2[i]
-            ξz[i] = -Z[i]/r_p1d2[i]
+            ξx[i] = -X[i]*r_m1[i]
+            ξy[i] = -Y[i]*r_m1[i]
+            ξz[i] = -Z[i]*r_m1[i]
 
             # ζ components in inertial frame
             ζx[i] = M_[1,3,i] - (sin_ϕ[i] * ξx[i])
@@ -523,12 +523,12 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
     t_z_unit = t_z/t_norm
 
     # Cartesian components of radial unit vector
-    r_x_unit = -(X[1]/r_p1d2[1])
-    r_y_unit = -(Y[1]/r_p1d2[1])
-    r_z_unit = -(Z[1]/r_p1d2[1])
+    r_x_unit = -(X[1]*r_m1[1])
+    r_y_unit = -(Y[1]*r_m1[1])
+    r_z_unit = -(Z[1]*r_m1[1])
 
     # Marsden et al. (1973) radial function
-    g_r_quotient = r_p1d2[1] / marsden_r₀
+    g_r_quotient = (r_p2[1]*r_m1[1]) / marsden_r₀
     g_r_A = marsden_α * (g_r_quotient^marsden_m)
     g_r_B = (1 + (g_r_quotient^marsden_n))^marsden_k
     g_r = g_r_A * g_r_B
@@ -631,8 +631,8 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
     # Distance between the i-th body and the asteroid
     r_p2 = Array{S}(undef, N)      # r_{i,asteroid}^2
     r_p4 = Array{S}(undef, N)      # r_{i,asteroid}^4
-    r_p1d2 = Array{S}(undef, N)    # sqrt(r_p2) <-> r_{i, asteroid}
-    r_p3d2 = Array{S}(undef, N)    # r_p2^1.5 <-> r_{i, asteroid}^3
+    r_m1 = Array{S}(undef, N)      # 1 / r_{i, asteroid}
+    r_m3 = Array{S}(undef, N)      # 1 / r_{i, asteroid}^3
 
     # Newtonian coefficient, i.e., mass parameter / distance^3 -> \mu_i / r_{i, asteroid}^3
     newtonianCoeff = Array{S}(undef, N)
@@ -804,11 +804,11 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
 
         # Distance between the i-th body and the asteroid
         r_p2[i] = ( (X[i]^2)+(Y[i]^2) ) + (Z[i]^2)  # r_{i,asteroid}^2
-        r_p1d2[i] = sqrt(r_p2[i])                   # sqrt(r_p2) <-> r_{i,asteroid}
-        r_p3d2[i] = r_p2[i] * r_p1d2[i]             # r_p2^1.5 <-> r_{i, asteroid}^3
+        r_m3[i] = r_p2[i]^(-1.5)                    # 1 / r_{i, asteroid}^3
+        r_m1[i] = r_p2[i] * r_m3[i]                 # 1 / r_{i, asteroid}
 
         # Newtonian coefficient, i.e., mass parameter / distance^3 -> \mu_i / r_{i, asteroid}^3
-        newtonianCoeff[i] =  μ[i]/r_p3d2[i]
+        newtonianCoeff[i] =  μ[i]*r_m3[i]
 
         # Newtonian coefficient * difference between two positions, i.e.,
         # \mu_i * (\mathbf{r_i} - \mathbf{r_asteroid}) / r_{ij}^3
@@ -817,7 +817,7 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
         newton_acc_Z[i] = Z[i]*newtonianCoeff[i]
 
         # Newtonian potential of 1 body \mu_i / r_{i, asteroid}
-        newtonian1b_Potential[i] = μ[i]/r_p1d2[i]
+        newtonian1b_Potential[i] = μ[i]*r_m1[i]
         # Third term without newtonian accelerations \mathbf{a}_i
         pn3[i] = 3.5newtonian1b_Potential[i]
 
@@ -839,7 +839,7 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
             # Trigonometric functions of latitude ϕ and longitude λ in the body-fixed coordinate system
             # See equations (165)-(168) in page 33 of https://ui.adsabs.harvard.edu/abs/1971mfdo.book.....M/abstract
 
-            sin_ϕ[i] = r_sin_ϕ[i]/r_p1d2[i]       # sin(latitude ϕ)
+            sin_ϕ[i] = r_sin_ϕ[i]*r_m1[i]         # sin(latitude ϕ)
             sin2_ϕ[i] = sin_ϕ[i]^2                # sin(latitude ϕ)^2
 
             # Legendre polynomials
@@ -865,9 +865,9 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
             # Compute ξ and ζ in inertial frame
 
             # ξ components in inertial frame
-            ξx[i] = -X[i]/r_p1d2[i]
-            ξy[i] = -Y[i]/r_p1d2[i]
-            ξz[i] = -Z[i]/r_p1d2[i]
+            ξx[i] = -X[i]*r_m1[i]
+            ξy[i] = -Y[i]*r_m1[i]
+            ξz[i] = -Z[i]*r_m1[i]
 
             # ζ components in inertial frame
             ζx[i] = M_[1,3,i] - (sin_ϕ[i] * ξx[i])
@@ -1106,7 +1106,7 @@ For other dynamical models, see [`nongravs!`](@ref), [`gravityonly!`](@ref) and
 
     # Distance between the i-th body and the asteroid
     r_p2 = Array{S}(undef, N)      # r_{i,asteroid}^2
-    r_p3d2 = Array{S}(undef, N)    # r_p2^1.5 <-> r_{i, asteroid}^3
+    r_m3 = Array{S}(undef, N)      # 1 / r_{i, asteroid}^3
 
     # Newtonian coefficient, i.e., mass parameter / distance^3 -> \mu_i / r_{i, asteroid}^3
     newtonianCoeff = Array{S}(undef, N)
@@ -1144,10 +1144,10 @@ For other dynamical models, see [`nongravs!`](@ref), [`gravityonly!`](@ref) and
 
         # Distance between the i-th body and the asteroid
         r_p2[i] = ( (X[i]^2)+(Y[i]^2) ) + (Z[i]^2)  # r_{i,asteroid}^2
-        r_p3d2[i] = r_p2[i]^1.5                     # r_p2^1.5 <-> r_{i, asteroid}^3
+        r_m3[i] = r_p2[i]^(-1.5)                    # 1 / r_{i, asteroid}^3
 
         # Newtonian coefficient, i.e., mass parameter / distance^3 -> \mu_i / r_{i, asteroid}^3
-        newtonianCoeff[i] =  μ[i]/r_p3d2[i]
+        newtonianCoeff[i] =  μ[i]*r_m3[i]
 
         # Newtonian coefficient * difference between two positions, i.e.,
         # \mu_i * (\mathbf{r_i} - \mathbf{r_asteroid}) / r_{ij}^3
@@ -1234,7 +1234,7 @@ For other dynamical models, see [`nongravs!`](@ref), [`gravityonly!`](@ref) and
 
     # Distance between the i-th body and the asteroid
     r_p2 = Array{S}(undef, N)      # r_{i,asteroid}^2
-    r_p3d2 = Array{S}(undef, N)    # r_p2^1.5 <-> r_{i, asteroid}^3
+    r_m3 = Array{S}(undef, N)      # 1 / r_{i, asteroid}^3
 
     # Newtonian coefficient, i.e., mass parameter / distance^3 -> \mu_i / r_{i, asteroid}^3
     newtonianCoeff = Array{S}(undef, N)
@@ -1272,10 +1272,10 @@ For other dynamical models, see [`nongravs!`](@ref), [`gravityonly!`](@ref) and
 
         # Distance between the i-th body and the asteroid
         r_p2[i] = ( (X[i]^2)+(Y[i]^2) ) + (Z[i]^2)  # r_{i,asteroid}^2
-        r_p3d2[i] = r_p2[i]^1.5                     # r_p2^1.5 <-> r_{i, asteroid}^3
+        r_m3[i] = r_p2[i]^(-1.5)                    # 1 / r_{i, asteroid}^3
 
         # Newtonian coefficient, i.e., mass parameter / distance^3 -> \mu_i / r_{i, asteroid}^3
-        newtonianCoeff[i] =  μ[i]/r_p3d2[i]
+        newtonianCoeff[i] =  μ[i]*r_m3[i]
 
         # Newtonian coefficient * difference between two positions, i.e.,
         # \mu_i * (\mathbf{r_i} - \mathbf{r_asteroid}) / r_{ij}^3

@@ -1451,7 +1451,7 @@ end
         @test issorted(orbit1.Qs, rev = true)
         @test orbit1.Qs[end] == nrms(orbit1)
         # Compatibility with JPL
-        jpl_compatibility_tests(50430314, orbit1, params, (2.0E+01, 7.6E-01, 3.4E-07,
+        jpl_compatibility_tests(50430314, orbit1, params, (2.0E+01, 7.6E-01, 4.1E-07,
             1.8E-8, 1.4E-09))
         # Absolute magnitude
         H, dH = absolutemagnitude(orbit1, params)

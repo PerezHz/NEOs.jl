@@ -42,8 +42,8 @@
     Z = Array{S}(undef, N)
     r_p2 = Array{S}(undef, N)
     r_p4 = Array{S}(undef, N)
-    r_p1d2 = Array{S}(undef, N)
-    r_p3d2 = Array{S}(undef, N)
+    r_m1 = Array{S}(undef, N)
+    r_m3 = Array{S}(undef, N)
     newtonianCoeff = Array{S}(undef, N)
     ui = Array{S}(undef, N - 1)
     vi = Array{S}(undef, N - 1)
@@ -228,14 +228,14 @@
             tmp6[i] = Taylor1(constant_term(Z[i]) ^ float(constant_term(2)), order)
             tmp7[i] = Taylor1(zero(constant_term(Z[i])), order)
             r_p2[i] = Taylor1(constant_term(tmp5[i]) + constant_term(tmp6[i]), order)
-            r_p1d2[i] = Taylor1(sqrt(constant_term(r_p2[i])), order)
+            r_m3[i] = Taylor1(constant_term(r_p2[i]) ^ float(constant_term(-1.5)), order)
             tmp8[i] = Taylor1(zero(constant_term(r_p2[i])), order)
-            r_p3d2[i] = Taylor1(constant_term(r_p2[i]) * constant_term(r_p1d2[i]), order)
-            newtonianCoeff[i] = Taylor1(constant_term(μ[i]) / constant_term(r_p3d2[i]), order)
+            r_m1[i] = Taylor1(constant_term(r_p2[i]) * constant_term(r_m3[i]), order)
+            newtonianCoeff[i] = Taylor1(constant_term(μ[i]) * constant_term(r_m3[i]), order)
             newton_acc_X[i] = Taylor1(constant_term(X[i]) * constant_term(newtonianCoeff[i]), order)
             newton_acc_Y[i] = Taylor1(constant_term(Y[i]) * constant_term(newtonianCoeff[i]), order)
             newton_acc_Z[i] = Taylor1(constant_term(Z[i]) * constant_term(newtonianCoeff[i]), order)
-            newtonian1b_Potential[i] = Taylor1(constant_term(μ[i]) / constant_term(r_p1d2[i]), order)
+            newtonian1b_Potential[i] = Taylor1(constant_term(μ[i]) * constant_term(r_m1[i]), order)
             pn3[i] = Taylor1(constant_term(3.5) * constant_term(newtonian1b_Potential[i]), order)
             if UJ_interaction[i]
                 tmp9[i] = Taylor1(-(constant_term(X[i])), order)
@@ -246,7 +246,7 @@
                 t33[i] = Taylor1(constant_term(tmp11[i]) * constant_term(M_[3, 3, i]), order)
                 tmp12[i] = Taylor1(constant_term(t31[i]) + constant_term(t32[i]), order)
                 r_sin_ϕ[i] = Taylor1(constant_term(tmp12[i]) + constant_term(t33[i]), order)
-                sin_ϕ[i] = Taylor1(constant_term(r_sin_ϕ[i]) / constant_term(r_p1d2[i]), order)
+                sin_ϕ[i] = Taylor1(constant_term(r_sin_ϕ[i]) * constant_term(r_m1[i]), order)
                 sin2_ϕ[i] = Taylor1(constant_term(sin_ϕ[i]) ^ float(constant_term(2)), order)
                 tmp13[i] = Taylor1(zero(constant_term(sin_ϕ[i])), order)
                 tmp14[i] = Taylor1(constant_term(1.5) * constant_term(sin2_ϕ[i]), order)
@@ -260,11 +260,11 @@
                 tmp17[i] = Taylor1(-(constant_term(Λ2j_div_r4[i])), order)
                 F_J2_ζ[i] = Taylor1(constant_term(tmp17[i]) * constant_term(∂P_2_sin_ϕ[i]), order)
                 tmp18[i] = Taylor1(-(constant_term(X[i])), order)
-                ξx[i] = Taylor1(constant_term(tmp18[i]) / constant_term(r_p1d2[i]), order)
+                ξx[i] = Taylor1(constant_term(tmp18[i]) * constant_term(r_m1[i]), order)
                 tmp19[i] = Taylor1(-(constant_term(Y[i])), order)
-                ξy[i] = Taylor1(constant_term(tmp19[i]) / constant_term(r_p1d2[i]), order)
+                ξy[i] = Taylor1(constant_term(tmp19[i]) * constant_term(r_m1[i]), order)
                 tmp20[i] = Taylor1(-(constant_term(Z[i])), order)
-                ξz[i] = Taylor1(constant_term(tmp20[i]) / constant_term(r_p1d2[i]), order)
+                ξz[i] = Taylor1(constant_term(tmp20[i]) * constant_term(r_m1[i]), order)
                 tmp21[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξx[i]), order)
                 ζx[i] = Taylor1(constant_term(M_[1, 3, i]) - constant_term(tmp21[i]), order)
                 tmp22[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξy[i]), order)
@@ -632,50 +632,51 @@
     t_x_unit = Taylor1(constant_term(t_x) / constant_term(t_norm), order)
     t_y_unit = Taylor1(constant_term(t_y) / constant_term(t_norm), order)
     t_z_unit = Taylor1(constant_term(t_z) / constant_term(t_norm), order)
-    tmp90 = Taylor1(constant_term(X[1]) / constant_term(r_p1d2[1]), order)
+    tmp90 = Taylor1(constant_term(X[1]) * constant_term(r_m1[1]), order)
     r_x_unit = Taylor1(-(constant_term(tmp90)), order)
-    tmp91 = Taylor1(constant_term(Y[1]) / constant_term(r_p1d2[1]), order)
+    tmp91 = Taylor1(constant_term(Y[1]) * constant_term(r_m1[1]), order)
     r_y_unit = Taylor1(-(constant_term(tmp91)), order)
-    tmp92 = Taylor1(constant_term(Z[1]) / constant_term(r_p1d2[1]), order)
+    tmp92 = Taylor1(constant_term(Z[1]) * constant_term(r_m1[1]), order)
     r_z_unit = Taylor1(-(constant_term(tmp92)), order)
-    g_r_quotient = Taylor1(constant_term(r_p1d2[1]) / constant_term(marsden_r₀), order)
-    tmp93 = Taylor1(constant_term(g_r_quotient) ^ float(constant_term(marsden_m)), order)
-    tmp94 = Taylor1(zero(constant_term(g_r_quotient)), order)
-    g_r_A = Taylor1(constant_term(marsden_α) * constant_term(tmp93), order)
-    tmp95 = Taylor1(constant_term(g_r_quotient) ^ float(constant_term(marsden_n)), order)
-    tmp96 = Taylor1(zero(constant_term(g_r_quotient)), order)
-    tmp97 = Taylor1(constant_term(1) + constant_term(tmp95), order)
-    g_r_B = Taylor1(constant_term(tmp97) ^ float(constant_term(marsden_k)), order)
-    tmp98 = Taylor1(zero(constant_term(tmp97)), order)
+    tmp93 = Taylor1(constant_term(r_p2[1]) * constant_term(r_m1[1]), order)
+    g_r_quotient = Taylor1(constant_term(tmp93) / constant_term(marsden_r₀), order)
+    tmp94 = Taylor1(constant_term(g_r_quotient) ^ float(constant_term(marsden_m)), order)
+    tmp95 = Taylor1(zero(constant_term(g_r_quotient)), order)
+    g_r_A = Taylor1(constant_term(marsden_α) * constant_term(tmp94), order)
+    tmp96 = Taylor1(constant_term(g_r_quotient) ^ float(constant_term(marsden_n)), order)
+    tmp97 = Taylor1(zero(constant_term(g_r_quotient)), order)
+    tmp98 = Taylor1(constant_term(1) + constant_term(tmp96), order)
+    g_r_B = Taylor1(constant_term(tmp98) ^ float(constant_term(marsden_k)), order)
+    tmp99 = Taylor1(zero(constant_term(tmp98)), order)
     g_r = Taylor1(constant_term(g_r_A) * constant_term(g_r_B), order)
     A2_t_g_r = Taylor1(constant_term(g_r) * constant_term(q[7]), order)
     A1_t_g_r = Taylor1(constant_term(g_r) * constant_term(q[8]), order)
     A3_t_g_r = Taylor1(constant_term(g_r) * constant_term(q[9]), order)
-    tmp99 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_x_unit), order)
-    tmp100 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_x_unit), order)
-    tmp101 = Taylor1(constant_term(tmp99) + constant_term(tmp100), order)
-    tmp102 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_x_unit), order)
-    NGAx = Taylor1(constant_term(tmp101) + constant_term(tmp102), order)
-    tmp103 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_y_unit), order)
-    tmp104 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_y_unit), order)
-    tmp105 = Taylor1(constant_term(tmp103) + constant_term(tmp104), order)
-    tmp106 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_y_unit), order)
-    NGAy = Taylor1(constant_term(tmp105) + constant_term(tmp106), order)
-    tmp107 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_z_unit), order)
-    tmp108 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_z_unit), order)
-    tmp109 = Taylor1(constant_term(tmp107) + constant_term(tmp108), order)
-    tmp110 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_z_unit), order)
-    NGAz = Taylor1(constant_term(tmp109) + constant_term(tmp110), order)
-    tmp111 = Taylor1(constant_term(postNewtonX) + constant_term(accX), order)
-    dq[4] = Taylor1(constant_term(tmp111) + constant_term(NGAx), order)
-    tmp112 = Taylor1(constant_term(postNewtonY) + constant_term(accY), order)
-    dq[5] = Taylor1(constant_term(tmp112) + constant_term(NGAy), order)
-    tmp113 = Taylor1(constant_term(postNewtonZ) + constant_term(accZ), order)
-    dq[6] = Taylor1(constant_term(tmp113) + constant_term(NGAz), order)
+    tmp100 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_x_unit), order)
+    tmp101 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_x_unit), order)
+    tmp102 = Taylor1(constant_term(tmp100) + constant_term(tmp101), order)
+    tmp103 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_x_unit), order)
+    NGAx = Taylor1(constant_term(tmp102) + constant_term(tmp103), order)
+    tmp104 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_y_unit), order)
+    tmp105 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_y_unit), order)
+    tmp106 = Taylor1(constant_term(tmp104) + constant_term(tmp105), order)
+    tmp107 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_y_unit), order)
+    NGAy = Taylor1(constant_term(tmp106) + constant_term(tmp107), order)
+    tmp108 = Taylor1(constant_term(A2_t_g_r) * constant_term(t_z_unit), order)
+    tmp109 = Taylor1(constant_term(A1_t_g_r) * constant_term(r_z_unit), order)
+    tmp110 = Taylor1(constant_term(tmp108) + constant_term(tmp109), order)
+    tmp111 = Taylor1(constant_term(A3_t_g_r) * constant_term(h_z_unit), order)
+    NGAz = Taylor1(constant_term(tmp110) + constant_term(tmp111), order)
+    tmp112 = Taylor1(constant_term(postNewtonX) + constant_term(accX), order)
+    dq[4] = Taylor1(constant_term(tmp112) + constant_term(NGAx), order)
+    tmp113 = Taylor1(constant_term(postNewtonY) + constant_term(accY), order)
+    dq[5] = Taylor1(constant_term(tmp113) + constant_term(NGAy), order)
+    tmp114 = Taylor1(constant_term(postNewtonZ) + constant_term(accZ), order)
+    dq[6] = Taylor1(constant_term(tmp114) + constant_term(NGAz), order)
     dq[7] = Taylor1(identity(constant_term(zero_q_1)), order)
     dq[8] = Taylor1(identity(constant_term(zero_q_1)), order)
     dq[9] = Taylor1(identity(constant_term(zero_q_1)), order)
-    return TaylorIntegration.RetAlloc{Taylor1{_S}}([tmp24, tmp26, tmp28, tmp29, tmp60, tmp61, tmp62, tmp63, tmp64, tmp65, tmp66, tmp68, tmp70, tmp71, tmp73, tmp75, tmp76, tmp77, tmp78, tmp79, tmp80, tmp81, tmp83, tmp85, tmp86, tmp88, tmp90, tmp91, tmp92, tmp93, tmp95, tmp97, tmp99, tmp100, tmp101, tmp102, tmp103, tmp104, tmp105, tmp106, tmp107, tmp108, tmp109, tmp110, tmp111, tmp112, tmp113, pntempX, pntempY, pntempZ, temp_accX, temp_accY, temp_accZ, accX, accY, accZ, tmp25, tmp27, tmp30, _4dq1, _4dq2, _4dq3, postNewtonX, postNewtonY, postNewtonZ, h_x, h_y, h_z, tmp67, tmp69, tmp72, h_norm, tmp74, h_x_unit, h_y_unit, h_z_unit, t_x, t_y, t_z, tmp82, tmp84, tmp87, t_norm, tmp89, t_x_unit, t_y_unit, t_z_unit, r_x_unit, r_y_unit, r_z_unit, g_r_quotient, tmp94, g_r_A, tmp96, g_r_B, tmp98, g_r, A2_t_g_r, A1_t_g_r, A3_t_g_r, NGAx, NGAy, NGAz], [X, Y, Z, r_p2, r_p4, r_p1d2, r_p3d2, newtonianCoeff, ui, vi, wi, U, V, W, _4U_m_3X, _4V_m_3Y, _4W_m_3Z, UU, VV, WW, newtonian1b_Potential, newtonianNb_Potential, newton_acc_X, newton_acc_Y, newton_acc_Z, v2, vi_dot_vj, pn2, U_t_pn2, V_t_pn2, W_t_pn2, pn3, pNX_t_pn3, pNY_t_pn3, pNZ_t_pn3, _4ϕj, ϕi_plus_4ϕj, sj2_plus_2si2_minus_4vivj, ϕs_and_vs, pn1t1_7, pNX_t_X, pNY_t_Y, pNZ_t_Z, pn1, X_t_pn1, Y_t_pn1, Z_t_pn1, t31, t32, t33, r_sin_ϕ, sin_ϕ, sin2_ϕ, F_J2_x, F_J2_y, F_J2_z, F_J2_x1, F_J2_y1, F_J2_z1, F_J2_x2, F_J2_y2, F_J2_z2, P_2_sin_ϕ, ∂P_2_sin_ϕ, Λ2j_div_r4, F_J2_ξ, F_J2_ζ, ξx, ξy, ξz, ζx, ζy, ζz, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16, tmp17, tmp18, tmp19, tmp20, tmp21, tmp22, tmp23, temp_004, tmp31, tmp32, tmp33, tmp34, tmp35, tmp36, pn2x, pn2y, pn2z, tmp37, tmp38, tmp39, tmp40, tmp41, tmp42, tmp43, tmp44, tmp45, tmp46, tmp47, tmp48, tmp49, Xij_t_Ui, Yij_t_Vi, Zij_t_Wi, tmp50, Rij_dot_Vi, tmp51, tmp52, pn1t7, tmp53, pn1t2_7, tmp54, tmp55, tmp56, tmp57, termpnx, sumpnx, tmp58, termpny, sumpny, tmp59, termpnz, sumpnz], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
+    return TaylorIntegration.RetAlloc{Taylor1{_S}}([tmp24, tmp26, tmp28, tmp29, tmp60, tmp61, tmp62, tmp63, tmp64, tmp65, tmp66, tmp68, tmp70, tmp71, tmp73, tmp75, tmp76, tmp77, tmp78, tmp79, tmp80, tmp81, tmp83, tmp85, tmp86, tmp88, tmp90, tmp91, tmp92, tmp93, tmp94, tmp96, tmp98, tmp100, tmp101, tmp102, tmp103, tmp104, tmp105, tmp106, tmp107, tmp108, tmp109, tmp110, tmp111, tmp112, tmp113, tmp114, pntempX, pntempY, pntempZ, temp_accX, temp_accY, temp_accZ, accX, accY, accZ, tmp25, tmp27, tmp30, _4dq1, _4dq2, _4dq3, postNewtonX, postNewtonY, postNewtonZ, h_x, h_y, h_z, tmp67, tmp69, tmp72, h_norm, tmp74, h_x_unit, h_y_unit, h_z_unit, t_x, t_y, t_z, tmp82, tmp84, tmp87, t_norm, tmp89, t_x_unit, t_y_unit, t_z_unit, r_x_unit, r_y_unit, r_z_unit, g_r_quotient, tmp95, g_r_A, tmp97, g_r_B, tmp99, g_r, A2_t_g_r, A1_t_g_r, A3_t_g_r, NGAx, NGAy, NGAz], [X, Y, Z, r_p2, r_p4, r_m1, r_m3, newtonianCoeff, ui, vi, wi, U, V, W, _4U_m_3X, _4V_m_3Y, _4W_m_3Z, UU, VV, WW, newtonian1b_Potential, newtonianNb_Potential, newton_acc_X, newton_acc_Y, newton_acc_Z, v2, vi_dot_vj, pn2, U_t_pn2, V_t_pn2, W_t_pn2, pn3, pNX_t_pn3, pNY_t_pn3, pNZ_t_pn3, _4ϕj, ϕi_plus_4ϕj, sj2_plus_2si2_minus_4vivj, ϕs_and_vs, pn1t1_7, pNX_t_X, pNY_t_Y, pNZ_t_Z, pn1, X_t_pn1, Y_t_pn1, Z_t_pn1, t31, t32, t33, r_sin_ϕ, sin_ϕ, sin2_ϕ, F_J2_x, F_J2_y, F_J2_z, F_J2_x1, F_J2_y1, F_J2_z1, F_J2_x2, F_J2_y2, F_J2_z2, P_2_sin_ϕ, ∂P_2_sin_ϕ, Λ2j_div_r4, F_J2_ξ, F_J2_ζ, ξx, ξy, ξz, ζx, ζy, ζz, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16, tmp17, tmp18, tmp19, tmp20, tmp21, tmp22, tmp23, temp_004, tmp31, tmp32, tmp33, tmp34, tmp35, tmp36, pn2x, pn2y, pn2z, tmp37, tmp38, tmp39, tmp40, tmp41, tmp42, tmp43, tmp44, tmp45, tmp46, tmp47, tmp48, tmp49, Xij_t_Ui, Yij_t_Vi, Zij_t_Wi, tmp50, Rij_dot_Vi, tmp51, tmp52, pn1t7, tmp53, pn1t2_7, tmp54, tmp55, tmp56, tmp57, termpnx, sumpnx, tmp58, termpny, sumpny, tmp59, termpnz, sumpnz], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
 end
 
 @cyclicbarrier function TaylorIntegration.jetcoeffs!(::Val{nongravs!}, t::Taylor1{_T}, q::AbstractArray{Taylor1{_S}, _N}, dq::AbstractArray{Taylor1{_S}, _N}, params, __ralloc::TaylorIntegration.RetAlloc{Taylor1{_S}}) where {_T <: Real, _S <: Number, _N}
@@ -710,9 +711,9 @@ end
     tmp91 = __ralloc.v0[28]
     tmp92 = __ralloc.v0[29]
     tmp93 = __ralloc.v0[30]
-    tmp95 = __ralloc.v0[31]
-    tmp97 = __ralloc.v0[32]
-    tmp99 = __ralloc.v0[33]
+    tmp94 = __ralloc.v0[31]
+    tmp96 = __ralloc.v0[32]
+    tmp98 = __ralloc.v0[33]
     tmp100 = __ralloc.v0[34]
     tmp101 = __ralloc.v0[35]
     tmp102 = __ralloc.v0[36]
@@ -727,69 +728,70 @@ end
     tmp111 = __ralloc.v0[45]
     tmp112 = __ralloc.v0[46]
     tmp113 = __ralloc.v0[47]
-    pntempX = __ralloc.v0[48]
-    pntempY = __ralloc.v0[49]
-    pntempZ = __ralloc.v0[50]
-    temp_accX = __ralloc.v0[51]
-    temp_accY = __ralloc.v0[52]
-    temp_accZ = __ralloc.v0[53]
-    accX = __ralloc.v0[54]
-    accY = __ralloc.v0[55]
-    accZ = __ralloc.v0[56]
-    tmp25 = __ralloc.v0[57]
-    tmp27 = __ralloc.v0[58]
-    tmp30 = __ralloc.v0[59]
-    _4dq1 = __ralloc.v0[60]
-    _4dq2 = __ralloc.v0[61]
-    _4dq3 = __ralloc.v0[62]
-    postNewtonX = __ralloc.v0[63]
-    postNewtonY = __ralloc.v0[64]
-    postNewtonZ = __ralloc.v0[65]
-    h_x = __ralloc.v0[66]
-    h_y = __ralloc.v0[67]
-    h_z = __ralloc.v0[68]
-    tmp67 = __ralloc.v0[69]
-    tmp69 = __ralloc.v0[70]
-    tmp72 = __ralloc.v0[71]
-    h_norm = __ralloc.v0[72]
-    tmp74 = __ralloc.v0[73]
-    h_x_unit = __ralloc.v0[74]
-    h_y_unit = __ralloc.v0[75]
-    h_z_unit = __ralloc.v0[76]
-    t_x = __ralloc.v0[77]
-    t_y = __ralloc.v0[78]
-    t_z = __ralloc.v0[79]
-    tmp82 = __ralloc.v0[80]
-    tmp84 = __ralloc.v0[81]
-    tmp87 = __ralloc.v0[82]
-    t_norm = __ralloc.v0[83]
-    tmp89 = __ralloc.v0[84]
-    t_x_unit = __ralloc.v0[85]
-    t_y_unit = __ralloc.v0[86]
-    t_z_unit = __ralloc.v0[87]
-    r_x_unit = __ralloc.v0[88]
-    r_y_unit = __ralloc.v0[89]
-    r_z_unit = __ralloc.v0[90]
-    g_r_quotient = __ralloc.v0[91]
-    tmp94 = __ralloc.v0[92]
-    g_r_A = __ralloc.v0[93]
-    tmp96 = __ralloc.v0[94]
-    g_r_B = __ralloc.v0[95]
-    tmp98 = __ralloc.v0[96]
-    g_r = __ralloc.v0[97]
-    A2_t_g_r = __ralloc.v0[98]
-    A1_t_g_r = __ralloc.v0[99]
-    A3_t_g_r = __ralloc.v0[100]
-    NGAx = __ralloc.v0[101]
-    NGAy = __ralloc.v0[102]
-    NGAz = __ralloc.v0[103]
+    tmp114 = __ralloc.v0[48]
+    pntempX = __ralloc.v0[49]
+    pntempY = __ralloc.v0[50]
+    pntempZ = __ralloc.v0[51]
+    temp_accX = __ralloc.v0[52]
+    temp_accY = __ralloc.v0[53]
+    temp_accZ = __ralloc.v0[54]
+    accX = __ralloc.v0[55]
+    accY = __ralloc.v0[56]
+    accZ = __ralloc.v0[57]
+    tmp25 = __ralloc.v0[58]
+    tmp27 = __ralloc.v0[59]
+    tmp30 = __ralloc.v0[60]
+    _4dq1 = __ralloc.v0[61]
+    _4dq2 = __ralloc.v0[62]
+    _4dq3 = __ralloc.v0[63]
+    postNewtonX = __ralloc.v0[64]
+    postNewtonY = __ralloc.v0[65]
+    postNewtonZ = __ralloc.v0[66]
+    h_x = __ralloc.v0[67]
+    h_y = __ralloc.v0[68]
+    h_z = __ralloc.v0[69]
+    tmp67 = __ralloc.v0[70]
+    tmp69 = __ralloc.v0[71]
+    tmp72 = __ralloc.v0[72]
+    h_norm = __ralloc.v0[73]
+    tmp74 = __ralloc.v0[74]
+    h_x_unit = __ralloc.v0[75]
+    h_y_unit = __ralloc.v0[76]
+    h_z_unit = __ralloc.v0[77]
+    t_x = __ralloc.v0[78]
+    t_y = __ralloc.v0[79]
+    t_z = __ralloc.v0[80]
+    tmp82 = __ralloc.v0[81]
+    tmp84 = __ralloc.v0[82]
+    tmp87 = __ralloc.v0[83]
+    t_norm = __ralloc.v0[84]
+    tmp89 = __ralloc.v0[85]
+    t_x_unit = __ralloc.v0[86]
+    t_y_unit = __ralloc.v0[87]
+    t_z_unit = __ralloc.v0[88]
+    r_x_unit = __ralloc.v0[89]
+    r_y_unit = __ralloc.v0[90]
+    r_z_unit = __ralloc.v0[91]
+    g_r_quotient = __ralloc.v0[92]
+    tmp95 = __ralloc.v0[93]
+    g_r_A = __ralloc.v0[94]
+    tmp97 = __ralloc.v0[95]
+    g_r_B = __ralloc.v0[96]
+    tmp99 = __ralloc.v0[97]
+    g_r = __ralloc.v0[98]
+    A2_t_g_r = __ralloc.v0[99]
+    A1_t_g_r = __ralloc.v0[100]
+    A3_t_g_r = __ralloc.v0[101]
+    NGAx = __ralloc.v0[102]
+    NGAy = __ralloc.v0[103]
+    NGAz = __ralloc.v0[104]
     X = __ralloc.v1[1]
     Y = __ralloc.v1[2]
     Z = __ralloc.v1[3]
     r_p2 = __ralloc.v1[4]
     r_p4 = __ralloc.v1[5]
-    r_p1d2 = __ralloc.v1[6]
-    r_p3d2 = __ralloc.v1[7]
+    r_m1 = __ralloc.v1[6]
+    r_m3 = __ralloc.v1[7]
     newtonianCoeff = __ralloc.v1[8]
     ui = __ralloc.v1[9]
     vi = __ralloc.v1[10]
@@ -966,13 +968,13 @@ end
                 TaylorSeries.add!(tmp5[i], tmp1[i], tmp3[i], ord)
                 TaylorSeries.pow!(tmp6[i], Z[i], tmp7[i], 2, ord)
                 TaylorSeries.add!(r_p2[i], tmp5[i], tmp6[i], ord)
-                TaylorSeries.sqrt!(r_p1d2[i], r_p2[i], tmp8[i], ord)
-                TaylorSeries.mul!(r_p3d2[i], r_p2[i], r_p1d2[i], ord)
-                TaylorSeries.div!(newtonianCoeff[i], μ[i], r_p3d2[i], ord)
+                TaylorSeries.pow!(r_m3[i], r_p2[i], tmp8[i], -1.5, ord)
+                TaylorSeries.mul!(r_m1[i], r_p2[i], r_m3[i], ord)
+                TaylorSeries.mul!(newtonianCoeff[i], μ[i], r_m3[i], ord)
                 TaylorSeries.mul!(newton_acc_X[i], X[i], newtonianCoeff[i], ord)
                 TaylorSeries.mul!(newton_acc_Y[i], Y[i], newtonianCoeff[i], ord)
                 TaylorSeries.mul!(newton_acc_Z[i], Z[i], newtonianCoeff[i], ord)
-                TaylorSeries.div!(newtonian1b_Potential[i], μ[i], r_p1d2[i], ord)
+                TaylorSeries.mul!(newtonian1b_Potential[i], μ[i], r_m1[i], ord)
                 TaylorSeries.mul!(pn3[i], 3.5, newtonian1b_Potential[i], ord)
                 if UJ_interaction[i]
                     TaylorSeries.subst!(tmp9[i], X[i], ord)
@@ -983,7 +985,7 @@ end
                     TaylorSeries.mul!(t33[i], tmp11[i], M_[3, 3, i], ord)
                     TaylorSeries.add!(tmp12[i], t31[i], t32[i], ord)
                     TaylorSeries.add!(r_sin_ϕ[i], tmp12[i], t33[i], ord)
-                    TaylorSeries.div!(sin_ϕ[i], r_sin_ϕ[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(sin_ϕ[i], r_sin_ϕ[i], r_m1[i], ord)
                     TaylorSeries.pow!(sin2_ϕ[i], sin_ϕ[i], tmp13[i], 2, ord)
                     TaylorSeries.mul!(tmp14[i], 1.5, sin2_ϕ[i], ord)
                     TaylorSeries.subst!(P_2_sin_ϕ[i], tmp14[i], 0.5, ord)
@@ -996,11 +998,11 @@ end
                     TaylorSeries.subst!(tmp17[i], Λ2j_div_r4[i], ord)
                     TaylorSeries.mul!(F_J2_ζ[i], tmp17[i], ∂P_2_sin_ϕ[i], ord)
                     TaylorSeries.subst!(tmp18[i], X[i], ord)
-                    TaylorSeries.div!(ξx[i], tmp18[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(ξx[i], tmp18[i], r_m1[i], ord)
                     TaylorSeries.subst!(tmp19[i], Y[i], ord)
-                    TaylorSeries.div!(ξy[i], tmp19[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(ξy[i], tmp19[i], r_m1[i], ord)
                     TaylorSeries.subst!(tmp20[i], Z[i], ord)
-                    TaylorSeries.div!(ξz[i], tmp20[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(ξz[i], tmp20[i], r_m1[i], ord)
                     TaylorSeries.mul!(tmp21[i], sin_ϕ[i], ξx[i], ord)
                     TaylorSeries.subst!(ζx[i], M_[1, 3, i], tmp21[i], ord)
                     TaylorSeries.mul!(tmp22[i], sin_ϕ[i], ξy[i], ord)
@@ -1173,43 +1175,44 @@ end
         TaylorSeries.div!(t_x_unit, t_x, t_norm, ord)
         TaylorSeries.div!(t_y_unit, t_y, t_norm, ord)
         TaylorSeries.div!(t_z_unit, t_z, t_norm, ord)
-        TaylorSeries.div!(tmp90, X[1], r_p1d2[1], ord)
+        TaylorSeries.mul!(tmp90, X[1], r_m1[1], ord)
         TaylorSeries.subst!(r_x_unit, tmp90, ord)
-        TaylorSeries.div!(tmp91, Y[1], r_p1d2[1], ord)
+        TaylorSeries.mul!(tmp91, Y[1], r_m1[1], ord)
         TaylorSeries.subst!(r_y_unit, tmp91, ord)
-        TaylorSeries.div!(tmp92, Z[1], r_p1d2[1], ord)
+        TaylorSeries.mul!(tmp92, Z[1], r_m1[1], ord)
         TaylorSeries.subst!(r_z_unit, tmp92, ord)
-        TaylorSeries.div!(g_r_quotient, r_p1d2[1], marsden_r₀, ord)
-        TaylorSeries.pow!(tmp93, g_r_quotient, tmp94, marsden_m, ord)
-        TaylorSeries.mul!(g_r_A, marsden_α, tmp93, ord)
-        TaylorSeries.pow!(tmp95, g_r_quotient, tmp96, marsden_n, ord)
-        TaylorSeries.add!(tmp97, 1, tmp95, ord)
-        TaylorSeries.pow!(g_r_B, tmp97, tmp98, marsden_k, ord)
+        TaylorSeries.mul!(tmp93, r_p2[1], r_m1[1], ord)
+        TaylorSeries.div!(g_r_quotient, tmp93, marsden_r₀, ord)
+        TaylorSeries.pow!(tmp94, g_r_quotient, tmp95, marsden_m, ord)
+        TaylorSeries.mul!(g_r_A, marsden_α, tmp94, ord)
+        TaylorSeries.pow!(tmp96, g_r_quotient, tmp97, marsden_n, ord)
+        TaylorSeries.add!(tmp98, 1, tmp96, ord)
+        TaylorSeries.pow!(g_r_B, tmp98, tmp99, marsden_k, ord)
         TaylorSeries.mul!(g_r, g_r_A, g_r_B, ord)
         TaylorSeries.mul!(A2_t_g_r, g_r, q[7], ord)
         TaylorSeries.mul!(A1_t_g_r, g_r, q[8], ord)
         TaylorSeries.mul!(A3_t_g_r, g_r, q[9], ord)
-        TaylorSeries.mul!(tmp99, A2_t_g_r, t_x_unit, ord)
-        TaylorSeries.mul!(tmp100, A1_t_g_r, r_x_unit, ord)
-        TaylorSeries.add!(tmp101, tmp99, tmp100, ord)
-        TaylorSeries.mul!(tmp102, A3_t_g_r, h_x_unit, ord)
-        TaylorSeries.add!(NGAx, tmp101, tmp102, ord)
-        TaylorSeries.mul!(tmp103, A2_t_g_r, t_y_unit, ord)
-        TaylorSeries.mul!(tmp104, A1_t_g_r, r_y_unit, ord)
-        TaylorSeries.add!(tmp105, tmp103, tmp104, ord)
-        TaylorSeries.mul!(tmp106, A3_t_g_r, h_y_unit, ord)
-        TaylorSeries.add!(NGAy, tmp105, tmp106, ord)
-        TaylorSeries.mul!(tmp107, A2_t_g_r, t_z_unit, ord)
-        TaylorSeries.mul!(tmp108, A1_t_g_r, r_z_unit, ord)
-        TaylorSeries.add!(tmp109, tmp107, tmp108, ord)
-        TaylorSeries.mul!(tmp110, A3_t_g_r, h_z_unit, ord)
-        TaylorSeries.add!(NGAz, tmp109, tmp110, ord)
-        TaylorSeries.add!(tmp111, postNewtonX, accX, ord)
-        TaylorSeries.add!(dq[4], tmp111, NGAx, ord)
-        TaylorSeries.add!(tmp112, postNewtonY, accY, ord)
-        TaylorSeries.add!(dq[5], tmp112, NGAy, ord)
-        TaylorSeries.add!(tmp113, postNewtonZ, accZ, ord)
-        TaylorSeries.add!(dq[6], tmp113, NGAz, ord)
+        TaylorSeries.mul!(tmp100, A2_t_g_r, t_x_unit, ord)
+        TaylorSeries.mul!(tmp101, A1_t_g_r, r_x_unit, ord)
+        TaylorSeries.add!(tmp102, tmp100, tmp101, ord)
+        TaylorSeries.mul!(tmp103, A3_t_g_r, h_x_unit, ord)
+        TaylorSeries.add!(NGAx, tmp102, tmp103, ord)
+        TaylorSeries.mul!(tmp104, A2_t_g_r, t_y_unit, ord)
+        TaylorSeries.mul!(tmp105, A1_t_g_r, r_y_unit, ord)
+        TaylorSeries.add!(tmp106, tmp104, tmp105, ord)
+        TaylorSeries.mul!(tmp107, A3_t_g_r, h_y_unit, ord)
+        TaylorSeries.add!(NGAy, tmp106, tmp107, ord)
+        TaylorSeries.mul!(tmp108, A2_t_g_r, t_z_unit, ord)
+        TaylorSeries.mul!(tmp109, A1_t_g_r, r_z_unit, ord)
+        TaylorSeries.add!(tmp110, tmp108, tmp109, ord)
+        TaylorSeries.mul!(tmp111, A3_t_g_r, h_z_unit, ord)
+        TaylorSeries.add!(NGAz, tmp110, tmp111, ord)
+        TaylorSeries.add!(tmp112, postNewtonX, accX, ord)
+        TaylorSeries.add!(dq[4], tmp112, NGAx, ord)
+        TaylorSeries.add!(tmp113, postNewtonY, accY, ord)
+        TaylorSeries.add!(dq[5], tmp113, NGAy, ord)
+        TaylorSeries.add!(tmp114, postNewtonZ, accZ, ord)
+        TaylorSeries.add!(dq[6], tmp114, NGAz, ord)
         TaylorSeries.identity!(dq[7], zero_q_1, ord)
         TaylorSeries.identity!(dq[8], zero_q_1, ord)
         TaylorSeries.identity!(dq[9], zero_q_1, ord)
@@ -1240,8 +1243,8 @@ end
     Z = Array{S}(undef, N)
     r_p2 = Array{S}(undef, N)
     r_p4 = Array{S}(undef, N)
-    r_p1d2 = Array{S}(undef, N)
-    r_p3d2 = Array{S}(undef, N)
+    r_m1 = Array{S}(undef, N)
+    r_m3 = Array{S}(undef, N)
     newtonianCoeff = Array{S}(undef, N)
     ui = Array{S}(undef, N - 1)
     vi = Array{S}(undef, N - 1)
@@ -1426,14 +1429,14 @@ end
             tmp6[i] = Taylor1(constant_term(Z[i]) ^ float(constant_term(2)), order)
             tmp7[i] = Taylor1(zero(constant_term(Z[i])), order)
             r_p2[i] = Taylor1(constant_term(tmp5[i]) + constant_term(tmp6[i]), order)
-            r_p1d2[i] = Taylor1(sqrt(constant_term(r_p2[i])), order)
+            r_m3[i] = Taylor1(constant_term(r_p2[i]) ^ float(constant_term(-1.5)), order)
             tmp8[i] = Taylor1(zero(constant_term(r_p2[i])), order)
-            r_p3d2[i] = Taylor1(constant_term(r_p2[i]) * constant_term(r_p1d2[i]), order)
-            newtonianCoeff[i] = Taylor1(constant_term(μ[i]) / constant_term(r_p3d2[i]), order)
+            r_m1[i] = Taylor1(constant_term(r_p2[i]) * constant_term(r_m3[i]), order)
+            newtonianCoeff[i] = Taylor1(constant_term(μ[i]) * constant_term(r_m3[i]), order)
             newton_acc_X[i] = Taylor1(constant_term(X[i]) * constant_term(newtonianCoeff[i]), order)
             newton_acc_Y[i] = Taylor1(constant_term(Y[i]) * constant_term(newtonianCoeff[i]), order)
             newton_acc_Z[i] = Taylor1(constant_term(Z[i]) * constant_term(newtonianCoeff[i]), order)
-            newtonian1b_Potential[i] = Taylor1(constant_term(μ[i]) / constant_term(r_p1d2[i]), order)
+            newtonian1b_Potential[i] = Taylor1(constant_term(μ[i]) * constant_term(r_m1[i]), order)
             pn3[i] = Taylor1(constant_term(3.5) * constant_term(newtonian1b_Potential[i]), order)
             if UJ_interaction[i]
                 tmp9[i] = Taylor1(-(constant_term(X[i])), order)
@@ -1444,7 +1447,7 @@ end
                 t33[i] = Taylor1(constant_term(tmp11[i]) * constant_term(M_[3, 3, i]), order)
                 tmp12[i] = Taylor1(constant_term(t31[i]) + constant_term(t32[i]), order)
                 r_sin_ϕ[i] = Taylor1(constant_term(tmp12[i]) + constant_term(t33[i]), order)
-                sin_ϕ[i] = Taylor1(constant_term(r_sin_ϕ[i]) / constant_term(r_p1d2[i]), order)
+                sin_ϕ[i] = Taylor1(constant_term(r_sin_ϕ[i]) * constant_term(r_m1[i]), order)
                 sin2_ϕ[i] = Taylor1(constant_term(sin_ϕ[i]) ^ float(constant_term(2)), order)
                 tmp13[i] = Taylor1(zero(constant_term(sin_ϕ[i])), order)
                 tmp14[i] = Taylor1(constant_term(1.5) * constant_term(sin2_ϕ[i]), order)
@@ -1458,11 +1461,11 @@ end
                 tmp17[i] = Taylor1(-(constant_term(Λ2j_div_r4[i])), order)
                 F_J2_ζ[i] = Taylor1(constant_term(tmp17[i]) * constant_term(∂P_2_sin_ϕ[i]), order)
                 tmp18[i] = Taylor1(-(constant_term(X[i])), order)
-                ξx[i] = Taylor1(constant_term(tmp18[i]) / constant_term(r_p1d2[i]), order)
+                ξx[i] = Taylor1(constant_term(tmp18[i]) * constant_term(r_m1[i]), order)
                 tmp19[i] = Taylor1(-(constant_term(Y[i])), order)
-                ξy[i] = Taylor1(constant_term(tmp19[i]) / constant_term(r_p1d2[i]), order)
+                ξy[i] = Taylor1(constant_term(tmp19[i]) * constant_term(r_m1[i]), order)
                 tmp20[i] = Taylor1(-(constant_term(Z[i])), order)
-                ξz[i] = Taylor1(constant_term(tmp20[i]) / constant_term(r_p1d2[i]), order)
+                ξz[i] = Taylor1(constant_term(tmp20[i]) * constant_term(r_m1[i]), order)
                 tmp21[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξx[i]), order)
                 ζx[i] = Taylor1(constant_term(M_[1, 3, i]) - constant_term(tmp21[i]), order)
                 tmp22[i] = Taylor1(constant_term(sin_ϕ[i]) * constant_term(ξy[i]), order)
@@ -1789,7 +1792,7 @@ end
     dq[4] = Taylor1(constant_term(postNewtonX) + constant_term(accX), order)
     dq[5] = Taylor1(constant_term(postNewtonY) + constant_term(accY), order)
     dq[6] = Taylor1(constant_term(postNewtonZ) + constant_term(accZ), order)
-    return TaylorIntegration.RetAlloc{Taylor1{_S}}([tmp24, tmp26, tmp28, tmp29, pntempX, pntempY, pntempZ, temp_accX, temp_accY, temp_accZ, accX, accY, accZ, tmp25, tmp27, tmp30, _4dq1, _4dq2, _4dq3, postNewtonX, postNewtonY, postNewtonZ], [X, Y, Z, r_p2, r_p4, r_p1d2, r_p3d2, newtonianCoeff, ui, vi, wi, U, V, W, _4U_m_3X, _4V_m_3Y, _4W_m_3Z, UU, VV, WW, newtonian1b_Potential, newtonianNb_Potential, newton_acc_X, newton_acc_Y, newton_acc_Z, v2, vi_dot_vj, pn2, U_t_pn2, V_t_pn2, W_t_pn2, pn3, pNX_t_pn3, pNY_t_pn3, pNZ_t_pn3, _4ϕj, ϕi_plus_4ϕj, sj2_plus_2si2_minus_4vivj, ϕs_and_vs, pn1t1_7, pNX_t_X, pNY_t_Y, pNZ_t_Z, pn1, X_t_pn1, Y_t_pn1, Z_t_pn1, t31, t32, t33, r_sin_ϕ, sin_ϕ, sin2_ϕ, F_J2_x, F_J2_y, F_J2_z, F_J2_x1, F_J2_y1, F_J2_z1, F_J2_x2, F_J2_y2, F_J2_z2, P_2_sin_ϕ, ∂P_2_sin_ϕ, Λ2j_div_r4, F_J2_ξ, F_J2_ζ, ξx, ξy, ξz, ζx, ζy, ζz, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16, tmp17, tmp18, tmp19, tmp20, tmp21, tmp22, tmp23, temp_004, tmp31, tmp32, tmp33, tmp34, tmp35, tmp36, pn2x, pn2y, pn2z, tmp37, tmp38, tmp39, tmp40, tmp41, tmp42, tmp43, tmp44, tmp45, tmp46, tmp47, tmp48, tmp49, Xij_t_Ui, Yij_t_Vi, Zij_t_Wi, tmp50, Rij_dot_Vi, tmp51, tmp52, pn1t7, tmp53, pn1t2_7, tmp54, tmp55, tmp56, tmp57, termpnx, sumpnx, tmp58, termpny, sumpny, tmp59, termpnz, sumpnz], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
+    return TaylorIntegration.RetAlloc{Taylor1{_S}}([tmp24, tmp26, tmp28, tmp29, pntempX, pntempY, pntempZ, temp_accX, temp_accY, temp_accZ, accX, accY, accZ, tmp25, tmp27, tmp30, _4dq1, _4dq2, _4dq3, postNewtonX, postNewtonY, postNewtonZ], [X, Y, Z, r_p2, r_p4, r_m1, r_m3, newtonianCoeff, ui, vi, wi, U, V, W, _4U_m_3X, _4V_m_3Y, _4W_m_3Z, UU, VV, WW, newtonian1b_Potential, newtonianNb_Potential, newton_acc_X, newton_acc_Y, newton_acc_Z, v2, vi_dot_vj, pn2, U_t_pn2, V_t_pn2, W_t_pn2, pn3, pNX_t_pn3, pNY_t_pn3, pNZ_t_pn3, _4ϕj, ϕi_plus_4ϕj, sj2_plus_2si2_minus_4vivj, ϕs_and_vs, pn1t1_7, pNX_t_X, pNY_t_Y, pNZ_t_Z, pn1, X_t_pn1, Y_t_pn1, Z_t_pn1, t31, t32, t33, r_sin_ϕ, sin_ϕ, sin2_ϕ, F_J2_x, F_J2_y, F_J2_z, F_J2_x1, F_J2_y1, F_J2_z1, F_J2_x2, F_J2_y2, F_J2_z2, P_2_sin_ϕ, ∂P_2_sin_ϕ, Λ2j_div_r4, F_J2_ξ, F_J2_ζ, ξx, ξy, ξz, ζx, ζy, ζz, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, tmp10, tmp11, tmp12, tmp13, tmp14, tmp15, tmp16, tmp17, tmp18, tmp19, tmp20, tmp21, tmp22, tmp23, temp_004, tmp31, tmp32, tmp33, tmp34, tmp35, tmp36, pn2x, pn2y, pn2z, tmp37, tmp38, tmp39, tmp40, tmp41, tmp42, tmp43, tmp44, tmp45, tmp46, tmp47, tmp48, tmp49, Xij_t_Ui, Yij_t_Vi, Zij_t_Wi, tmp50, Rij_dot_Vi, tmp51, tmp52, pn1t7, tmp53, pn1t2_7, tmp54, tmp55, tmp56, tmp57, termpnx, sumpnx, tmp58, termpny, sumpny, tmp59, termpnz, sumpnz], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
 end
 
 @cyclicbarrier function TaylorIntegration.jetcoeffs!(::Val{gravityonly!}, t::Taylor1{_T}, q::AbstractArray{Taylor1{_S}, _N}, dq::AbstractArray{Taylor1{_S}, _N}, params, __ralloc::TaylorIntegration.RetAlloc{Taylor1{_S}}) where {_T <: Real, _S <: Number, _N}
@@ -1821,8 +1824,8 @@ end
     Z = __ralloc.v1[3]
     r_p2 = __ralloc.v1[4]
     r_p4 = __ralloc.v1[5]
-    r_p1d2 = __ralloc.v1[6]
-    r_p3d2 = __ralloc.v1[7]
+    r_m1 = __ralloc.v1[6]
+    r_m3 = __ralloc.v1[7]
     newtonianCoeff = __ralloc.v1[8]
     ui = __ralloc.v1[9]
     vi = __ralloc.v1[10]
@@ -1994,13 +1997,13 @@ end
                 TaylorSeries.add!(tmp5[i], tmp1[i], tmp3[i], ord)
                 TaylorSeries.pow!(tmp6[i], Z[i], tmp7[i], 2, ord)
                 TaylorSeries.add!(r_p2[i], tmp5[i], tmp6[i], ord)
-                TaylorSeries.sqrt!(r_p1d2[i], r_p2[i], tmp8[i], ord)
-                TaylorSeries.mul!(r_p3d2[i], r_p2[i], r_p1d2[i], ord)
-                TaylorSeries.div!(newtonianCoeff[i], μ[i], r_p3d2[i], ord)
+                TaylorSeries.pow!(r_m3[i], r_p2[i], tmp8[i], -1.5, ord)
+                TaylorSeries.mul!(r_m1[i], r_p2[i], r_m3[i], ord)
+                TaylorSeries.mul!(newtonianCoeff[i], μ[i], r_m3[i], ord)
                 TaylorSeries.mul!(newton_acc_X[i], X[i], newtonianCoeff[i], ord)
                 TaylorSeries.mul!(newton_acc_Y[i], Y[i], newtonianCoeff[i], ord)
                 TaylorSeries.mul!(newton_acc_Z[i], Z[i], newtonianCoeff[i], ord)
-                TaylorSeries.div!(newtonian1b_Potential[i], μ[i], r_p1d2[i], ord)
+                TaylorSeries.mul!(newtonian1b_Potential[i], μ[i], r_m1[i], ord)
                 TaylorSeries.mul!(pn3[i], 3.5, newtonian1b_Potential[i], ord)
                 if UJ_interaction[i]
                     TaylorSeries.subst!(tmp9[i], X[i], ord)
@@ -2011,7 +2014,7 @@ end
                     TaylorSeries.mul!(t33[i], tmp11[i], M_[3, 3, i], ord)
                     TaylorSeries.add!(tmp12[i], t31[i], t32[i], ord)
                     TaylorSeries.add!(r_sin_ϕ[i], tmp12[i], t33[i], ord)
-                    TaylorSeries.div!(sin_ϕ[i], r_sin_ϕ[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(sin_ϕ[i], r_sin_ϕ[i], r_m1[i], ord)
                     TaylorSeries.pow!(sin2_ϕ[i], sin_ϕ[i], tmp13[i], 2, ord)
                     TaylorSeries.mul!(tmp14[i], 1.5, sin2_ϕ[i], ord)
                     TaylorSeries.subst!(P_2_sin_ϕ[i], tmp14[i], 0.5, ord)
@@ -2024,11 +2027,11 @@ end
                     TaylorSeries.subst!(tmp17[i], Λ2j_div_r4[i], ord)
                     TaylorSeries.mul!(F_J2_ζ[i], tmp17[i], ∂P_2_sin_ϕ[i], ord)
                     TaylorSeries.subst!(tmp18[i], X[i], ord)
-                    TaylorSeries.div!(ξx[i], tmp18[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(ξx[i], tmp18[i], r_m1[i], ord)
                     TaylorSeries.subst!(tmp19[i], Y[i], ord)
-                    TaylorSeries.div!(ξy[i], tmp19[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(ξy[i], tmp19[i], r_m1[i], ord)
                     TaylorSeries.subst!(tmp20[i], Z[i], ord)
-                    TaylorSeries.div!(ξz[i], tmp20[i], r_p1d2[i], ord)
+                    TaylorSeries.mul!(ξz[i], tmp20[i], r_m1[i], ord)
                     TaylorSeries.mul!(tmp21[i], sin_ϕ[i], ξx[i], ord)
                     TaylorSeries.subst!(ζx[i], M_[1, 3, i], tmp21[i], ord)
                     TaylorSeries.mul!(tmp22[i], sin_ϕ[i], ξy[i], ord)
@@ -2190,7 +2193,7 @@ end
     Y = Array{S}(undef, N)
     Z = Array{S}(undef, N)
     r_p2 = Array{S}(undef, N)
-    r_p3d2 = Array{S}(undef, N)
+    r_m3 = Array{S}(undef, N)
     newtonianCoeff = Array{S}(undef, N)
     newton_acc_X = Array{S}(undef, N)
     newton_acc_Y = Array{S}(undef, N)
@@ -2248,9 +2251,9 @@ end
             tmp6[i] = Taylor1(constant_term(Z[i]) ^ float(constant_term(2)), order)
             tmp7[i] = Taylor1(zero(constant_term(Z[i])), order)
             r_p2[i] = Taylor1(constant_term(tmp5[i]) + constant_term(tmp6[i]), order)
-            r_p3d2[i] = Taylor1(constant_term(r_p2[i]) ^ float(constant_term(1.5)), order)
+            r_m3[i] = Taylor1(constant_term(r_p2[i]) ^ float(constant_term(-1.5)), order)
             tmp8[i] = Taylor1(zero(constant_term(r_p2[i])), order)
-            newtonianCoeff[i] = Taylor1(constant_term(μ[i]) / constant_term(r_p3d2[i]), order)
+            newtonianCoeff[i] = Taylor1(constant_term(μ[i]) * constant_term(r_m3[i]), order)
             newton_acc_X[i] = Taylor1(constant_term(X[i]) * constant_term(newtonianCoeff[i]), order)
             newton_acc_Y[i] = Taylor1(constant_term(Y[i]) * constant_term(newtonianCoeff[i]), order)
             newton_acc_Z[i] = Taylor1(constant_term(Z[i]) * constant_term(newtonianCoeff[i]), order)
@@ -2266,7 +2269,7 @@ end
     dq[4] = Taylor1(identity(constant_term(accX)), order)
     dq[5] = Taylor1(identity(constant_term(accY)), order)
     dq[6] = Taylor1(identity(constant_term(accZ)), order)
-    return TaylorIntegration.RetAlloc{Taylor1{_S}}([temp_accX, temp_accY, temp_accZ, accX, accY, accZ], [X, Y, Z, r_p2, r_p3d2, newtonianCoeff, newton_acc_X, newton_acc_Y, newton_acc_Z, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
+    return TaylorIntegration.RetAlloc{Taylor1{_S}}([temp_accX, temp_accY, temp_accZ, accX, accY, accZ], [X, Y, Z, r_p2, r_m3, newtonianCoeff, newton_acc_X, newton_acc_Y, newton_acc_Z, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
 end
 
 @cyclicbarrier function TaylorIntegration.jetcoeffs!(::Val{newtonian!}, t::Taylor1{_T}, q::AbstractArray{Taylor1{_S}, _N}, dq::AbstractArray{Taylor1{_S}, _N}, params, __ralloc::TaylorIntegration.RetAlloc{Taylor1{_S}}) where {_T <: Real, _S <: Number, _N}
@@ -2281,7 +2284,7 @@ end
     Y = __ralloc.v1[2]
     Z = __ralloc.v1[3]
     r_p2 = __ralloc.v1[4]
-    r_p3d2 = __ralloc.v1[5]
+    r_m3 = __ralloc.v1[5]
     newtonianCoeff = __ralloc.v1[6]
     newton_acc_X = __ralloc.v1[7]
     newton_acc_Y = __ralloc.v1[8]
@@ -2322,8 +2325,8 @@ end
                 TaylorSeries.add!(tmp5[i], tmp1[i], tmp3[i], ord)
                 TaylorSeries.pow!(tmp6[i], Z[i], tmp7[i], 2, ord)
                 TaylorSeries.add!(r_p2[i], tmp5[i], tmp6[i], ord)
-                TaylorSeries.pow!(r_p3d2[i], r_p2[i], tmp8[i], 1.5, ord)
-                TaylorSeries.div!(newtonianCoeff[i], μ[i], r_p3d2[i], ord)
+                TaylorSeries.pow!(r_m3[i], r_p2[i], tmp8[i], -1.5, ord)
+                TaylorSeries.mul!(newtonianCoeff[i], μ[i], r_m3[i], ord)
                 TaylorSeries.mul!(newton_acc_X[i], X[i], newtonianCoeff[i], ord)
                 TaylorSeries.mul!(newton_acc_Y[i], Y[i], newtonianCoeff[i], ord)
                 TaylorSeries.mul!(newton_acc_Z[i], Z[i], newtonianCoeff[i], ord)
@@ -2361,7 +2364,7 @@ end
     Y = Array{S}(undef, N)
     Z = Array{S}(undef, N)
     r_p2 = Array{S}(undef, N)
-    r_p3d2 = Array{S}(undef, N)
+    r_m3 = Array{S}(undef, N)
     newtonianCoeff = Array{S}(undef, N)
     newton_acc_X = Array{S}(undef, N)
     newton_acc_Y = Array{S}(undef, N)
@@ -2419,9 +2422,9 @@ end
             tmp6[i] = Taylor1(constant_term(Z[i]) ^ float(constant_term(2)), order)
             tmp7[i] = Taylor1(zero(constant_term(Z[i])), order)
             r_p2[i] = Taylor1(constant_term(tmp5[i]) + constant_term(tmp6[i]), order)
-            r_p3d2[i] = Taylor1(constant_term(r_p2[i]) ^ float(constant_term(1.5)), order)
+            r_m3[i] = Taylor1(constant_term(r_p2[i]) ^ float(constant_term(-1.5)), order)
             tmp8[i] = Taylor1(zero(constant_term(r_p2[i])), order)
-            newtonianCoeff[i] = Taylor1(constant_term(μ[i]) / constant_term(r_p3d2[i]), order)
+            newtonianCoeff[i] = Taylor1(constant_term(μ[i]) * constant_term(r_m3[i]), order)
             newton_acc_X[i] = Taylor1(constant_term(X[i]) * constant_term(newtonianCoeff[i]), order)
             newton_acc_Y[i] = Taylor1(constant_term(Y[i]) * constant_term(newtonianCoeff[i]), order)
             newton_acc_Z[i] = Taylor1(constant_term(Z[i]) * constant_term(newtonianCoeff[i]), order)
@@ -2437,7 +2440,7 @@ end
     dq[4] = Taylor1(identity(constant_term(accX)), order)
     dq[5] = Taylor1(identity(constant_term(accY)), order)
     dq[6] = Taylor1(identity(constant_term(accZ)), order)
-    return TaylorIntegration.RetAlloc{Taylor1{_S}}([temp_accX, temp_accY, temp_accZ, accX, accY, accZ], [X, Y, Z, r_p2, r_p3d2, newtonianCoeff, newton_acc_X, newton_acc_Y, newton_acc_Z, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
+    return TaylorIntegration.RetAlloc{Taylor1{_S}}([temp_accX, temp_accY, temp_accZ, accX, accY, accZ], [X, Y, Z, r_p2, r_m3, newtonianCoeff, newton_acc_X, newton_acc_Y, newton_acc_Z, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8], [Array{Taylor1{_S}, 2}(undef, 0, 0)], [Array{Taylor1{_S}, 3}(undef, 0, 0, 0)], [Array{Taylor1{_S}, 4}(undef, 0, 0, 0, 0)])
 end
 
 @cyclicbarrier function TaylorIntegration.jetcoeffs!(::Val{sunearthmoon!}, t::Taylor1{_T}, q::AbstractArray{Taylor1{_S}, _N}, dq::AbstractArray{Taylor1{_S}, _N}, params, __ralloc::TaylorIntegration.RetAlloc{Taylor1{_S}}) where {_T <: Real, _S <: Number, _N}
@@ -2452,7 +2455,7 @@ end
     Y = __ralloc.v1[2]
     Z = __ralloc.v1[3]
     r_p2 = __ralloc.v1[4]
-    r_p3d2 = __ralloc.v1[5]
+    r_m3 = __ralloc.v1[5]
     newtonianCoeff = __ralloc.v1[6]
     newton_acc_X = __ralloc.v1[7]
     newton_acc_Y = __ralloc.v1[8]
@@ -2493,8 +2496,8 @@ end
                 TaylorSeries.add!(tmp5[i], tmp1[i], tmp3[i], ord)
                 TaylorSeries.pow!(tmp6[i], Z[i], tmp7[i], 2, ord)
                 TaylorSeries.add!(r_p2[i], tmp5[i], tmp6[i], ord)
-                TaylorSeries.pow!(r_p3d2[i], r_p2[i], tmp8[i], 1.5, ord)
-                TaylorSeries.div!(newtonianCoeff[i], μ[i], r_p3d2[i], ord)
+                TaylorSeries.pow!(r_m3[i], r_p2[i], tmp8[i], -1.5, ord)
+                TaylorSeries.mul!(newtonianCoeff[i], μ[i], r_m3[i], ord)
                 TaylorSeries.mul!(newton_acc_X[i], X[i], newtonianCoeff[i], ord)
                 TaylorSeries.mul!(newton_acc_Y[i], Y[i], newtonianCoeff[i], ord)
                 TaylorSeries.mul!(newton_acc_Z[i], Z[i], newtonianCoeff[i], ord)
