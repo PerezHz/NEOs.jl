@@ -176,27 +176,56 @@ end
 
         Threads.threadpoolsize() == 1 && @warn "Running with a single thread; " *
             "all integrations use serial code"
+        # Jet transport variable of the Taylor1S initial conditions
+        dσ = NEOs.Taylor1S(Float64, Val(5))
 
         for (dynamics, q0) in ((nongravs!, q00NG), (gravityonly!, q00),
                                (newtonian!, q00), (sunearthmoon!, q00))
             @testset "$dynamics" begin
-                # The parsed methods are actually used when parse_eqs = true (a
-                # parsed method that throws makes TaylorIntegration silently fall
-                # back to parse_eqs = false)
-                for p in paramsv
-                    buffer = NEOs.PropagationBuffer(dynamics, q0, jd0, tlim, p)
-                    @test buffer.cache.parse_eqs === Val(p.parse_eqs)
-                end
-                sols = [NEOs.propagate(dynamics, q0, jd0, nyears, p) for p in paramsv]
-                # More than one step was taken
-                @test length(first(sols).t) > 2
-                # All integrations must agree exactly with the parsed serial one
-                for (p, sol) in zip(paramsv[2:end], sols[2:end])
-                    @testset "parse_eqs = $(p.parse_eqs), threads = $(p.threads)" begin
-                        @test sol == first(sols)
+                # Plain and Taylor1S initial conditions
+                for x0 in (q0, q0 .+ 1E-8 * dσ)
+                    # The parsed methods are actually used when parse_eqs = true (a
+                    # parsed method that throws makes TaylorIntegration silently fall
+                    # back to parse_eqs = false)
+                    for p in paramsv
+                        buffer = NEOs.PropagationBuffer(dynamics, x0, jd0, tlim, p)
+                        @test buffer.cache.parse_eqs === Val(p.parse_eqs)
+                    end
+                    sols = [NEOs.propagate(dynamics, x0, jd0, nyears, p) for p in paramsv]
+                    # More than one step was taken
+                    @test length(first(sols).t) > 2
+                    # All integrations must agree exactly with the parsed serial one
+                    for (p, sol) in zip(paramsv[2:end], sols[2:end])
+                        @testset "$(eltype(x0)), parse_eqs = $(p.parse_eqs), \
+                                  threads = $(p.threads)" begin
+                            @test sol == first(sols)
+                        end
                     end
                 end
             end
+        end
+    end
+
+    @testset "Newtonian point-mass accelerations" begin
+        jd0 = datetime2julian(DateTime(2023, 2, 25))
+        t0 = jd0 - PE.J2000
+        dt = 1e-4 # days
+        q0 = [-9.759018085743707E-01, 3.896554445697074E-01, 1.478066121706831E-01,
+              -9.071450085084557E-03, -9.353197026254517E-03, -5.610023032269034E-03]
+        for model in (newtonian!, sunearthmoon!), parsed in (false, true)
+            params = Parameters(order = 4, parse_eqs = parsed, threads = false)
+            buf = NEOs.PropagationBuffer(model, q0, jd0, (t0, t0 + dt), params)
+            @test buf.cache.parse_eqs === Val(parsed)
+            # The linear coefficient of velocity is the acceleration at the epoch
+            sol = NEOs._propagate(model, q0, jd0, dt / PE.yr, buf, params)
+            acc = getindex.(sol.p[1, 4:6], 1)
+            # Direct sum of the Newtonian accelerations of the perturbers
+            μ = NEOs.gm(Val(model))
+            expected = sum(enumerate(NEOs.bodyindices(Val(model)))) do (k, i)
+                d = selecteph(NEOs.sseph, i)(t0)[1:3] - q0[1:3]
+                return μ[k] * d / sqrt(sum(abs2, d))^3
+            end
+            @test acc ≈ expected rtol = 1e-13
         end
     end
 
@@ -509,9 +538,9 @@ end
         @test mean_dop ≈ -0.096 atol=1e-3
         @test std_del ≈ 1.012 atol=1e-3
         @test std_dop ≈ 0.419 atol=1e-3
-        @test chi2_del ≈ 28.755 atol=1e-3
+        @test chi2_del ≈ 28.767 atol=1e-3
         @test chi2_dop ≈ 5.185 atol=1e-3
-        @test nms_del ≈ 1.691 atol=1e-3
+        @test nms_del ≈ 1.692 atol=1e-3
         @test nms_dop ≈ 0.179 atol=1e-3
         @test nrms_del ≈ 1.300 atol=1e-3
         @test nrms_dop ≈ 0.423 atol=1e-3
@@ -521,7 +550,7 @@ end
         # Total statistics
         @test mean(res) ≈ -0.017 atol=1e-3
         @test std(res) ≈ 0.203 atol=1e-3
-        @test chi2(res) ≈ 37.859 atol=1e-3
+        @test chi2(res) ≈ 37.871 atol=1e-3
         @test nms(res) ≈ 0.042 atol=1e-3
         @test nrms(res) ≈ 0.204 atol=1e-3
     end

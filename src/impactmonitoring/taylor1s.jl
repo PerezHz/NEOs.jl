@@ -4,14 +4,19 @@
 Static version of `Taylor1{T}`: an immutable univariate polynomial of degree `N - 1`
 with coefficients of type `T`, stored in an `NTuple`.
 
-Since `Taylor1S <: Real`, `Taylor1{Taylor1S{N, T}}` uses the in-place scalar kernels of
-`TaylorSeries`; the arithmetic of `Taylor1S` reproduces the floating point operations
-of the corresponding `Taylor1{T}` kernels, in the same order, without heap allocations.
-
 # Fields
 
 - `coeffs::NTuple{N, T}`: coefficients; `coeffs[i]` multiplies the `(i-1)`-th power
     of the variable.
+
+# Extended help
+
+Since `Taylor1S <: Real`, `Taylor1{Taylor1S{N, T}}` uses the in-place scalar kernels of
+`TaylorSeries`; the arithmetic of `Taylor1S` reproduces the floating point operations
+of the corresponding `Taylor1{T}` kernels, in the same order, without heap allocations.
+The series kernels of `Taylor1{Taylor1S{N, T}}` that divide by a `Taylor1S` (`div!`,
+`sqrt!` and `pow!`) use the reciprocal of its constant term, so they agree with those
+of `Taylor1{Taylor1{T}}` up to rounding.
 """
 struct Taylor1S{N, T <: Real} <: Real
     coeffs::NTuple{N, T}
@@ -347,6 +352,34 @@ end
 
 Base.inv(x::Taylor1S{N, T}) where {N, T <: Real} = one(T) / x
 
+# Division with a non-zero constant term in the denominator, as `_t1s_div` but with
+# one division (the reciprocal of the constant term) instead of N; used by the series
+# kernels below
+@generated function _t1s_div_lead(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where
+        {N, T <: Real}
+    q = Symbol[]
+    for j in 1:N
+        push!(q, Symbol(:q, j))
+    end
+    body = Expr[:(ρ = inv(y.coeffs[1])), :($(q[1]) = x.coeffs[1] * ρ)]
+    for j in 2:N
+        acc = :($(q[1]) * y.coeffs[$j])
+        for i in 2:j-1
+            acc = :($acc + $(q[i]) * y.coeffs[$(j - i + 1)])
+        end
+        push!(body, :($(q[j]) = (x.coeffs[$j] - $acc) * ρ))
+    end
+    return quote
+        @inbounds begin
+            $(body...)
+        end
+        return Taylor1S{$N, $T}(($(q...),))
+    end
+end
+
+_t1s_quotient(x::Taylor1S{N, T}, y::Taylor1S{N, T}) where {N, T <: Real} =
+    iszero(y.coeffs[1]) ? x / y : _t1s_div_lead(x, y)
+
 # Square root (`sqrt!` with first non-zero coefficient `2k0`)
 function _t1s_sqrt(x::Taylor1S{N, T}, k0::Int) where {N, T <: Real}
     a, c = x.coeffs, zero(x).coeffs
@@ -606,8 +639,12 @@ Base.deg2rad(x::Taylor1S{N, T}) where {N, T <: Real} = x * (convert(float(T), pi
 Base.rad2deg(x::Taylor1S{N, T}) where {N, T <: AbstractFloat} = x * (180 / convert(T, pi))
 Base.rad2deg(x::Taylor1S{N, T}) where {N, T <: Real} = x * (180 / convert(float(T), pi))
 
-# The generic `pow!` for `Taylor1{T}` accumulates the recursion in a different
-# order than `pow!` for `Taylor1{Taylor1{T}}`, which is reproduced here
+# Series kernels of `Taylor1{Taylor1S{N, T}}`: the recursions of the `Taylor1{T}`
+# kernels of TaylorSeries (of `Taylor1{Taylor1{T}}` for `pow!`), with the division by
+# the leading Taylor1S done by `_t1s_quotient`, so they agree with the nested Taylor1
+# kernels up to rounding
+
+# Power (`pow!`)
 function TaylorSeries.pow!(c::Taylor1{Taylor1S{N, T}}, a::Taylor1{Taylor1S{N, T}},
         aux::Taylor1{Taylor1S{N, T}}, r::S, k::Int) where {N, T <: Real, S <: Real}
     (r == 0) && return TaylorSeries.one!(c, a, k)
@@ -639,7 +676,87 @@ function TaylorSeries.pow!(c::Taylor1{Taylor1S{N, T}}, a::Taylor1{Taylor1S{N, T}
         rr = r*(kprime-i) - i
         acc += (c_coeffs[i+lnull+1] * a_coeffs[l0+kprime-i+1]) * rr
     end
-    @inbounds c_coeffs[k+1] = (acc / a_l0) / kprime
+    @inbounds c_coeffs[k+1] = _t1s_quotient(acc, a_l0) * inv(kprime)
+    return nothing
+end
+
+# Out-of-place power with the recursion of `pow!` above, so the non-parsed dynamical
+# models (`parse_eqs = false`) reproduce the parsed ones
+function Base.:^(a::Taylor1{Taylor1S{N, T}}, r::S) where
+        {N, T <: Real, S <: AbstractFloat}
+    if iszero(r) || r == 1 || r == 2 || r == 0.5 || findfirst(a) != 0
+        return invoke(^, Tuple{Taylor1, Real}, a, r)
+    end
+    c, aux = zero(a), zero(a)
+    for k in eachindex(c)
+        TaylorSeries.pow!(c, a, aux, r, k)
+    end
+    return c
+end
+
+# Division (`div!`)
+function TaylorSeries.div!(c::Taylor1{Taylor1S{N, T}}, a::Taylor1{Taylor1S{N, T}},
+        b::Taylor1{Taylor1S{N, T}}, k::Int) where {N, T <: Real}
+    c_coeffs, a_coeffs, b_coeffs = c.coeffs, a.coeffs, b.coeffs
+    @inbounds c_coeffs[k+1] = zero(c_coeffs[k+1])
+    TS._isthinzero(a) && !TS._isthinzero(b) && return nothing
+    ordfact = TS._orderfactorizedterm(a, b)
+    if k == 0
+        @inbounds c_coeffs[1] = a_coeffs[ordfact+1] / b_coeffs[ordfact+1]
+        return nothing
+    end
+    b_order = TaylorSeries.order(b)
+    imin = max(0, k + ordfact - b_order)
+    @inbounds acc = c_coeffs[imin+1] * b_coeffs[k+ordfact-imin+1]
+    @inbounds for i in imin+1:k-1
+        acc += c_coeffs[i+1] * b_coeffs[k+ordfact-i+1]
+    end
+    @inbounds acc = k + ordfact ≤ b_order ? a_coeffs[k+ordfact+1] - acc : -acc
+    @inbounds c_coeffs[k+1] = _t1s_quotient(acc, b_coeffs[ordfact+1])
+    return nothing
+end
+
+# Division with a scalar numerator
+function TaylorSeries.div!(c::Taylor1{Taylor1S{N, T}}, a::Real,
+        b::Taylor1{Taylor1S{N, T}}, k::Int) where {N, T <: Real}
+    c_coeffs, b_coeffs = c.coeffs, b.coeffs
+    @inbounds c_coeffs[k+1] = zero(c_coeffs[k+1])
+    TS._isthinzero(a) && !TS._isthinzero(b) && return nothing
+    if k == 0
+        @inbounds c_coeffs[1] = a / b_coeffs[1]
+        return nothing
+    end
+    @inbounds acc = c_coeffs[1] * b_coeffs[k+1]
+    @inbounds for i in 1:k-1
+        acc += c_coeffs[i+1] * b_coeffs[k-i+1]
+    end
+    @inbounds c_coeffs[k+1] = _t1s_quotient(-acc, b_coeffs[1])
+    return nothing
+end
+
+# Square root (`sqrt!`) with first non-zero coefficient `2k0`
+function TaylorSeries.sqrt!(c::Taylor1{Taylor1S{N, T}}, a::Taylor1{Taylor1S{N, T}},
+        ::Taylor1{Taylor1S{N, T}}, k::Int, k0::Int = 0) where {N, T <: Real}
+    k < k0 && return nothing
+    c_coeffs, a_coeffs = c.coeffs, a.coeffs
+    if k == k0
+        @inbounds c_coeffs[k+1] = sqrt(a_coeffs[2*k0+1])
+        return nothing
+    end
+    order_a = TaylorSeries.order(a)
+    kodd = (k - k0) % 2
+    kend = (k - k0 - 2 + kodd) >> 1
+    imax = min(k0 + kend, order_a)
+    imin = max(k0 + 1, k + k0 - order_a)
+    @inbounds acc = k + k0 ≤ order_a ? a_coeffs[k+k0+1] : zero(c_coeffs[k+1])
+    if kodd == 0
+        @inbounds acc -= (c_coeffs[kend+k0+2])^2
+    end
+    @inbounds imin ≤ imax && (acc -= 2 * c_coeffs[imin+1] * c_coeffs[k+k0-imin+1])
+    @inbounds for i in imin+1:imax
+        acc -= 2 * c_coeffs[i+1] * c_coeffs[k+k0-i+1]
+    end
+    @inbounds c_coeffs[k+1] = _t1s_quotient(acc, 2 * c_coeffs[k0+1])
     return nothing
 end
 

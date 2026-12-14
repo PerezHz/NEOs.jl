@@ -26,29 +26,55 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
     @testset "Taylor1S" begin
         using NEOs: Taylor1S
 
-        # Nested Taylor1 kernels and their Taylor1S analogues must agree exactly
+        # Nested Taylor1 kernels and their Taylor1S analogues must agree exactly, except
+        # the series kernels that divide by a Taylor1S (`div!`, `sqrt!` and `pow!`),
+        # which must agree up to rounding and be as accurate as the nested Taylor1
+        # ones with respect to a BigFloat reference
         n, m = 12, 4
         inner(k, s) = Taylor1([cos(s * k + j) / (1 + k + j) for j in 0:m], m)
         a = Taylor1([inner(k, 3) + 2.0 * (k == 0) for k in 0:n], n)
         b = Taylor1([inner(k, 5) + 1.5 * (k == 0) for k in 0:n], n)
         T1S = Taylor1S{m + 1, Float64}
         A, B = Taylor1(t1s.(a.coeffs), n), Taylor1(t1s.(b.coeffs), n)
-        function samekernel(f!)
-            cN, cS, auxN, auxS = zero(a), zero(A), zero(a), zero(A)
+        tobig(x) = Taylor1([Taylor1(big.(y.coeffs), m) for y in x.coeffs], n)
+        aB, bB = tobig(a), tobig(b)
+        # Maximum error of the coefficients of `c`, relative to the largest coefficient
+        # of `r`, in each order
+        relerr(c, r) = maximum(k -> Float64(maximum(abs, big.(collect(c[k].coeffs)) .-
+            r[k].coeffs) / maximum(abs, r[k].coeffs)), 0:n)
+        function samekernel(f!; exact::Bool = true)
+            cN, cS, cB = zero(a), zero(A), zero(aB)
+            auxN, auxS, auxB = zero(a), zero(A), zero(aB)
             for k in 0:n
                 f!(cN, a, b, auxN, k)
                 f!(cS, A, B, auxS, k)
+                exact || f!(cB, aB, bB, auxB, k)
             end
-            return all(t1s(cN[k]) == cS[k] for k in 0:n)
+            exact && return all(t1s(cN[k]) == cS[k] for k in 0:n)
+            eS, eN = relerr(cS, cB), relerr(cN, cB)
+            return eS ≤ 2 * max(eN, eps()) && relerr(cS, tobig(cN)) ≤ 32 * eps()
         end
         @test samekernel((c, x, y, aux, k) -> TaylorSeries.mul!(c, x, y, k))
-        @test samekernel((c, x, y, aux, k) -> TaylorSeries.div!(c, x, y, k))
-        @test samekernel((c, x, y, aux, k) -> TaylorSeries.div!(c, 0.7, y, k))
+        @test samekernel((c, x, y, aux, k) -> TaylorSeries.div!(c, x, y, k); exact = false)
+        @test samekernel((c, x, y, aux, k) -> TaylorSeries.div!(c, 0.7, y, k); exact = false)
         @test samekernel((c, x, y, aux, k) -> TaylorSeries.subst!(c, x, 0.3, k))
-        @test samekernel((c, x, y, aux, k) -> TaylorSeries.sqrt!(c, x, aux, k))
-        for r in (2, -2.0, 1.5)
-            @test samekernel((c, x, y, aux, k) -> TaylorSeries.pow!(c, x, aux, r, k))
+        @test samekernel((c, x, y, aux, k) -> TaylorSeries.sqrt!(c, x, aux, k); exact = false)
+        @test samekernel((c, x, y, aux, k) -> TaylorSeries.pow!(c, x, aux, 2, k))
+        for r in (-2.0, 1.5, -0.5, -1.5)
+            @test samekernel((c, x, y, aux, k) -> TaylorSeries.pow!(c, x, aux, r, k);
+                             exact = false)
         end
+        # Division with leading zeros (factorization of the first non-zero order)
+        a0 = Taylor1([zero(a[0]); a.coeffs[2:end]], n)
+        b0 = Taylor1([zero(b[0]); b.coeffs[2:end]], n)
+        A0, B0 = Taylor1(t1s.(a0.coeffs), n), Taylor1(t1s.(b0.coeffs), n)
+        cN, cS = zero(a0), zero(A0)
+        for k in 0:n-1
+            TaylorSeries.div!(cN, a0, b0, k)
+            TaylorSeries.div!(cS, A0, B0, k)
+        end
+        @test all(k -> maximum(abs, cS[k].coeffs .- Tuple(cN[k].coeffs)) ≤
+            32 * eps() * maximum(abs, cN[k].coeffs), 0:n-1)
         x, y = A[0], B[0]
         @test x + y == t1s(a[0] + b[0]) && x - y == t1s(a[0] - b[0])
         @test x * y == t1s(a[0] * b[0]) && x / y == t1s(a[0] / b[0])
