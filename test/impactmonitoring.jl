@@ -116,8 +116,8 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test sol2(τS) isa Vector{T1S} && sol1(τS) isa T1S
         @test all(sol2(τS)[i].coeffs == Tuple(sol2(τN)[i].coeffs[1:m+1]) for i in 1:3)
         @test sol1(τS).coeffs == Tuple(sol1(τN).coeffs[1:m+1])
-        # Taylor1S must not fall into the NumberNotSeries method of convergence_radius
-        @test convergence_radius(Q, 1E-8) == convergence_radius(q, 1E-8)
+        # Taylor1S must not fall into the Number method of convergence_radius (Inf)
+        @test isfinite(convergence_radius(Q, 1E-8))
         # Printing, as for Taylor1, with σ as the default variable
         X = t1s(Taylor1([1.0, -0.5, 0.0, 2.0], 3))
         @test sprint(show, X) == " 1.0 - 0.5 σ + 2.0 σ³ + 𝒪(σ⁴)"
@@ -135,7 +135,6 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         # Convergence radius from the last two coefficients
         X = T1S((1.0, 0.0, 0.0, 1E-3, 0.0))
         @test convergence_radius(X, 1.0) ≈ 10.0
-        @test convergence_radius(t1(X), 1.0) == convergence_radius(X, 1.0)
         @test isinf(convergence_radius(T1S((1.0, 2.0, 0.0, 0.0, 0.0)), 1.0))
         # Synthetic close approaches: expansions around σ over `dom` of a smooth
         # target plane trace with a pole of ξ at σ = 2
@@ -573,15 +572,9 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
         @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
             NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
-        # Taylor1S (default) and nested Taylor1 close approaches must agree, up to the
-        # truncation of the ephemeris time polynomials in the nested Taylor1 path
+        # Nested Taylor1 propagations are not supported
         VAN = VirtualAsteroid(epoch(VA), sigma(VA), VA.domain, t1.(initialcondition(VA)))
-        CAsN = closeapproaches(IM, VAN, nyears, params; ctol)
-        @test length(CAsN) == length(CAs)
-        @test all(nameof(CAsN[i].tp) == nameof(CAs[i].tp) for i in eachindex(CAs))
-        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).coeffs)
-                  for i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
-        @test all(<(1E-5), CADIFF)
+        @test_throws AssertionError closeapproaches(IM, VAN, nyears, params; ctol)
         @test length(CAs) == 1
         CA = CAs[1]
 
@@ -824,15 +817,6 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
         @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
             NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
-        # Taylor1S (default) and nested Taylor1 close approaches must agree, up to the
-        # truncation of the ephemeris time polynomials in the nested Taylor1 path
-        VAN = VirtualAsteroid(epoch(VA), sigma(VA), VA.domain, t1.(initialcondition(VA)))
-        CAsN = closeapproaches(IM, VAN, nyears, params; ctol)
-        @test length(CAsN) == length(CAs)
-        @test all(nameof(CAsN[i].tp) == nameof(CAs[i].tp) for i in eachindex(CAs))
-        CADIFF = [maximum(abs, (getfield(CAs[i], f) - t1s(getfield(CAsN[i], f))).coeffs)
-                  for i in eachindex(CAs), f in (:t, :a, :x, :y, :z)]
-        @test all(<(1E-5), CADIFF)
         @test length(CAs) == 1
         CA = CAs[1]
 

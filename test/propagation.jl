@@ -176,14 +176,15 @@ end
 
         Threads.threadpoolsize() == 1 && @warn "Running with a single thread; " *
             "all integrations use serial code"
-        # Jet transport variable of the Taylor1S initial conditions
+        # Jet transport variables of the Taylor1S and TaylorN initial conditions
         dσ = NEOs.Taylor1S(Float64, Val(5))
+        dx = TaylorN(1; order = 2)
 
         for (dynamics, q0) in ((nongravs!, q00NG), (gravityonly!, q00),
                                (newtonian!, q00), (sunearthmoon!, q00))
             @testset "$dynamics" begin
-                # Plain and Taylor1S initial conditions
-                for x0 in (q0, q0 .+ 1E-8 * dσ)
+                # Plain, Taylor1S and TaylorN initial conditions
+                for x0 in (q0, q0 .+ 1E-8 * dσ, q0 .+ 1E-8 * dx)
                     # The parsed methods are actually used when parse_eqs = true (a
                     # parsed method that throws makes TaylorIntegration silently fall
                     # back to parse_eqs = false)
@@ -267,21 +268,19 @@ end
         # the active columns at random times, including segment boundaries; inactive
         # columns stay zero
         actives = (axes(sseph.p, 2), 1:3length(POST_NEWTONIAN_BODIES), POST_NEWTONIAN_BODIES)
-        for (eph, active) in zip((sseph, acceph, poteph), actives),
-                order in (SSEPHORDER, 2), q0 in ([0.0], [TaylorN(1)], [Taylor1(2)])
+        for (eph, active) in zip((sseph, acceph, poteph), actives), order in (SSEPHORDER, 2)
             ts = eph.t
-            y = EphemerisEvaluationBuffer(eph, (ts[1], ts[end]), order, q0; active)
+            y = EphemerisEvaluationBuffer(eph, (ts[1], ts[end]), order; active)
             ok = true
             for t in vcat(ts[1:3], ts[1] .+ (ts[end] - ts[1]) .* rand(50), ts[end])
                 tt = Taylor1([t, 1.0], SSEPHORDER)
-                ephU = y(tt, false)
+                ephT = y(tt, false)
                 ind, δt = TaylorIntegration.timeindex(eph, tt)
                 for i in axes(eph.p, 2)
                     s, aux = zero(tt), zero(tt)
                     TS._horner!(s, eph.p[ind, i], δt, aux)
-                    ok &= i in active ?
-                        constant_term.(ephU[i].coeffs) == s.coeffs[1:order+1] :
-                        iszero(ephU[i])
+                    ok &= i in active ? ephT[i].coeffs == s.coeffs[1:order+1] :
+                        iszero(ephT[i])
                 end
             end
             @test ok
@@ -301,8 +300,8 @@ end
             sol = NEOs._propagate(dynamics, q0, jd0, 0.1, buffer, params)
             ys = (buffer.dparams.sseph, buffer.dparams.acceph, buffer.dparams.poteph)
             for y in Iterators.filter(!isnothing, ys),
-                    i in setdiff(eachindex(y.ephU), y.active)
-                fill!(y.ephU[i].coeffs, NaN)
+                    i in setdiff(eachindex(y.ephT), y.active)
+                fill!(y.ephT[i].coeffs, NaN)
             end
             @test NEOs._propagate(dynamics, q0, jd0, 0.1, buffer, params) == sol
         end

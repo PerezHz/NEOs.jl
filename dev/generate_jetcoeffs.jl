@@ -25,7 +25,7 @@ const header = """
 # with @cyclicbarrier in src/propagation/dynamicalmodels.jl, and decorates the resulting
 # methods with @cyclicbarrier as well. This macro generates the serial and multi-threaded
 # versions of each function (see its docstring); in particular, it unfolds the evaluation
-# of the Solar System ephemerides (`local sseph_ephU = params.sseph(dsj2k)` and
+# of the Solar System ephemerides (`local sseph_t = params.sseph(dsj2k)` and
 # analogously for params.acceph and params.poteph) and runs the Threads.@threads loops
 # via a cyclic barrier, so tasks are spawned only once per call.
 # 3.- Check that the integrations with `parse_eqs = true` and `parse_eqs = false`

@@ -70,34 +70,6 @@ function multscalar!(a::Taylor1{TaylorN{T}}, C::Real, k::Int) where {T <: Real}
     return nothing
 end
 
-# In-place copy of the k-th order coefficient of a `Taylor1{T}` into a `Taylor1{U}`;
-# if `U` is a `TaylorN{T}` (`Taylor1{T}`), the copied coefficient is a constant
-# `TaylorN` (`Taylor1`)
-function taylorembed!(c::Taylor1{T}, a::Taylor1{T}, k::Int) where {T <: Real}
-    c.coeffs[k+1] = a.coeffs[k+1]
-    return nothing
-end
-
-function taylorembed!(c::Taylor1{TaylorN{T}}, a::Taylor1{T}, k::Int) where {T <: Real}
-    TS.zero!(c.coeffs[k+1])
-    c.coeffs[k+1].coeffs[1].coeffs[1] = a.coeffs[k+1]
-    return nothing
-end
-
-function taylorembed!(c::Taylor1{Taylor1{T}}, a::Taylor1{T}, k::Int) where {T <: Real}
-    TS.zero!(c.coeffs[k+1])
-    c.coeffs[k+1].coeffs[1] = a.coeffs[k+1]
-    return nothing
-end
-
-# In-place copy of all the coefficients of a `Taylor1{T}` into a `Taylor1{U}`
-function taylorembed!(c::Taylor1{U}, a::Taylor1{T}) where {T <: Real, U <: Number}
-    for k in eachindex(c)
-        taylorembed!(c, a, k)
-    end
-    return nothing
-end
-
 # Write into `y` the Taylor expansion of `p(a + τ)` with respect to `τ`,
 # truncated at the order of `y`.
 function taylorshift!(y::Taylor1{T}, p::Taylor1{T}, a::T) where {T <: Real}

@@ -43,11 +43,11 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
     # Days since J2000.0 = 2.451545e6
     local dsj2k = t + (jd0 - JD_J2000)
     # Solar system ephemeris at dsj2k
-    local sseph_ephU = params.sseph(dsj2k)
+    local sseph_t = params.sseph(dsj2k)
     # Accelerations at dsj2k
-    local acceph_ephU = params.acceph(dsj2k)
+    local acceph_t = params.acceph(dsj2k)
     # Newtonian potentials at dsj2k
-    local poteph_ephU = params.poteph(dsj2k)
+    local poteph_t = params.poteph(dsj2k)
     # Type of position / velocity components
     local S = eltype(q)
     # Interaction matrix with flattened bodies
@@ -252,9 +252,9 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
     =#
     Threads.@threads for i in 1:Nm1
         # Position of the i-th body - position of the asteroid
-        X[i] = sseph_ephU[3i-2]-q[1]      # X-axis component
-        Y[i] = sseph_ephU[3i-1]-q[2]      # Y-axis component
-        Z[i] = sseph_ephU[3i  ]-q[3]      # Z-axis component
+        X[i] = sseph_t[3i-2]-q[1]      # X-axis component
+        Y[i] = sseph_t[3i-1]-q[2]      # Y-axis component
+        Z[i] = sseph_t[3i  ]-q[3]      # Z-axis component
 
         # Distance between the i-th body and the asteroid
         r_p2[i] = ( (X[i]^2)+(Y[i]^2) ) + (Z[i]^2)  # r_{i,asteroid}^2
@@ -382,15 +382,17 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
     # The velocity-dependent terms are only needed for the bodies of this loop,
     # i.e. the first ten perturbers (POST_NEWTONIAN_BODIES in src/constants.jl)
     Threads.@threads for i in 1:10
-        # Velocity of the i-th body
-        ui[i] = sseph_ephU[3(N-1+i)-2]    # X-axis component
-        vi[i] = sseph_ephU[3(N-1+i)-1]    # Y-axis component
-        wi[i] = sseph_ephU[3(N-1+i)  ]    # Z-axis component
+        # Velocity of the i-th body, for the ephemeris-only terms below (the other
+        # terms read sseph_t directly); adding zero_q_1 makes it a series of the same
+        # type as q, also in the allocations of @taylorize
+        ui[i] = sseph_t[3(N-1+i)-2] + zero_q_1    # X-axis component
+        vi[i] = sseph_t[3(N-1+i)-1] + zero_q_1    # Y-axis component
+        wi[i] = sseph_t[3(N-1+i)  ] + zero_q_1    # Z-axis component
 
         # Velocity of the i-th body - velocity of the asteroid
-        U[i] = ui[i]-dq[1]                  # X-axis component
-        V[i] = vi[i]-dq[2]                  # Y-axis component
-        W[i] = wi[i]-dq[3]                  # Z-axis component
+        U[i] = sseph_t[3(N-1+i)-2]-dq[1]    # X-axis component
+        V[i] = sseph_t[3(N-1+i)-1]-dq[2]    # Y-axis component
+        W[i] = sseph_t[3(N-1+i)  ]-dq[3]    # Z-axis component
 
         # 4 * Velocity of the asteroid - 3 * velocity of the i-th body
         _4U_m_3X[i] = (-3ui[i]) + (_4dq1)   # X-axis component
@@ -403,9 +405,9 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
         pn2z = Z[i]*_4W_m_3Z[i]
 
         # v_{ij}v_{asteroid} j = x, y, z
-        UU[i] = ui[i]*dq[1]
-        VV[i] = vi[i]*dq[2]
-        WW[i] = wi[i]*dq[3]
+        UU[i] = sseph_t[3(N-1+i)-2]*dq[1]
+        VV[i] = sseph_t[3(N-1+i)-1]*dq[2]
+        WW[i] = sseph_t[3(N-1+i)  ]*dq[3]
 
         # <Velocity of the i-th body, velocity of the asteroid>
         vi_dot_vj[i] = ( UU[i]+VV[i] ) + WW[i]
@@ -422,15 +424,15 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
         v2[i] = ( (ui[i]^2)+(vi[i]^2) ) + (wi[i]^2)
 
         # 4*\sum + \sum terms inside {}
-        ϕi_plus_4ϕj[i] = poteph_ephU[i] + _4ϕj[N]
+        ϕi_plus_4ϕj[i] = poteph_t[i] + _4ϕj[N]
         # \dot{s}_j^2 + 2\dot{s}_i^2 - 4 <, > terms inside {}
         sj2_plus_2si2_minus_4vivj[i] = ( (2v2[i]) - (4vi_dot_vj[i]) ) + v2[N]
         # -4\sum - \sum + \dot{s}_j^2 + 2\dot{s}_i^2  - 4<, > terms inside {}
         ϕs_and_vs[i] = sj2_plus_2si2_minus_4vivj[i] - ϕi_plus_4ϕj[i]
         # (\mathbf{r}_i - \mathbf{r}_asteroid)\cdot\mathbf{v_i}
-        Xij_t_Ui = X[i]*ui[i]
-        Yij_t_Vi = Y[i]*vi[i]
-        Zij_t_Wi = Z[i]*wi[i]
+        Xij_t_Ui = X[i]*sseph_t[3(N-1+i)-2]
+        Yij_t_Vi = Y[i]*sseph_t[3(N-1+i)-1]
+        Zij_t_Wi = Z[i]*sseph_t[3(N-1+i)  ]
         Rij_dot_Vi = ( Xij_t_Ui+Yij_t_Vi ) + Zij_t_Wi
         # The expression below inside the (...)^2 should have a minus sign in front of the
         # numerator, but upon squaring it is eliminated, so at the end of the day, it is
@@ -443,9 +445,9 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
         pn1t1_7[i] = c_p2 + pn1t2_7
 
         # Last term inside the {}
-        pNX_t_X[i] = acceph_ephU[3i-2]*X[i]   # X-axis component
-        pNY_t_Y[i] = acceph_ephU[3i-1]*Y[i]   # Y-axis component
-        pNZ_t_Z[i] = acceph_ephU[3i  ]*Z[i]   # Z-axis component
+        pNX_t_X[i] = acceph_t[3i-2]*X[i]   # X-axis component
+        pNY_t_Y[i] = acceph_t[3i-1]*Y[i]   # Y-axis component
+        pNZ_t_Z[i] = acceph_t[3i  ]*Z[i]   # Z-axis component
 
         # Everything inside the {} in the first term
         pn1[i] = (  pn1t1_7[i]  +  (0.5*( (pNX_t_X[i]+pNY_t_Y[i]) + pNZ_t_Z[i] ))  )
@@ -456,9 +458,9 @@ For other dynamical models, see [`gravityonly!`](@ref), [`newtonian!`](@ref) and
         Z_t_pn1[i] = newton_acc_Z[i]*pn1[i]   # Z-axis component
 
         # Full third term
-        pNX_t_pn3[i] = acceph_ephU[3i-2]*pn3[i]   # X-axis component
-        pNY_t_pn3[i] = acceph_ephU[3i-1]*pn3[i]   # Y-axis component
-        pNZ_t_pn3[i] = acceph_ephU[3i  ]*pn3[i]   # Z-axis component
+        pNX_t_pn3[i] = acceph_t[3i-2]*pn3[i]   # X-axis component
+        pNY_t_pn3[i] = acceph_t[3i-1]*pn3[i]   # Y-axis component
+        pNZ_t_pn3[i] = acceph_t[3i  ]*pn3[i]   # Z-axis component
     end
     # Temporary post-Newtonian accelerations (planets)
     for i in 1:10
@@ -598,11 +600,11 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
     # Days since J2000.0 = 2.451545e6
     local dsj2k = t + (jd0 - JD_J2000)
     # Solar system ephemeris at dsj2k
-    local sseph_ephU = params.sseph(dsj2k)
+    local sseph_t = params.sseph(dsj2k)
     # Accelerations at dsj2k
-    local acceph_ephU = params.acceph(dsj2k)
+    local acceph_t = params.acceph(dsj2k)
     # Newtonian potentials at dsj2k
-    local poteph_ephU = params.poteph(dsj2k)
+    local poteph_t = params.poteph(dsj2k)
     # Type of position / velocity components
     local S = eltype(q)
     # Interaction matrix with flattened bodies
@@ -798,9 +800,9 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
     =#
     Threads.@threads for i in 1:Nm1
         # Position of the i-th body - position of the asteroid
-        X[i] = sseph_ephU[3i-2]-q[1]      # X-axis component
-        Y[i] = sseph_ephU[3i-1]-q[2]      # Y-axis component
-        Z[i] = sseph_ephU[3i  ]-q[3]      # Z-axis component
+        X[i] = sseph_t[3i-2]-q[1]      # X-axis component
+        Y[i] = sseph_t[3i-1]-q[2]      # Y-axis component
+        Z[i] = sseph_t[3i  ]-q[3]      # Z-axis component
 
         # Distance between the i-th body and the asteroid
         r_p2[i] = ( (X[i]^2)+(Y[i]^2) ) + (Z[i]^2)  # r_{i,asteroid}^2
@@ -928,15 +930,17 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
     # The velocity-dependent terms are only needed for the bodies of this loop,
     # i.e. the first ten perturbers (POST_NEWTONIAN_BODIES in src/constants.jl)
     Threads.@threads for i in 1:10
-        # Velocity of the i-th body
-        ui[i] = sseph_ephU[3(N-1+i)-2]    # X-axis component
-        vi[i] = sseph_ephU[3(N-1+i)-1]    # Y-axis component
-        wi[i] = sseph_ephU[3(N-1+i)  ]    # Z-axis component
+        # Velocity of the i-th body, for the ephemeris-only terms below (the other
+        # terms read sseph_t directly); adding zero_q_1 makes it a series of the same
+        # type as q, also in the allocations of @taylorize
+        ui[i] = sseph_t[3(N-1+i)-2] + zero_q_1    # X-axis component
+        vi[i] = sseph_t[3(N-1+i)-1] + zero_q_1    # Y-axis component
+        wi[i] = sseph_t[3(N-1+i)  ] + zero_q_1    # Z-axis component
 
         # Velocity of the i-th body - velocity of the asteroid
-        U[i] = ui[i]-dq[1]                  # X-axis component
-        V[i] = vi[i]-dq[2]                  # Y-axis component
-        W[i] = wi[i]-dq[3]                  # Z-axis component
+        U[i] = sseph_t[3(N-1+i)-2]-dq[1]    # X-axis component
+        V[i] = sseph_t[3(N-1+i)-1]-dq[2]    # Y-axis component
+        W[i] = sseph_t[3(N-1+i)  ]-dq[3]    # Z-axis component
 
         # 4 * Velocity of the asteroid - 3 * velocity of the i-th body
         _4U_m_3X[i] = (-3ui[i]) + (_4dq1)   # X-axis component
@@ -949,9 +953,9 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
         pn2z = Z[i]*_4W_m_3Z[i]
 
         # v_{ij}v_{asteroid} j = x, y, z
-        UU[i] = ui[i]*dq[1]
-        VV[i] = vi[i]*dq[2]
-        WW[i] = wi[i]*dq[3]
+        UU[i] = sseph_t[3(N-1+i)-2]*dq[1]
+        VV[i] = sseph_t[3(N-1+i)-1]*dq[2]
+        WW[i] = sseph_t[3(N-1+i)  ]*dq[3]
 
         # <Velocity of the i-th body, velocity of the asteroid>
         vi_dot_vj[i] = ( UU[i]+VV[i] ) + WW[i]
@@ -968,15 +972,15 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
         v2[i] = ( (ui[i]^2)+(vi[i]^2) ) + (wi[i]^2)
 
         # 4*\sum + \sum terms inside {}
-        ϕi_plus_4ϕj[i] = poteph_ephU[i] + _4ϕj[N]
+        ϕi_plus_4ϕj[i] = poteph_t[i] + _4ϕj[N]
         # \dot{s}_j^2 + 2\dot{s}_i^2 - 4 <, > terms inside {}
         sj2_plus_2si2_minus_4vivj[i] = ( (2v2[i]) - (4vi_dot_vj[i]) ) + v2[N]
         # -4\sum - \sum + \dot{s}_j^2 + 2\dot{s}_i^2  - 4<, > terms inside {}
         ϕs_and_vs[i] = sj2_plus_2si2_minus_4vivj[i] - ϕi_plus_4ϕj[i]
         # (\mathbf{r}_i - \mathbf{r}_asteroid)\cdot\mathbf{v_i}
-        Xij_t_Ui = X[i]*ui[i]
-        Yij_t_Vi = Y[i]*vi[i]
-        Zij_t_Wi = Z[i]*wi[i]
+        Xij_t_Ui = X[i]*sseph_t[3(N-1+i)-2]
+        Yij_t_Vi = Y[i]*sseph_t[3(N-1+i)-1]
+        Zij_t_Wi = Z[i]*sseph_t[3(N-1+i)  ]
         Rij_dot_Vi = ( Xij_t_Ui+Yij_t_Vi ) + Zij_t_Wi
         # The expression below inside the (...)^2 should have a minus sign in front of the
         # numerator, but upon squaring it is eliminated, so at the end of the day, it is
@@ -989,9 +993,9 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
         pn1t1_7[i] = c_p2 + pn1t2_7
 
         # Last term inside the {}
-        pNX_t_X[i] = acceph_ephU[3i-2]*X[i]   # X-axis component
-        pNY_t_Y[i] = acceph_ephU[3i-1]*Y[i]   # Y-axis component
-        pNZ_t_Z[i] = acceph_ephU[3i  ]*Z[i]   # Z-axis component
+        pNX_t_X[i] = acceph_t[3i-2]*X[i]   # X-axis component
+        pNY_t_Y[i] = acceph_t[3i-1]*Y[i]   # Y-axis component
+        pNZ_t_Z[i] = acceph_t[3i  ]*Z[i]   # Z-axis component
 
         # Everything inside the {} in the first term
         pn1[i] = (  pn1t1_7[i]  +  (0.5*( (pNX_t_X[i]+pNY_t_Y[i]) + pNZ_t_Z[i] ))  )
@@ -1002,9 +1006,9 @@ For other dynamical models, see [`nongravs!`](@ref), [`newtonian!`](@ref) and
         Z_t_pn1[i] = newton_acc_Z[i]*pn1[i]   # Z-axis component
 
         # Full third term
-        pNX_t_pn3[i] = acceph_ephU[3i-2]*pn3[i]   # X-axis component
-        pNY_t_pn3[i] = acceph_ephU[3i-1]*pn3[i]   # Y-axis component
-        pNZ_t_pn3[i] = acceph_ephU[3i  ]*pn3[i]   # Z-axis component
+        pNX_t_pn3[i] = acceph_t[3i-2]*pn3[i]   # X-axis component
+        pNY_t_pn3[i] = acceph_t[3i-1]*pn3[i]   # Y-axis component
+        pNZ_t_pn3[i] = acceph_t[3i  ]*pn3[i]   # Z-axis component
     end
     # Temporary post-Newtonian accelerations (planets)
     for i in 1:10
@@ -1081,7 +1085,7 @@ For other dynamical models, see [`nongravs!`](@ref), [`gravityonly!`](@ref) and
     # Days since J2000.0 = 2.451545e6
     local dsj2k = t + (jd0 - JD_J2000)
     # Solar system ephemeris at dsj2k
-    local sseph_ephU = params.sseph(dsj2k)
+    local sseph_t = params.sseph(dsj2k)
     # Type of position / velocity components
     local S = eltype(q)
     # Number of bodies (perturbers + asteroid)
@@ -1138,9 +1142,9 @@ For other dynamical models, see [`nongravs!`](@ref), [`gravityonly!`](@ref) and
     =#
     Threads.@threads for i in 1:Nm1
         # Position of the i-th body - position of the asteroid
-        X[i] = sseph_ephU[3i-2]-q[1]      # X-axis component
-        Y[i] = sseph_ephU[3i-1]-q[2]      # Y-axis component
-        Z[i] = sseph_ephU[3i  ]-q[3]      # Z-axis component
+        X[i] = sseph_t[3i-2]-q[1]      # X-axis component
+        Y[i] = sseph_t[3i-1]-q[2]      # Y-axis component
+        Z[i] = sseph_t[3i  ]-q[3]      # Z-axis component
 
         # Distance between the i-th body and the asteroid
         r_p2[i] = ( (X[i]^2)+(Y[i]^2) ) + (Z[i]^2)  # r_{i,asteroid}^2
@@ -1209,7 +1213,7 @@ For other dynamical models, see [`nongravs!`](@ref), [`gravityonly!`](@ref) and
     # Days since J2000.0 = 2.451545e6
     local dsj2k = t + (jd0 - JD_J2000)
     # Solar system ephemeris at dsj2k
-    local sseph_ephU = params.sseph(dsj2k)
+    local sseph_t = params.sseph(dsj2k)
     # Type of position / velocity components
     local S = eltype(q)
     # Number of bodies (perturbers + asteroid)
@@ -1266,9 +1270,9 @@ For other dynamical models, see [`nongravs!`](@ref), [`gravityonly!`](@ref) and
     =#
     Threads.@threads for i in 1:Nm1
         # Position of the i-th body - position of the asteroid
-        X[i] = sseph_ephU[3i-2]-q[1]      # X-axis component
-        Y[i] = sseph_ephU[3i-1]-q[2]      # Y-axis component
-        Z[i] = sseph_ephU[3i  ]-q[3]      # Z-axis component
+        X[i] = sseph_t[3i-2]-q[1]      # X-axis component
+        Y[i] = sseph_t[3i-1]-q[2]      # Y-axis component
+        Z[i] = sseph_t[3i  ]-q[3]      # Z-axis component
 
         # Distance between the i-th body and the asteroid
         r_p2[i] = ( (X[i]^2)+(Y[i]^2) ) + (Z[i]^2)  # r_{i,asteroid}^2

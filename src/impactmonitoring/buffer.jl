@@ -172,7 +172,7 @@ Pre-allocated memory for the root-finding in [`closeapproaches`](@ref).
 
 - `jd0::T`: reference epoch [JDTDB].
 - `rv::RetAlloc{Taylor1{U}}`: [`closeapproach!`](@ref) buffer.
-- `teph::EphemerisEvaluationBuffer{T, U}`: target ephemeris evaluation buffer.
+- `teph::EphemerisEvaluationBuffer{T}`: target ephemeris evaluation buffer.
 - `g_dg_val::Vector{U}`, `g_dg::Vector{Taylor1{U}}` and `g_constant::Vector{Taylor1{T}}`:
     [`findroot`](@ref) buffer.
 - `f_tupl/g_tupl/f_tupl_old/g_tupl_old::RootFindingEvent{U}`: pre-allocated events.
@@ -180,7 +180,7 @@ Pre-allocated memory for the root-finding in [`closeapproaches`](@ref).
 mutable struct RootFindingBuffer{T <: Real, U <: Number} <: AbstractBuffer
     jd0::T
     rv::RetAlloc{Taylor1{U}}
-    teph::EphemerisEvaluationBuffer{T, U}
+    teph::EphemerisEvaluationBuffer{T}
     g_dg_val::Vector{U}
     g_dg::Vector{Taylor1{U}}
     g_constant::Vector{Taylor1{T}}
@@ -217,8 +217,7 @@ memory for [`closeapproaches`](@ref).
 - `q0::Vector{<:Number}`: initial condition, either the fitted parameters (length
     `numvars(IM)`) or the full state vector (length `dof(IM)`); its element type `U`
     sets the arithmetic of the propagation and must be the number type of the virtual
-    asteroids propagated with the buffer, e.g. `Taylor1S{N, T}`, `Taylor1{T}` or
-    `TaylorN{T}`.
+    asteroids propagated with the buffer, e.g. `Taylor1S{N, T}` or `TaylorN{T}`.
 - `nyears::Real`: number of years.
 - `params::Parameters`: see the `Propagation` section of [`Parameters`](@ref).
 """
@@ -245,7 +244,7 @@ function CloseApproachesBuffer(
         [Array{Taylor1{U}, 3}(undef, 0, 0, 0)],
         [Array{Taylor1{U}, 4}(undef, 0, 0, 0, 0)]
     )
-    teph = EphemerisEvaluationBuffer(target.eph, tlim, order, q0)
+    teph = EphemerisEvaluationBuffer(target.eph, tlim, order)
     g_dg_val = [zero(z), zero(z)]
     g_dg = [zero(y), zero(y)]
     g_constant = [zero(t), zero(t)]

@@ -21,7 +21,7 @@ function rvelea(dx, x, params, t)
     # Target plane radius
     R_TP = params.R_TP
     # Solar system ephemeris at dsj2k
-    ss16asteph_t = params.sseph.ephU
+    ss16asteph_t = params.sseph.ephT
     # Total number of bodies
     N = params.N
     # Earth's ephemeris

@@ -658,9 +658,9 @@ function compute_delay(
     tdb_utc_r_T = buffer.tdb_utc
     # Copy TDB-UTC and the antenna position at receive time into the buffer
     for ord in 0:order
-        taylorembed!(tdb_utc_r, tdb_utc_r_T, ord)
+        TS.identity!(tdb_utc_r, tdb_utc_r_T, ord)
         for i in 1:3
-            taylorembed!(R_r[i], RV_r[i], ord)
+            TS.identity!(R_r[i], RV_r[i], ord)
         end
     end
     # Earth, Sun and asteroid barycentric positions at receive time

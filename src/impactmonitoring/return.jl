@@ -106,9 +106,9 @@ function Return(CAs::Vector{CloseApproach{T, U}}, ctol::Real,
 end
 
 # Abbreviations
-const ReturnT1{T} = Return{T, U} where {U <: TaylorLOV1{T}}
+const ReturnT1{T} = Return{T, Taylor1S{N, T}} where {N}
 const Shower{T, U} = AbstractVector{Return{T, U}}
-const ShowerT1{T} = Shower{T, U} where {U <: TaylorLOV1{T}}
+const ShowerT1{T} = Shower{T, Taylor1S{N, T}} where {N}
 
 numtypes(::Return{T, U}) where {T, U} = T, U
 

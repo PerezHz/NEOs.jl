@@ -24,9 +24,7 @@ struct Taylor1S{N, T <: Real} <: Real
 end
 
 # Abbreviations
-const TaylorLOV = Union{AbstractSeries, Taylor1S}
-# Univariate polynomials, i.e. those that can be evaluated at a LOV index
-const TaylorLOV1{T} = Union{Taylor1{T}, Taylor1S{N, T} where {N}}
+const TaylorLOV = Union{TaylorN, Taylor1S}
 
 # Outer constructors
 Taylor1S(c::Tuple{T, Vararg{T}}) where {T <: Real} = Taylor1S{length(c), T}(c)
@@ -757,12 +755,6 @@ function TaylorSeries.sqrt!(c::Taylor1{Taylor1S{N, T}}, a::Taylor1{Taylor1S{N, T
         acc -= 2 * c_coeffs[i+1] * c_coeffs[k+k0-i+1]
     end
     @inbounds c_coeffs[k+1] = _t1s_quotient(acc, 2 * c_coeffs[k0+1])
-    return nothing
-end
-
-# In-place copy of the k-th coefficient of a `Taylor1{T}` as a constant Taylor1S
-function taylorembed!(c::Taylor1{Taylor1S{N, T}}, a::Taylor1{T}, k::Int) where {N, T <: Real}
-    @inbounds c.coeffs[k+1] = Taylor1S{N, T}(a.coeffs[k+1])
     return nothing
 end
 
