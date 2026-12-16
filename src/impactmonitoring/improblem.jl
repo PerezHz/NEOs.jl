@@ -36,11 +36,10 @@ epoch(x::IMProblem) = epoch(x.orbit)
 
 # Expand a vector `q` of fitted parameters (length `numvars(IM)`, e.g. `orbit()`, a point
 # of the line of variations or the initial condition of a virtual asteroid) into the full
-# state vector propagated by `dynamicalmodel(IM)` (length `dof(IM)`). The entries that
-# are not fitted are taken from `params.marsden_coeffs`, so `params` must be consistent
-# with the one used to compute `IM.orbit`. Full-length vectors are returned unchanged.
-initialcondition(IM::AbstractIMProblem, q::AbstractVector, params::Parameters) =
-    initialcondition(q, variables(IM), dof(IM), params)
+# state vector propagated by `dynamicalmodel(IM)` (length `dof(IM)`), with the
+# nongravitational model of `IM.orbit`. Full-length vectors are returned unchanged.
+initialcondition(IM::AbstractIMProblem, q::AbstractVector) =
+    initialcondition(IM.orbit, q)
 
 noptical(x::IMProblem) = length(x.orbit.optical)
 covariances(x::IMProblem) = covariances(x.orbit)
@@ -82,7 +81,8 @@ function PropresBuffer(
     t0, tf = dtutc2days.(minmaxdates(IM))
     tref = cte(cte(jd0)) - JD_J2000
     tlim = (min(t0 - params.bwdoffset, tref), max(tf + params.fwdoffset, tref))
-    prop = PropagationBuffer(dynamicalmodel(IM), q0, jd0, tlim, params)
+    prop = PropagationBuffer(dynamicalmodel(IM), q0, jd0, tlim,
+                             orbitparams(IM.orbit, params))
     optical = [OpticalBuffer(q0[1], x) for x in IM.orbit.optical]
     radar = RadarBuffer{T, U}[]
     return PropresBuffer{T, U, V, typeof(prop.cache.parse_eqs)}(prop, optical, radar)

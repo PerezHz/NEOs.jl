@@ -6,6 +6,7 @@ Supertype for the least squares orbits interface.
 Every least squares orbit has:
 - a dynamical function of type `D`,
 - a vector of variables of type `Vector{Int}`,
+- a nongravitational model of type [`MarsdenModel{T}`](@ref),
 - a vector of optical astrometry of type `O <: AbstractOpticalVector{T}`,
 - a vector of optical tracklets of type `TrackletVector{T}`,
 - a vector of radar astrometry of type `R <: Union{Nothing, AbstractRadarVector{T}}`,
@@ -86,6 +87,7 @@ An asteroid least squares orbit.
 
 - `dynamics::D`: dynamical model.
 - `variables::Vector{Int}`: vector of variables.
+- `marsden::MarsdenModel{T}`: nongravitational model.
 - `optical::O`: vector of optical astrometry.
 - `tracklets::TrackletVector{T}`: vector of optical tracklets.
 - `radar::R`: vector of radar astrometry.
@@ -105,6 +107,7 @@ An asteroid least squares orbit.
                                            } <: AbstractLeastSquaresOrbit{D, T, U}
     dynamics::D
     variables::Vector{Int}
+    marsden::MarsdenModel{T}
     optical::O
     tracklets::TrackletVector{T}
     radar::R
@@ -118,8 +121,9 @@ An asteroid least squares orbit.
     Qs::Vector{T}
     # Inner constructor
     function LeastSquaresOrbit{D, T, U, O, R, RR}(
-            dynamics::D, variables::Vector{Int}, optical::O, tracklets::TrackletVector{T},
-            radar::R, weights::CustomWeights{T}, bwd::DensePropagation2{T, U},
+            dynamics::D, variables::Vector{Int}, marsden::MarsdenModel{T}, optical::O,
+            tracklets::TrackletVector{T}, radar::R, weights::CustomWeights{T},
+            bwd::DensePropagation2{T, U},
             fwd::DensePropagation2{T, U}, ores::Vector{OpticalResidual{T, U}}, rres::RR,
             fit::LeastSquaresFit{T}, qs::Matrix{T}, Qs::Vector{T}
         ) where {
@@ -136,8 +140,8 @@ An asteroid least squares orbit.
         cols = length(variables) < size(bwd.p, 2) ? variables : axes(bwd.p, 2)
         _bwd_ = TaylorSolution(bwd.t, collect(view(bwd.p, :, cols)))
         _fwd_ = TaylorSolution(fwd.t, collect(view(fwd.p, :, cols)))
-        return new{D, T, U, O, R, RR}(dynamics, variables, optical, tracklets, radar,
-                                      weights, _bwd_, _fwd_, ores, rres, fit, qs, Qs)
+        return new{D, T, U, O, R, RR}(dynamics, variables, marsden, optical, tracklets,
+                                      radar, weights, _bwd_, _fwd_, ores, rres, fit, qs, Qs)
     end
 end
 
@@ -147,8 +151,9 @@ const MixedLeastSquaresOrbit{D, T, U, O, R} = LeastSquaresOrbit{D, T, U, O, R, V
 
 # Outer constructor
 function LeastSquaresOrbit(
-        dynamics::D, variables::Vector{Int}, optical::O, tracklets::TrackletVector{T},
-        radar::R, weights::CustomWeights{T}, bwd::DensePropagation2{T, U},
+        dynamics::D, variables::Vector{Int}, marsden::MarsdenModel{T}, optical::O,
+        tracklets::TrackletVector{T}, radar::R, weights::CustomWeights{T},
+        bwd::DensePropagation2{T, U},
         fwd::DensePropagation2{T, U}, ores::Vector{OpticalResidual{T, U}}, rres::RR,
         fit::LeastSquaresFit{T}, qs::Matrix{T}, Qs::Vector{T}
     ) where {
@@ -156,9 +161,9 @@ function LeastSquaresOrbit(
         R <: Union{Nothing, AbstractRadarVector{T}},
         RR <: Union{Nothing, Vector{RadarResidual{T, U}}}
     }
-    return LeastSquaresOrbit{D, T, U, O, R, RR}(dynamics, variables, optical, tracklets,
-                                                radar, weights, bwd, fwd, ores, rres, fit,
-                                                qs, Qs)
+    return LeastSquaresOrbit{D, T, U, O, R, RR}(dynamics, variables, marsden, optical,
+                                                tracklets, radar, weights, bwd, fwd, ores,
+                                                rres, fit, qs, Qs)
 end
 
 function LeastSquaresOrbit(od::OpticalODProblem{D, T, O}, q00::Vector{T}, jd0::T,
@@ -171,13 +176,13 @@ function LeastSquaresOrbit(od::OpticalODProblem{D, T, O}, q00::Vector{T}, jd0::T
     Npar = numvars(Val(dynamics), params)
     set_od_order(T, 2, Npar)
     # Jet transport initial condition
-    variables = collect(1:6)
-    if Ndof > 6
-        variables = vcat(variables, findall(!iszero, marsden_scalings) .+ 6)
-    end
+    variables = fittedvariables(Ndof, params)
     q00 = initialcondition(q00, variables, Ndof, params)
     dq = jtperturbation(fill(1E-8, 6), variables, Ndof, 2, params)
     q0 = q00 + dq
+    # Nongravitational model (non-fitted coefficients as propagated)
+    coeffs = Ndof > 6 ? (q00[7], q00[8], q00[9]) : params.marsden_coeffs
+    marsden = MarsdenModel{T}(coeffs, params.marsden_radial, fittedcoeffs(variables))
     # Propagation and residuals
     bwd, fwd, res = propres(od, q0, jd0, params)
     # Least squares fit
@@ -191,8 +196,8 @@ function LeastSquaresOrbit(od::OpticalODProblem{D, T, O}, q00::Vector{T}, jd0::T
     Qs = [nrms(res, fit)]
 
     return evalfit(LeastSquaresOrbit(
-        dynamics, variables, optical, tracklets, nothing, CustomWeights(od.weights),
-        bwd, fwd, res, nothing, fit, qs, Qs
+        dynamics, variables, marsden, optical, tracklets, nothing,
+        CustomWeights(od.weights), bwd, fwd, res, nothing, fit, qs, Qs
     ))
 end
 
@@ -206,13 +211,13 @@ function LeastSquaresOrbit(od::MixedODProblem{D, T, O, R}, q00::Vector{T}, jd0::
     Npar = numvars(Val(dynamics), params)
     set_od_order(T, 2, Npar)
     # Jet transport initial condition
-    variables = collect(1:6)
-    if Ndof > 6
-        variables = vcat(variables, findall(!iszero, params.marsden_scalings) .+ 6)
-    end
+    variables = fittedvariables(Ndof, params)
     q00 = initialcondition(q00, variables, Ndof, params)
     dq = jtperturbation(fill(1E-8, 6), variables, Ndof, 2, params)
     q0 = q00 + dq
+    # Nongravitational model (non-fitted coefficients as propagated)
+    coeffs = Ndof > 6 ? (q00[7], q00[8], q00[9]) : params.marsden_coeffs
+    marsden = MarsdenModel{T}(coeffs, params.marsden_radial, fittedcoeffs(variables))
     # Propagation and residuals
     bwd, fwd, res = propres(od, q0, jd0, params)
     # Least squares fit
@@ -226,8 +231,8 @@ function LeastSquaresOrbit(od::MixedODProblem{D, T, O, R}, q00::Vector{T}, jd0::
     Qs = [nrms(res, fit)]
 
     return evalfit(LeastSquaresOrbit(
-        dynamics, variables, optical, tracklets, radar, CustomWeights(od.weights),
-        bwd, fwd, res[1], res[2], fit, qs, Qs
+        dynamics, variables, marsden, optical, tracklets, radar,
+        CustomWeights(od.weights), bwd, fwd, res[1], res[2], fit, qs, Qs
     ))
 end
 
@@ -239,6 +244,7 @@ show(io::IO, x::LeastSquaresOrbit) = print(io, "Least squares orbit with ", nobs
 function zero(::Type{LeastSquaresOrbit{D, T, U, O, R, RR}}) where {D, T, U, O, R, RR}
     dynamics = D.instance
     variables = Vector{Int}(undef, 0)
+    marsden = zero(MarsdenModel{T})
     optical = O()
     tracklets = TrackletVector{T}()
     radar = R == Nothing ? nothing : R()
@@ -250,8 +256,8 @@ function zero(::Type{LeastSquaresOrbit{D, T, U, O, R, RR}}) where {D, T, U, O, R
     fit = zero(LeastSquaresFit{T})
     qs = Matrix{T}(undef, 0, 0)
     Qs = Vector{T}(undef, 0)
-    return LeastSquaresOrbit(dynamics, variables, optical, tracklets, radar, weights,
-                             bwd, fwd, ores, rres, fit, qs, Qs)
+    return LeastSquaresOrbit(dynamics, variables, marsden, optical, tracklets, radar,
+                             weights, bwd, fwd, ores, rres, fit, qs, Qs)
 end
 
 iszero(x::LeastSquaresOrbit) = x == zero(typeof(x))
@@ -269,7 +275,7 @@ function evalfit(orbit::OpticalLeastSquaresOrbit{D, T, TaylorN{T}, O}) where {D,
     new_ores = orbit.ores(δs)
 
     return LeastSquaresOrbit(
-        orbit.dynamics, orbit.variables, orbit.optical, orbit.tracklets,
+        orbit.dynamics, orbit.variables, orbit.marsden, orbit.optical, orbit.tracklets,
         orbit.radar, orbit.weights, new_bwd, new_fwd, new_ores, orbit.rres,
         orbit.fit, orbit.qs, orbit.Qs
     )
@@ -288,7 +294,7 @@ function evalfit(orbit::MixedLeastSquaresOrbit{D, T, TaylorN{T}, O, R}) where {D
     new_rres = orbit.rres(δs)
 
     return LeastSquaresOrbit(
-        orbit.dynamics, orbit.variables, orbit.optical, orbit.tracklets,
+        orbit.dynamics, orbit.variables, orbit.marsden, orbit.optical, orbit.tracklets,
         orbit.radar, orbit.weights, new_bwd, new_fwd, new_ores, new_rres,
         orbit.fit, orbit.qs, orbit.Qs
     )
@@ -311,6 +317,8 @@ function shiftepoch(orbit::LeastSquaresOrbit{D, T, T, O, R, RR}, jdnew::T,
     d0, df = minmaxdates(orbit)
     t0, tf = dtutc2days(d0) - params.bwdoffset, dtutc2days(df) + params.fwdoffset
     @assert t0 ≤ tnew ≤ tf "New epoch must be within the observational arc"
+    # Nongravitational model of the orbit
+    params = orbitparams(orbit, params)
     # Unpack
     @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter, radarord = params
     @unpack dynamics, variables, optical, tracklets, radar = orbit
@@ -320,7 +328,7 @@ function shiftepoch(orbit::LeastSquaresOrbit{D, T, T, O, R, RR}, jdnew::T,
     Npar = length(variables)
     set_od_order(T, 2, Npar)
     # Scalar initial condition
-    q00::Vector{T} = initialcondition(orbit(tnew), variables, Ndof, params)
+    q00::Vector{T} = initialcondition(orbit, orbit(tnew))
     # Backward (forward) integration
     nyears_bwd = -(tnew - t0) / yr
     nyears_fwd = (tf - tnew) / yr
@@ -347,7 +355,7 @@ function shiftepoch(orbit::LeastSquaresOrbit{D, T, T, O, R, RR}, jdnew::T,
     qs = reshape(q00[variables], Npar, 1)
     Qs = [Q]
     # Propagate covariance matrix
-    q00 = initialcondition(orbit(), variables, Ndof, params)
+    q00 = initialcondition(orbit, orbit())
     dq = jtperturbation(ones(T, Ndof), variables, Ndof, 2, params)
     q0 = q00 + dq
     offset = tnew > epoch(orbit) ? params.fwdoffset : -params.bwdoffset
@@ -358,7 +366,7 @@ function shiftepoch(orbit::LeastSquaresOrbit{D, T, T, O, R, RR}, jdnew::T,
     fit = LeastSquaresFit{T}(issuccess(orbit.fit), x0, Γ, orbit.fit.routine)
 
     return LeastSquaresOrbit(
-        dynamics, variables, optical, tracklets, radar, orbit.weights, bwd, fwd,
-        ores, rres, fit, qs, Qs
+        dynamics, variables, marsden(orbit), optical, tracklets, radar, orbit.weights,
+        bwd, fwd, ores, rres, fit, qs, Qs
     )
 end

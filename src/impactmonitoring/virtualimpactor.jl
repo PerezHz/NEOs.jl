@@ -274,7 +274,7 @@ function verifyvirtualimpactor(
     jd0 = epoch(lov) + PE.J2000
     # Jet transport initial condition (full state vector)
     ds = 1E-8 * sigmas(orbit)
-    q0 = initialcondition(IM, lov(σ) + ds .* TaylorSeries.variables(T, 2), params)
+    q0 = initialcondition(IM, lov(σ) + ds .* TaylorSeries.variables(T, 2))
     q00 = constant_term.(q0)
     # Fitted parameters of the current orbit
     xfit = lov(σ)

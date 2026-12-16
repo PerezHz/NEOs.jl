@@ -34,6 +34,9 @@ nongravitational accelerations model:
     `α`, normalizing distance `r₀` [au], and exponents `m`, `n` and `k` (default:
     `(1.0, 1.0, 2.0, 0.0, 0.0)`)
 
+Every orbit stores the nongravitational model it was computed with (see `marsden`),
+which replaces the parameters above whenever the orbit is evaluated or propagated.
+
 # Astrometry
 
 - `opticaliter::Int`: number of light-time solution iterations in `compute_radec`

@@ -120,8 +120,7 @@ function LineOfVariationsBuffer(
     # Jet transport scaling matrix
     L, Linv = lovscalings(orbit, params; lovscaling)
     # Initial condition (full state vector)
-    q0TN = initialcondition(IM, orbit() + L * TaylorSeries.variables(T, jetorder),
-                            params)
+    q0TN = initialcondition(IM, orbit() + L * TaylorSeries.variables(T, jetorder))
     # Vector of residuals
     res = init_optical_residuals(TaylorN{T}, IM)
     # Propagation and residuals buffer
@@ -229,11 +228,11 @@ function CloseApproachesBuffer(
     @unpack orbit, target = IM
     @unpack order, maxsteps = params
     # Full state vector
-    q0 = initialcondition(IM, q0, params)
+    q0 = initialcondition(IM, q0)
     # Propagation buffer
     jd0 = epoch(orbit) + PE.J2000
     tlim = (epoch(orbit), epoch(orbit) + nyears * yr)
-    prop = PropagationBuffer(dynamicalmodel(IM), q0, jd0, tlim, params)
+    prop = PropagationBuffer(dynamicalmodel(IM), q0, jd0, tlim, orbitparams(orbit, params))
     # Root finding buffer
     @unpack t, x = prop.cache
     y, z = zero(x[1]), zero(q0[1])
@@ -301,7 +300,7 @@ function VirtualImpactorsBuffer(
     # Propagation and residuals buffer
     jd0 = epoch(orbit) + PE.J2000
     dq = 1E-8 * sigmas(orbit) .* TaylorSeries.variables(T, 2)
-    q0 = initialcondition(IM, orbit() + dq, params)
+    q0 = initialcondition(IM, orbit() + dq)
     propres = PropresBuffer(IM, q0, jd0, params)
     # Close approaches buffer
     nyears = ( datetime2julian(MAXDTTDB) - jd0 ) / yr

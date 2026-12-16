@@ -109,7 +109,7 @@ function covariance(
     car00 = lovtransform(mjd0, coord00, sun, Val(coord), Val(:cartesian))
     car = car00 + L * TaylorSeries.variables(T, order)
     # TaylorN propagation and residuals (full state vector)
-    propres!(res, IM, initialcondition(IM, car, params), jd0, params; buffer = propres)
+    propres!(res, IM, initialcondition(IM, car), jd0, params; buffer = propres)
     # Covariance matrix in residuals space
     Q = nms(res)
     C_res = notout(res) * TS.hessianmatrix(Q)
@@ -227,9 +227,9 @@ the `Propagation` section of [`Parameters`](@ref).
 !!! note
     The LOV lives in the space of the parameters fitted in `IM.orbit`, i.e. `lov(σ)`
     has the same length as `IM.orbit()` (e.g. `7` for an orbit with the Yarkovsky
-    effect). Any nongravitational coefficient that was not fitted is taken from
-    `params.marsden_coeffs`, so `params` must be consistent with the one used to
-    compute `IM.orbit`.
+    effect). The nongravitational model is taken from `IM.orbit` (see
+    [`marsden`](@ref)), so `params.marsden_coeffs` and `params.marsden_radial`
+    are ignored.
 """
 function lineofvariations(
         IM::AbstractIMProblem{D, T}, params::Parameters{T}; coord::Symbol = :cartesian,

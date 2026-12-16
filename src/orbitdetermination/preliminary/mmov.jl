@@ -112,8 +112,8 @@ function mmov(
         Γ = project(q, x1, inv(C))
         # Update orbit
         orbits[t] = evaldeltas(MMOVOrbit(
-            dynamics, variables, optical, tracklets, bwd, fwd,
-            res, Γ, aes[:, 1:t], Qs[1:t]
+            dynamics, variables, MarsdenModel(params, variables), optical, tracklets,
+            bwd, fwd, res, Γ, aes[:, 1:t], Qs[1:t]
         ), x1)
         # Convergence conditions
         if t > 1
