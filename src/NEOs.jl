@@ -89,7 +89,7 @@ export nongravs!, gravityonly!, newtonian!, sunearthmoon!
 export rvelea, scaled_variables, propagate, propagate_lyap, propagate_root
 # Orbit determination
 export ODProblem, LeastSquaresCache, Newton, DifferentialCorrections, LevenbergMarquardt,
-       GaussOrbit, MMOVOrbit, LeastSquaresOrbit, AdmissibleRegion
+       GaussOrbit, MMOVOrbit, LeastSquaresOrbit, AdmissibleRegion, MarsdenModel
 export gm, frame, elements, iscircular, iselliptic, isparabolic, ishyperbolic,
        conicsection, yarkp2adot, adot2yarkp, expectedadot, cartesian2keplerian,
        cartesian2equinoctial, cartesian2attributable, keplerian2cartesian,
@@ -99,10 +99,11 @@ export curvature
 export apparentmagnitude, absolutemagnitude
 export bwdfwdeph, propres, propres!
 export leastsquares, leastsquares!, tryls, outlier_rejection!, project, critical_value
-export variables, designation, epoch, firsttime, lasttime, noptical, nradar, minmaxdates,
-       optical, radar, sigmas, snr, keplerian, equinoctial, attributable, uncertaintyparameter,
-       diameter, mass, shiftepoch, meandate, meanepoch, earthmoid, print_mpec_residuals,
-       print_mpec_elements, print_mpec_ephemeris, print_mpec
+export variables, marsden, nongravcoeffs, designation, epoch, firsttime, lasttime,
+       noptical, nradar, minmaxdates, optical, radar, sigmas, snr, keplerian, equinoctial,
+       attributable, uncertaintyparameter, diameter, mass, shiftepoch, meandate, meanepoch,
+       earthmoid, print_mpec_residuals, print_mpec_elements, print_mpec_ephemeris,
+       print_mpec
 export topo2bary, bary2topo, attr2bary, tsaiod, mmov
 export gaussmetric, gausstriplets, gaussmethod, gaussiod
 export jtls, initialorbitdetermination, orbitdetermination, linkage

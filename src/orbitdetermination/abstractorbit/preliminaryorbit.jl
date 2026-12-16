@@ -6,6 +6,7 @@ Supertype for the preliminary orbits interface.
 Every preliminary orbit has:
 - a dynamical function of type `D`,
 - a vector of variables of type `Vector{Int}`,
+- a nongravitational model of type [`MarsdenModel{T}`](@ref),
 - a vector of optical astrometry of type `O <: AbstractOpticalVector{T}`,
 - a vector of optical tracklets of type `TrackletVector{T}`,
 - a backward and a forward integration, both of type `DensePropagation2{T, U}`,
@@ -38,6 +39,7 @@ A preliminary orbit computed by Gauss method.
 
 - `dynamics::D`: dynamical model.
 - `variables::Vector{Int}`: vector of variables.
+- `marsden::MarsdenModel{T}`: nongravitational model.
 - `optical::O`: vector of optical astrometry.
 - `tracklets::TrackletVector{T}`: vector of optical tracklets.
 - `bwd/fwd::DensePropagation2{T, U}`: backward (forward) integration.
@@ -58,6 +60,7 @@ A preliminary orbit computed by Gauss method.
                                     } <: AbstractPreliminaryOrbit{D, T, U}
     dynamics::D
     variables::Vector{Int}
+    marsden::MarsdenModel{T}
     optical::O
     tracklets::TrackletVector{T}
     bwd::DensePropagation2{T, U}
@@ -78,11 +81,12 @@ A preliminary orbit computed by Gauss method.
     ρ::Vector{U}
     # Inner constructor
     function GaussOrbit{D, T, U, O}(
-            dynamics::D, variables::Vector{Int}, optical::O, tracklets::TrackletVector{T},
-            bwd::DensePropagation2{T, U}, fwd::DensePropagation2{T, U},
-            ores::Vector{OpticalResidual{T, U}}, covariance::Matrix{T},
-            τ_1::T, τ_3::T, ρ_vec::Matrix{U}, R_vec::Matrix{T}, D_0::U, D_mat::Matrix{U},
-            a::U, b::U, c::U, r_2::U, r_vec::Matrix{U}, ρ::Vector{U}
+            dynamics::D, variables::Vector{Int}, marsden::MarsdenModel{T}, optical::O,
+            tracklets::TrackletVector{T}, bwd::DensePropagation2{T, U},
+            fwd::DensePropagation2{T, U}, ores::Vector{OpticalResidual{T, U}},
+            covariance::Matrix{T}, τ_1::T, τ_3::T, ρ_vec::Matrix{U}, R_vec::Matrix{T},
+            D_0::U, D_mat::Matrix{U}, a::U, b::U, c::U, r_2::U, r_vec::Matrix{U},
+            ρ::Vector{U}
         ) where {D, T <: Real, U <: Number, O <: AbstractOpticalVector{T}}
         @assert firsttime(bwd) == firsttime(fwd) "Backward and forward integration initial \
             times must match"
@@ -90,22 +94,23 @@ A preliminary orbit computed by Gauss method.
             match number of residuals"
         _bwd_ = TaylorSolution(bwd.t, collect(bwd.p))
         _fwd_ = TaylorSolution(fwd.t, collect(fwd.p))
-        return new{D, T, U, O}(dynamics, variables, optical, tracklets, _bwd_, _fwd_,
-            ores, covariance, τ_1, τ_3, ρ_vec, R_vec, D_0, D_mat, a, b, c,
+        return new{D, T, U, O}(dynamics, variables, marsden, optical, tracklets, _bwd_,
+            _fwd_, ores, covariance, τ_1, τ_3, ρ_vec, R_vec, D_0, D_mat, a, b, c,
             r_2, r_vec, ρ)
     end
 end
 
 # Outer constructor
 function GaussOrbit(
-    dynamics::D, variables::Vector{Int}, optical::O, tracklets::TrackletVector{T},
-    bwd::DensePropagation2{T, U}, fwd::DensePropagation2{T, U},
-    ores::Vector{OpticalResidual{T, U}}, covariance::Matrix{T},
-    τ_1::T, τ_3::T, ρ_vec::Matrix{U}, R_vec::Matrix{T}, D_0::U, D_mat::Matrix{U},
-    a::U, b::U, c::U, r_2::U, r_vec::Matrix{U}, ρ::Vector{U}
+    dynamics::D, variables::Vector{Int}, marsden::MarsdenModel{T}, optical::O,
+    tracklets::TrackletVector{T}, bwd::DensePropagation2{T, U},
+    fwd::DensePropagation2{T, U}, ores::Vector{OpticalResidual{T, U}},
+    covariance::Matrix{T}, τ_1::T, τ_3::T, ρ_vec::Matrix{U}, R_vec::Matrix{T},
+    D_0::U, D_mat::Matrix{U}, a::U, b::U, c::U, r_2::U, r_vec::Matrix{U},
+    ρ::Vector{U}
 ) where {D, T <: Real, U <: Number, O <: AbstractOpticalVector{T}}
-    return GaussOrbit{D, T, U, O}(dynamics, variables, optical, tracklets, bwd, fwd,
-        ores, covariance, τ_1, τ_3, ρ_vec, R_vec, D_0, D_mat, a, b, c, r_2,
+    return GaussOrbit{D, T, U, O}(dynamics, variables, marsden, optical, tracklets, bwd,
+        fwd, ores, covariance, τ_1, τ_3, ρ_vec, R_vec, D_0, D_mat, a, b, c, r_2,
         r_vec, ρ)
 end
 
@@ -117,6 +122,7 @@ show(io::IO, x::GaussOrbit) = print(io, "Gauss preliminary orbit with ", nobs(x)
 function zero(::Type{GaussOrbit{D, T, U, O}}) where {D, T, U, O}
     dynamics = D.instance
     variables = Vector{Int}(undef, 0)
+    marsden = zero(MarsdenModel{T})
     optical = O()
     tracklets = TrackletVector{T}()
     bwd = zero(DensePropagation2{T, U})
@@ -133,7 +139,7 @@ function zero(::Type{GaussOrbit{D, T, U, O}}) where {D, T, U, O}
     r_vec = Matrix{U}(undef, 0, 0)
     ρ = Vector{U}(undef, 0)
 
-    return GaussOrbit(dynamics, variables, optical, tracklets, bwd, fwd, ores,
+    return GaussOrbit(dynamics, variables, marsden, optical, tracklets, bwd, fwd, ores,
         covariance, τ_1, τ_3, ρ_vec, R_vec, D_0, D_mat, a, b, c, r_2,
         r_vec, ρ)
 end
@@ -178,8 +184,8 @@ function evaldeltas(orbit::GaussOrbit{D, T, TaylorN{T}, O},
     new_ρ = orbit.ρ(δs)
 
     return GaussOrbit(
-        orbit.dynamics, orbit.variables, orbit.optical, orbit.tracklets, new_bwd,
-        new_fwd, new_ores, orbit.covariance, orbit.τ_1, orbit.τ_3, new_ρ_vec,
+        orbit.dynamics, orbit.variables, orbit.marsden, orbit.optical, orbit.tracklets,
+        new_bwd, new_fwd, new_ores, orbit.covariance, orbit.τ_1, orbit.τ_3, new_ρ_vec,
         orbit.R_vec, new_D_0, new_D_mat, new_a, new_b, new_c, new_r_2, new_r_vec, new_ρ
     )
 end
@@ -195,6 +201,7 @@ A preliminary orbit computed by the minimization over the MOV method.
 
 - `dynamics::D`: dynamical model.
 - `variables::Vector{Int}`: vector of variables.
+- `marsden::MarsdenModel{T}`: nongravitational model.
 - `optical::O`: vector of optical astrometry.
 - `tracklets::TrackletVector{T}`: vector of optical tracklets.
 - `bwd/fwd::DensePropagation2{T, U}`: backward (forward) integration.
@@ -208,6 +215,7 @@ A preliminary orbit computed by the minimization over the MOV method.
                                    } <: AbstractPreliminaryOrbit{D, T, U}
     dynamics::D
     variables::Vector{Int}
+    marsden::MarsdenModel{T}
     optical::O
     tracklets::TrackletVector{T}
     bwd::DensePropagation2{T, U}
@@ -218,10 +226,10 @@ A preliminary orbit computed by the minimization over the MOV method.
     Qs::Vector{T}
     # Inner constructor
     function MMOVOrbit{D, T, U, O}(
-            dynamics::D, variables::Vector{Int}, optical::O, tracklets::TrackletVector{T},
-            bwd::DensePropagation2{T, U}, fwd::DensePropagation2{T, U},
-            ores::Vector{OpticalResidual{T, U}}, covariance::Matrix{T},
-            aes::Matrix{T}, Qs::Vector{T}
+            dynamics::D, variables::Vector{Int}, marsden::MarsdenModel{T}, optical::O,
+            tracklets::TrackletVector{T}, bwd::DensePropagation2{T, U},
+            fwd::DensePropagation2{T, U}, ores::Vector{OpticalResidual{T, U}},
+            covariance::Matrix{T}, aes::Matrix{T}, Qs::Vector{T}
         ) where {D, T <: Real, U <: Number, O <: AbstractOpticalVector{T}}
         @assert firsttime(bwd) == firsttime(fwd) "Backward and forward integration initial \
             times must match"
@@ -231,20 +239,20 @@ A preliminary orbit computed by the minimization over the MOV method.
         # @assert size(aes, 2) == length(Qs)
         _bwd_ = TaylorSolution(bwd.t, collect(view(bwd.p, :, variables)))
         _fwd_ = TaylorSolution(fwd.t, collect(view(fwd.p, :, variables)))
-        return new{D, T, U, O}(dynamics, variables, optical, tracklets, _bwd_, _fwd_,
-                               ores, covariance, aes, Qs)
+        return new{D, T, U, O}(dynamics, variables, marsden, optical, tracklets, _bwd_,
+                               _fwd_, ores, covariance, aes, Qs)
     end
 end
 
 # Outer constructor
 function MMOVOrbit(
-        dynamics::D, variables::Vector{Int}, optical::O, tracklets::TrackletVector{T},
-        bwd::DensePropagation2{T, U}, fwd::DensePropagation2{T, U},
-        ores::Vector{OpticalResidual{T, U}}, covariance::Matrix{T},
-        aes::Matrix{T}, Qs::Vector{T}
+        dynamics::D, variables::Vector{Int}, marsden::MarsdenModel{T}, optical::O,
+        tracklets::TrackletVector{T}, bwd::DensePropagation2{T, U},
+        fwd::DensePropagation2{T, U}, ores::Vector{OpticalResidual{T, U}},
+        covariance::Matrix{T}, aes::Matrix{T}, Qs::Vector{T}
     ) where {D, T <: Real, U <: Number, O <: AbstractOpticalVector{T}}
-    return MMOVOrbit{D, T, U, O}(dynamics, variables, optical, tracklets, bwd, fwd,
-                                 ores, covariance, aes, Qs)
+    return MMOVOrbit{D, T, U, O}(dynamics, variables, marsden, optical, tracklets, bwd,
+                                 fwd, ores, covariance, aes, Qs)
 end
 
 # Print method for MMOVOrbit
@@ -255,6 +263,7 @@ show(io::IO, x::MMOVOrbit) = print(io, "Minimization over the MOV preliminary or
 function zero(::Type{MMOVOrbit{D, T, U, O}}) where {D, T, U, O}
     dynamics = D.instance
     variables = Vector{Int}(undef, 0)
+    marsden = zero(MarsdenModel{T})
     optical = O()
     tracklets = TrackletVector{T}()
     bwd = zero(DensePropagation2{T, U})
@@ -264,7 +273,7 @@ function zero(::Type{MMOVOrbit{D, T, U, O}}) where {D, T, U, O}
     aes = Matrix{T}(undef, 0, 0)
     Qs = Vector{T}(undef, 0)
 
-    return MMOVOrbit(dynamics, variables, optical, tracklets, bwd, fwd,
+    return MMOVOrbit(dynamics, variables, marsden, optical, tracklets, bwd, fwd,
                      ores, covariance, aes, Qs)
 end
 
@@ -282,7 +291,7 @@ function evaldeltas(orbit::MMOVOrbit{D, T, TaylorN{T}, O},
     new_ores = orbit.ores(δs)
 
     return MMOVOrbit(
-        orbit.dynamics, orbit.variables, orbit.optical, orbit.tracklets, new_bwd,
-        new_fwd, new_ores, orbit.covariance, orbit.aes, orbit.Qs
+        orbit.dynamics, orbit.variables, orbit.marsden, orbit.optical, orbit.tracklets,
+        new_bwd, new_fwd, new_ores, orbit.covariance, orbit.aes, orbit.Qs
     )
 end

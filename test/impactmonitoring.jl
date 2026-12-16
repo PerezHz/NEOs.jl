@@ -429,6 +429,18 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         q0 = initialcondition(vcat(q00, 5E-14) .+ 1E-8 * dσ, [1:6; 8], 9, params)
         @test eltype(q0) == typeof(dσ)
         @test q0[7] == 1E-14 && q0[9] == 3E-14 && q0[8] == 5E-14 + 1E-8 * dσ
+        # The coefficients can also be given directly
+        @test initialcondition(q00, collect(1:6), 9, (4E-14, 5E-14, 6E-14)) ==
+            vcat(q00, 4E-14, 5E-14, 6E-14)
+
+        # Nongravitational model of an orbit computed from scratch
+        model = MarsdenModel(params, [1:6; 8])
+        @test model.coeffs == params.marsden_coeffs
+        @test model.radial == params.marsden_radial
+        @test model.fitted == (false, true, false)
+        @test MarsdenModel(params, collect(1:6)).fitted == (false, false, false)
+        @test zero(MarsdenModel{Float64}) ==
+            MarsdenModel((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0, 0.0), (false, false, false))
 
         # Jet transport perturbation: `sigmas[k]` scales the `k`-th fitted variable
         set_od_order(Float64, 1, 7)

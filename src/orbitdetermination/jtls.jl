@@ -348,6 +348,8 @@ function jtls(
     # Jet transport initial condition
     variables = fittedvariables(Ndof, params)
     q0 = jtinitialcondition(od, orbit, jd0, params)
+    # Nongravitational model
+    marsden = MarsdenModel(orbit, params, variables)
     # Least squares methods
     x0 = zeros(T, Npar)
     lsmethods = _lsmethods(res, x0, 1:Npar)
@@ -387,7 +389,7 @@ function jtls(
         end
         # Update orbit
         orbits[i] = updateorbit(LeastSquaresOrbit(
-            od.dynamics, variables, od.optical[oidxs], trksin, nothing,
+            od.dynamics, variables, marsden, od.optical[oidxs], trksin, nothing,
             CustomWeights(od.weights, oidxs), bwd, fwd, res[oidxs], nothing, fit,
             q00s[variables, 1:i], Qs[1:i]
         ), lsmethods, params)
@@ -430,6 +432,8 @@ function jtls(
     # Jet transport initial condition
     variables = fittedvariables(Ndof, params)
     q0 = jtinitialcondition(od, orbit, jd0, params)
+    # Nongravitational model
+    marsden = MarsdenModel(orbit, params, variables)
     # Least squares methods
     x0 = zeros(T, Npar)
     lsmethods = _lsmethods(res, x0, 1:Npar)
@@ -470,7 +474,7 @@ function jtls(
         end
         # Update orbit
         orbits[i] = updateorbit(LeastSquaresOrbit(
-            od.dynamics, variables, od.optical[oidxs], trksin, od.radar[ridxs],
+            od.dynamics, variables, marsden, od.optical[oidxs], trksin, od.radar[ridxs],
             CustomWeights(od.weights, oidxs), bwd, fwd, res[1][oidxs], res[2][ridxs],
             fit, q00s[variables, 1:i], Qs[1:i]
         ), lsmethods, params)

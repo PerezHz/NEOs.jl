@@ -6,6 +6,7 @@ Supertype for the orbits interface.
 Every orbit has:
 - a dynamical function of type `D`,
 - a vector of variables of type `Vector{Int}`,
+- a nongravitational model of type [`MarsdenModel{T}`](@ref),
 - a vector of optical astrometry of type `O <: AbstractOpticalVector{T}`,
 - a vector of optical tracklets of type `TrackletVector{T}`,
 - a backward and a forward integration, both of type `DensePropagation2{T, U}`,
@@ -28,6 +29,47 @@ dof(x::AbstractOrbit) = dof(Val(dynamicalmodel(x)))
 # Variables
 variables(x::AbstractOrbit) = x.variables
 numvars(x::AbstractOrbit) = length(x.variables)
+
+"""
+    marsden(orbit)
+
+Return the nongravitational model of an `orbit`.
+
+See also [`MarsdenModel`](@ref) and [`nongravcoeffs`](@ref).
+"""
+marsden(x::AbstractOrbit) = x.marsden
+
+"""
+    nongravcoeffs(orbit)
+
+Return the (A2, A1, A3) nongravitational coefficients [au/day²] of an `orbit`,
+i.e. the fitted values of the coefficients fitted in `orbit` and the values
+of `marsden(orbit)` for the rest.
+"""
+function nongravcoeffs(orbit::AbstractOrbit)
+    @unpack coeffs = marsden(orbit)
+    dof(orbit) ≤ 6 && return coeffs
+    q = initialcondition(orbit, constant_term.(orbit()))
+    return (q[7], q[8], q[9])
+end
+
+# Last fitted value of each nongravitational coefficient in the history of `orbit`
+# or, if it has never been fitted, the corresponding entry of `params.marsden_coeffs`
+function marsdencoeffs(orbit::AbstractOrbit, params::Parameters)
+    @unpack fitted = marsden(orbit)
+    coeffs = nongravcoeffs(orbit)
+    return ntuple(i -> fitted[i] ? coeffs[i] : params.marsden_coeffs[i], Val(3))
+end
+
+# Model of an orbit, fitting `variables`, computed from a previous `orbit`
+MarsdenModel(orbit::AbstractOrbit, params::Parameters{T},
+             variables::AbstractVector{Int}) where {T <: Real} =
+    MarsdenModel{T}(marsdencoeffs(orbit, params), params.marsden_radial,
+                    marsden(orbit).fitted .| fittedcoeffs(variables))
+
+# `params` with the nongravitational model of `orbit`
+orbitparams(orbit::AbstractOrbit, params::Parameters) = Parameters(params;
+    marsden_coeffs = marsden(orbit).coeffs, marsden_radial = marsden(orbit).radial)
 
 # Object designation
 designation(x::AbstractOrbit) = designation(last(x.optical))
@@ -139,11 +181,10 @@ end
 
 # Expand a vector `q00` of fitted `variables` into a full state vector of length `Ndof`;
 # the entries that are not fitted (i.e. not in `variables`) are the nongravitational
-# coefficients set by the user in `params.marsden_coeffs`
+# coefficients `marsden_coeffs`
 function initialcondition(q00::AbstractVector, variables::AbstractVector{Int},
-                          Ndof::Int, params::Parameters)
+                          Ndof::Int, marsden_coeffs::NTuple{3, <:Real})
     @assert !isempty(q00) "Initial condition `q00` must be non empty"
-    @unpack marsden_coeffs = params
     if length(q00) == Ndof
         return q00
     elseif length(q00) < Ndof
@@ -162,21 +203,36 @@ function initialcondition(q00::AbstractVector, variables::AbstractVector{Int},
     end
 end
 
-function initialcondition(orbit::AbstractOrbit, jd::Real, Ndof::Int, params::Parameters)
+initialcondition(q00::AbstractVector, variables::AbstractVector{Int}, Ndof::Int,
+    params::Parameters) = initialcondition(q00, variables, Ndof, params.marsden_coeffs)
+
+# Expand a vector `q` of the variables fitted in `orbit` into a full state vector
+initialcondition(orbit::AbstractOrbit, q::AbstractVector) =
+    initialcondition(q, variables(orbit), dof(orbit), marsden(orbit).coeffs)
+
+# Full state vector of `orbit` at julian date `jd` [TDB]; outside the observational
+# arc, `orbit` is propagated with its own nongravitational model
+function initialcondition(orbit::AbstractOrbit, jd::Real, params::Parameters)
     @unpack bwdoffset, fwdoffset = params
     t = jd - PE.J2000
     d0, df = minmaxdates(orbit)
     t0, tf = dtutc2days(d0), dtutc2days(df)
-    if t0 ≤ t ≤ tf
-        q00 = orbit(t)
-    else
-        q00 = initialcondition(orbit(), variables(orbit), dof(orbit), params)
-        offset = t > epoch(orbit) ? fwdoffset : -bwdoffset
-        nyears = (t - epoch(orbit) + offset) / yr
-        prop = propagate(dynamicalmodel(orbit), q00, epoch(orbit) + PE.J2000, nyears, params)
-        q00 = prop(t)
-    end
-    return initialcondition(q00, variables(orbit), Ndof, params)
+    t0 ≤ t ≤ tf && return initialcondition(orbit, orbit(t))
+    q00 = initialcondition(orbit, orbit())
+    offset = t > epoch(orbit) ? fwdoffset : -bwdoffset
+    nyears = (t - epoch(orbit) + offset) / yr
+    prop = propagate(dynamicalmodel(orbit), q00, epoch(orbit) + PE.J2000, nyears,
+                     orbitparams(orbit, params))
+    return prop(t)
+end
+
+# Initial condition, at julian date `jd` [TDB] and with `Ndof` degrees of freedom, of an
+# orbit determination that starts from `orbit`: the variables fitted in `orbit` keep
+# their values and the other nongravitational coefficients are given by `marsdencoeffs`
+function initialcondition(orbit::AbstractOrbit, jd::Real, Ndof::Int, params::Parameters)
+    q = initialcondition(orbit, jd, params)
+    vars = filter(≤(Ndof), variables(orbit))
+    return initialcondition(q[vars], vars, Ndof, marsdencoeffs(orbit, params))
 end
 
 # Jet transport perturbation of the fitted `variables` in a state vector of length `Ndof`;
@@ -396,6 +452,8 @@ See also [`cartesian2keplerian`](@ref).
 """
 function keplerian(orbit::AbstractOrbit{D, T, T}, params::Parameters{T},
                    t::T = epoch(orbit)) where {D, T <: Real}
+    # Nongravitational model of the orbit
+    params = orbitparams(orbit, params)
     # Unpack
     @unpack fwdoffset, bwdoffset, eph_su = params
     # Set jet transport variables
@@ -405,7 +463,7 @@ function keplerian(orbit::AbstractOrbit{D, T, T}, params::Parameters{T},
     t0 = epoch(orbit)
     jd0 = t0 + PE.J2000
     # Jet transport initial condition
-    q00 = initialcondition(orbit, jd0, Ndof, params)
+    q00 = initialcondition(orbit, jd0, params)
     dq = jtperturbation(ones(T, Npar), variables(orbit), Ndof, 2, params)
     q0 = q00 + dq
     if t != t0
@@ -457,6 +515,8 @@ See also [`cartesian2equinoctial`](@ref).
 """
 function equinoctial(orbit::AbstractOrbit{D, T, T}, params::Parameters{T},
                      t::T = epoch(orbit)) where {D, T <: Real}
+    # Nongravitational model of the orbit
+    params = orbitparams(orbit, params)
     # Unpack
     @unpack fwdoffset, bwdoffset, eph_su = params
     # Set jet transport variables
@@ -466,7 +526,7 @@ function equinoctial(orbit::AbstractOrbit{D, T, T}, params::Parameters{T},
     t0 = epoch(orbit)
     jd0 = t0 + PE.J2000
     # Jet transport initial condition
-    q00 = initialcondition(orbit, jd0, Ndof, params)
+    q00 = initialcondition(orbit, jd0, params)
     dq = jtperturbation(ones(T, Npar), variables(orbit), Ndof, 2, params)
     q0 = q00 + dq
     if t != t0
@@ -499,6 +559,8 @@ See also [`cartesian2attributable`](@ref).
 """
 function attributable(orbit::AbstractOrbit{D, T, T}, params::Parameters{T},
                       t::T = epoch(orbit)) where {D, T <: Real}
+    # Nongravitational model of the orbit
+    params = orbitparams(orbit, params)
     # Unpack
     @unpack fwdoffset, bwdoffset, eph_ea = params
     # Set jet transport variables
@@ -508,7 +570,7 @@ function attributable(orbit::AbstractOrbit{D, T, T}, params::Parameters{T},
     t0 = epoch(orbit)
     jd0 = t0 + PE.J2000
     # Jet transport initial condition
-    q00 = initialcondition(orbit, jd0, Ndof, params)
+    q00 = initialcondition(orbit, jd0, params)
     dq = jtperturbation(ones(T, Npar), variables(orbit), Ndof, 2, params)
     q0 = q00 + dq
     if t != t0

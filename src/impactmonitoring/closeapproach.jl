@@ -309,7 +309,7 @@ function _closeapproaches(
     dynamics = dynamicalmodel(IM)
     # Initial conditions (full state vector)
     t0, tmax = zero(T), nyears * yr
-    q0 = initialcondition(IM, initialcondition(VA), params)
+    q0 = initialcondition(IM, initialcondition(VA))
     @unpack prop, root = buffer
     # Unpack propagation buffer
     @unpack cache, dparams = prop

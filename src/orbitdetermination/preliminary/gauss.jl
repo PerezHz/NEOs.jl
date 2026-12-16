@@ -207,7 +207,8 @@ function gaussmethod(od::OpticalODProblem{D, T, O}, params::Parameters{T}) where
             # Update orbit
             push!(orbits,
                 evaldeltas(GaussOrbit(
-                    dynamics, variables, optical, tracklets, bwd, fwd, res, Γ, τ_1, τ_3,
+                    dynamics, variables, MarsdenModel(params, variables), optical,
+                    tracklets, bwd, fwd, res, Γ, τ_1, τ_3,
                     ρ_vec, R_vec, D_0, D_mat, a, b, c, r_2s[i], r_vec[:, :, i], ρ[:, i]
                 ))
             )
