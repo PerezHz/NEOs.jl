@@ -142,10 +142,10 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         fξ(s, Δ, a1 = 100.0) = 10.0 + a1 * s + 1.0 / (2.0 - s) + Δ
         fζ(s) = -50.0 + 2000.0 * s^2
         TP = BPlane{T1S}
-        function CA(σ, dom; Δ = 0.0, tp = TP, t0 = 1000.0, a1 = 100.0)
+        function CA(σ, dom; Δ = 0.0, tp = TP, t0 = 1000.0, a1 = 100.0, b1 = 0.0)
             s = σ + max(dom[2] - σ, σ - dom[1]) * NEOs.Taylor1S(Float64, Val(5))
             return CloseApproach(σ, dom, t0 + 3.0 * s, -0.01 + 0.0 * s, fξ(s, Δ, a1),
-                                 fζ(s), 2.0 + 0.0 * s, tp)
+                                 fζ(s), 2.0 + b1 * s, tp)
         end
         x, y = CA(0.0, (-0.1, 0.1)), CA(0.2, (0.1, 0.3))
         # Intersection of domains
@@ -166,15 +166,14 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         d0, d1, d2 = edgederivatives(x, σ)
         ε = 1E-5
         @test d0 == edgedistance(x, σ)
-        @test d1 == radialvelocity(x, σ)
-        @test d2 == concavity(x, σ)
         @test d1 ≈ (edgedistance(x, σ + ε) - edgedistance(x, σ - ε)) / 2ε rtol = 1E-6
-        @test d2 ≈ (radialvelocity(x, σ + ε) - radialvelocity(x, σ - ε)) / 2ε rtol = 1E-6
+        @test d2 ≈ (edgederivatives(x, σ + ε)[2] -
+                    edgederivatives(x, σ - ε)[2]) / 2ε rtol = 1E-6
         r0, r1, r2 = centerderivatives(x, σ)
         @test r0 == centerdistance(x, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ))
+        @test r1 == radialvelocity(x, σ) && r2 == concavity(x, σ)
         @test r1 ≈ (centerdistance(x, σ + ε) - centerdistance(x, σ - ε)) / 2ε rtol = 1E-6
-        @test r2 ≈ (centerderivatives(x, σ + ε)[2] -
-                    centerderivatives(x, σ - ε)[2]) / 2ε rtol = 1E-6
+        @test r2 ≈ (radialvelocity(x, σ + ε) - radialvelocity(x, σ - ε)) / 2ε rtol = 1E-6
         @test (d0, d1, d2) == (r0, r1, r2) .- D.z
         # Links
         @test linkstatus(x, y, 1E-3, 1E-3) == :linked
@@ -225,7 +224,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         σ, ε = S.cuts[1] + S.hws[1] / 2, 1E-6
         @test edgedistance(RT, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ)) - 2
         @test radialvelocity(RT, σ) ≈
-            (edgedistance(RT, σ + ε) - edgedistance(RT, σ - ε)) / 2ε rtol = 1E-6
+            (centerdistance(RT, σ + ε) - centerdistance(RT, σ - ε)) / 2ε rtol = 1E-6
         @test concavity(RT, σ) ≈
             (radialvelocity(RT, σ + ε) - radialvelocity(RT, σ - ε)) / 2ε rtol = 1E-6
         D, Dp, Dm = tpderivatives(RT, σ), tpderivatives(RT, σ + ε), tpderivatives(RT, σ - ε)
@@ -235,6 +234,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         C = centerderivatives(RT, σ)
         Cp, Cm = centerderivatives(RT, σ + ε), centerderivatives(RT, σ - ε)
         @test C[1] ≈ centerdistance(RT, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ))
+        @test C[2] == radialvelocity(RT, σ) && C[3] == concavity(RT, σ)
         @test C[2] ≈ (Cp[1] - Cm[1]) / 2ε rtol = 1E-6
         @test C[3] ≈ (Cp[2] - Cm[2]) / 2ε rtol = 1E-6
         @test all(edgederivatives(RT, σ) .≈ C .- D.z)
@@ -305,9 +305,11 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         # Overlapping on-LOV virtual impactors are merged, off-LOV ones are kept
         @test virtualimpactors([RTv, RTv]) == [VI, VIo, VIo]
         @test all(x -> x.status == :candidate && isempty(initialcondition(x)), VIs)
-        # Off-LOV candidate: local minimum of the distance outside the planet
+        # Off-LOV candidate: local minimum of the center distance outside the impact
+        # cross section
         σo = sigma(VIo)
         @test isoutlov(VIo) && 0 < edgedistance(RTv, σo) < 200
+        @test abs(radialvelocity(RTv, σo)) < 1E-6 && concavity(RTv, σo) > 0
         @test VIo.ip == NEOs.offlovbound(RTv, σo) > 1E-6
         # The bound exceeds the 2D linearized impact probability, whatever the semi-width
         D = tpderivatives(RTv, σo)
@@ -321,6 +323,16 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
             @test VIsn == [VI, VirtualImpactor(VIo, :negligible)]
         end
         @test unverifiedprobability(virtualimpactors(RTv; ipmin = 1.0)) == VIo.ip
+        # With an impact cross section that varies along the LOV, the off-LOV candidate
+        # is a minimum of the center distance, not of the edge distance
+        RTb = only(showersnreturns([CA(σ, (σ - 0.1, σ + 0.1); Δ, b1 = 5.0)
+                                    for σ in (-0.2, 0.0, 0.2)]; ctol))
+        VIb = only(filter(isoutlov, virtualimpactors(RTb)))
+        σb = sigma(VIb)
+        @test abs(radialvelocity(RTb, σb)) < 1E-6 && concavity(RTb, σb) > 0
+        @test edgederivatives(RTb, σb)[2] ≈ -5.0 rtol = 1E-6
+        @test 0 < edgedistance(RTb, σb) < 200
+        @test any(!isoutlov, virtualimpactors(RTb))
         # Status predicates and probability of the unverified virtual impactors
         VIn, VIu = VirtualImpactor(VI, :negligible), VirtualImpactor(VI, :unresolved)
         @test isnegligible(VIn) && isunresolved(VIu) && !isverified(VIn)

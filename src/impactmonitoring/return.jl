@@ -12,7 +12,7 @@ not covered by the convergence domain of any of its close approaches.
     within the hole, i.e. the minimum between the probability of `domain` and
     `2 b p / S`, where `b` is the impact cross section, `p` the maximum LOV density
     in `domain` and `S` the minimum stretching at the boundaries of the hole.
-- `dmin::T`: minimum distance to the planet [planet radii] predicted by a
+- `dmin::T`: minimum edge distance [planet radii] predicted by a
     second-order extrapolation of the target plane trace into the hole.
 - `σmin::T`: LOV index of `dmin`.
 - `tip::Bool`: whether the stretching, extrapolated into the hole, vanishes.
@@ -183,7 +183,7 @@ _segments(::AbstractVector{<:CloseApproach}, ::T, ::T) where {T <: Real} = Segme
 
 # Geometry of a hole of width `w` as seen from the close approach `c` at the boundary
 # `σe`, with the hole towards `dir` (±1): stretching, impact cross section, whether the
-# stretching vanishes within the hole, and the minimum distance predicted by a
+# stretching vanishes within the hole, and the minimum edge distance predicted by a
 # second-order extrapolation of the target plane trace, with its LOV index
 function _holeside(c::CloseApproachT1, σe::T, dir::Int, w::T) where {T <: Real}
     D = tpderivatives(c, σe)
@@ -358,8 +358,8 @@ function tpderivatives(x::ReturnT1, S::Segment, σ::Real)
     return map((f, g) -> _blendderivatives(f, g, φ, dφ, d2φ), F, G)
 end
 
-radialvelocity(x::ReturnT1, S::Segment, σ::Real) = edgederivatives(x, S, σ)[2]
-concavity(x::ReturnT1, S::Segment, σ::Real) = edgederivatives(x, S, σ)[3]
+radialvelocity(x::ReturnT1, S::Segment, σ::Real) = centerderivatives(x, S, σ)[2]
+concavity(x::ReturnT1, S::Segment, σ::Real) = centerderivatives(x, S, σ)[3]
 
 for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(centerdistance),
           :(edgedistance))

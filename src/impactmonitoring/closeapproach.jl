@@ -172,9 +172,10 @@ function edgederivatives(x::CloseApproachT1, σ::Real)
     return r - b, dr - db, d2r - d2b
 end
 
-radialvelocity(x::CloseApproachT1, σ::Real) = edgederivatives(x, σ)[2]
+# First and second derivatives of `centerdistance(x, σ)` with respect to the LOV index
+radialvelocity(x::CloseApproachT1, σ::Real) = centerderivatives(x, σ)[2]
 
-concavity(x::CloseApproachT1, σ::Real) = edgederivatives(x, σ)[3]
+concavity(x::CloseApproachT1, σ::Real) = centerderivatives(x, σ)[3]
 
 """
     linkstatus(x, y, ctol, ltol)
