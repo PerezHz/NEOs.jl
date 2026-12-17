@@ -317,6 +317,14 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         Pmax = maximum(w -> NEOs.impact_probability((r, 0.0, b, σo, w, Λ)),
                        exp10.(range(-1, 4, length = 1_000)))
         @test 0.5 * VIo.ip < Pmax ≤ VIo.ip
+        # The bound uses the maximum of the LOV density over the chord of the impact
+        # cross section
+        @test VIo.ip ≈ sqrt(π / 2ℯ) * NEOs.maxlovdensity(σo, b / Λ) * b^2 /
+            (Λ * (r - b)) rtol = 1E-12
+        for σ in (-3.0, -0.001, 0.0, 0.002, 4.0), h in (0.01, 1.0)
+            M = maximum(lovdensity, range(σ - h, σ + h, length = 100_001))
+            @test NEOs.maxlovdensity(σ, h) ≈ M rtol = 1E-8
+        end
         # Beyond `dmax` or below `ipmin`, the off-LOV minimum is negligible
         for kw in ((dmax = 10.0,), (ipmin = 1.0,))
             VIsn = virtualimpactors(RTv; kw...)
