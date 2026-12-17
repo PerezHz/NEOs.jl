@@ -475,6 +475,31 @@ function mergevirtualimpactors(
     return newVIs[perm], newRTs[perm], newSs[perm]
 end
 
+# Roots of `f` over `domain`, a subset of the domain of the segment `S`; the search is
+# done in each piece between the edges of the blending windows of `S`, and roots
+# shared by contiguous pieces are counted once
+function _segmentroots(f::Function, S::Segment{T}, domain::NTuple{2, <:Real},
+                       no_pts::Int) where {T <: Real}
+    a, b = domain
+    # Pieces
+    bps = [a, b]
+    for (c, h) in zip(S.cuts, S.hws), p in (c - h, c + h)
+        a < p < b && push!(bps, p)
+    end
+    unique!(sort!(bps))
+    # Roots in each piece
+    _rs_ = T[]
+    for (p, q) in zip(bps[1:end-1], bps[2:end])
+        append!(_rs_, find_zeros(f, (p, q); no_pts))
+    end
+    # Roots shared by contiguous pieces
+    rs = T[]
+    for r in sort!(_rs_)
+        (isempty(rs) || r - rs[end] > 8 * eps(T) * max(one(T), abs(r))) && push!(rs, r)
+    end
+    return rs
+end
+
 function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
                           no_pts::Int = 20, dmax::Real = 200.0, ipmin::Real = 1E-6,
                           trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
@@ -484,22 +509,8 @@ function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
     # Search domain
     a, b = intersection(S.domain, (-σmax, σmax))
     b - a < (1 + no_pts) * eps(T) && return VIs
-    # Pieces: the domain is split at the edges of the blending windows
-    bps = [a, b]
-    for (c, h) in zip(S.cuts, S.hws), p in (c - h, c + h)
-        a < p < b && push!(bps, p)
-    end
-    unique!(sort!(bps))
-    # Find the roots of the radial velocity in each piece
-    _rs_ = T[]
-    for (p, q) in zip(bps[1:end-1], bps[2:end])
-        append!(_rs_, find_zeros(σ -> radialvelocity(RT, S, σ), (p, q); no_pts))
-    end
-    # Roots shared by contiguous pieces are counted once
-    rs = T[]
-    for r in sort!(_rs_)
-        (isempty(rs) || r - rs[end] > 8 * eps(T) * max(one(T), abs(r))) && push!(rs, r)
-    end
+    # Roots of the radial velocity
+    rs = _segmentroots(σ -> radialvelocity(RT, S, σ), S, (a, b), no_pts)
     # Local minima of the distance outside the planet: off-LOV candidates if they are
     # closer than `dmax` and their impact probability bound is at least `ipmin`;
     # otherwise, negligible
