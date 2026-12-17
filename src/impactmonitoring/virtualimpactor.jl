@@ -504,7 +504,7 @@ function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
     # closer than `dmax` and their impact probability bound is at least `ipmin`;
     # otherwise, negligible
     for σ in rs
-        d = distance(RT, S, σ)
+        d = edgedistance(RT, S, σ)
         (0 < d && 0 < concavity(RT, S, σ)) || continue
         VI = VirtualImpactor(RT, S, σ, zero(T), (σ, σ))
         trange[1] ≤ nominaltime(VI) ≤ trange[2] || continue
@@ -515,17 +515,17 @@ function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
     # Search for virtual impactors between the roots of the radial velocity
     # Since there are no critical points in domain, the radial distance is monotonic
     for domain in zip(Iterators.flatten((a, rs)), Iterators.flatten((rs, b)))
-        da, db = distance(RT, S, domain[1]), distance(RT, S, domain[2])
+        da, db = edgedistance(RT, S, domain[1]), edgedistance(RT, S, domain[2])
         # The radial distance is always positive in domain
         (da > 0 && db > 0) && continue
         # The radial distance changes sign in domain, so there is a root
         if da * db < 0
-            σ = find_zero(σ -> distance(RT, S, σ), domain, Bisection())
+            σ = find_zero(σ -> edgedistance(RT, S, σ), domain, Bisection())
             domain = (da < 0 && db > 0) ? (domain[1], σ) : (σ, domain[2])
         end
         σ = midpoint(domain)
         VI = VirtualImpactor(RT, S, σ, zero(T), domain)
-        if trange[1] ≤ nominaltime(VI) ≤ trange[2] && distance(RT, S, σ) < dmax
+        if trange[1] ≤ nominaltime(VI) ≤ trange[2] && edgedistance(RT, S, σ) < dmax
             push!(VIs, VI)
         end
     end

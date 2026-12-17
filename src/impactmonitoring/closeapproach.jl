@@ -11,7 +11,7 @@ close approach with respect to a planet.
 - `t::U`: time of close approach [days since J2000 TDB].
 - `a::U`: planetocentric semimajor axis at close approach [au].
 - `x/y::U`: coordinates on the target plane [planet radii].
-- `z::U`: impact parameter [planet radii].
+- `z::U`: impact cross section [planet radii].
 - `tp::Type{<:AbstractTargetPlane}`: type of target plane, either
     [`BPlane`](@ref) or [`MTP`](@ref).
 """
@@ -118,7 +118,7 @@ function targetplane(x::CloseApproachT1, σ::Real)
     return [x.x(dσ), x.y(dσ), x.z(dσ)]
 end
 
-function distance(x::CloseApproachT1, σ::Real)
+function edgedistance(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     return hypot(x.x(dσ), x.y(dσ)) - x.z(dσ)
 end
@@ -144,8 +144,8 @@ function tpderivatives(x::CloseApproachT1, σ::Real)
     return (x = f(x.x), y = f(x.y), z = f(x.z), t = f(x.t))
 end
 
-# Value and first two derivatives of `distance(x, σ)` with respect to the LOV index
-function distancederivatives(x::CloseApproachT1, σ::Real)
+# Value and first two derivatives of `edgedistance(x, σ)` with respect to the LOV index
+function edgederivatives(x::CloseApproachT1, σ::Real)
     D = tpderivatives(x, σ)
     (ξ, dξ, d2ξ), (ζ, dζ, d2ζ), (b, db, d2b) = D.x, D.y, D.z
     r = hypot(ξ, ζ)
@@ -154,9 +154,9 @@ function distancederivatives(x::CloseApproachT1, σ::Real)
     return r - b, rv / r - db, ra / r - rv^2 / r^3 - d2b
 end
 
-radialvelocity(x::CloseApproachT1, σ::Real) = distancederivatives(x, σ)[2]
+radialvelocity(x::CloseApproachT1, σ::Real) = edgederivatives(x, σ)[2]
 
-concavity(x::CloseApproachT1, σ::Real) = distancederivatives(x, σ)[3]
+concavity(x::CloseApproachT1, σ::Real) = edgederivatives(x, σ)[3]
 
 """
     linkstatus(x, y, ctol, ltol)

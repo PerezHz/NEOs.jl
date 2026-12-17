@@ -215,7 +215,7 @@ function _hole(kind::Symbol, domain::NTuple{2, T}, sides) where {T <: Real}
     end
     if kind == :mismatch
         for σ in Base.range(a, b, length = 101), (c, _) in sides
-            d = distance(c, σ)
+            d = edgedistance(c, σ)
             d < dmin && ((dmin, σmin) = (d, σ))
         end
     end
@@ -332,12 +332,12 @@ function _blend(f::Function, x::Return, S::Segment, σ::Real)
 end
 
 # The derivatives include those of the blending weight, so that `radialvelocity`
-# and `concavity` are the exact derivatives of `distance`
-function distancederivatives(x::ReturnT1, S::Segment, σ::Real)
+# and `concavity` are the exact derivatives of `edgedistance`
+function edgederivatives(x::ReturnT1, S::Segment, σ::Real)
     k, blend, φ, dφ, d2φ = _owner(x, S, σ)
-    blend || return distancederivatives(x.CAs[k], σ)
-    f0, f1, f2 = distancederivatives(x.CAs[k], σ)
-    g0, g1, g2 = distancederivatives(x.CAs[k+1], σ)
+    blend || return edgederivatives(x.CAs[k], σ)
+    f0, f1, f2 = edgederivatives(x.CAs[k], σ)
+    g0, g1, g2 = edgederivatives(x.CAs[k+1], σ)
     return (1 - φ) * f0 + φ * g0,
            (1 - φ) * f1 + φ * g1 + dφ * (g0 - f0),
            (1 - φ) * f2 + φ * g2 + 2dφ * (g1 - f1) + d2φ * (g0 - f0)
@@ -356,16 +356,16 @@ function tpderivatives(x::ReturnT1, S::Segment, σ::Real)
     end
 end
 
-radialvelocity(x::ReturnT1, S::Segment, σ::Real) = distancederivatives(x, S, σ)[2]
-concavity(x::ReturnT1, S::Segment, σ::Real) = distancederivatives(x, S, σ)[3]
+radialvelocity(x::ReturnT1, S::Segment, σ::Real) = edgederivatives(x, S, σ)[2]
+concavity(x::ReturnT1, S::Segment, σ::Real) = edgederivatives(x, S, σ)[3]
 
-for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(distance))
+for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(edgedistance))
     @eval $f(x::ReturnT1, S::Segment, σ::Real) = _blend($f, x, S, σ)
 end
 
 # Evaluation on a return, through the segment that covers `σ`
-for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(distance),
-          :(tpderivatives), :(distancederivatives), :(radialvelocity), :(concavity))
+for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(edgedistance),
+          :(tpderivatives), :(edgederivatives), :(radialvelocity), :(concavity))
     @eval $f(x::ReturnT1, σ::Real) = $f(x, _segment(x, σ), σ)
 end
 
