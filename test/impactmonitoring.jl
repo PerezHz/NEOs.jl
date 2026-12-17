@@ -10,10 +10,11 @@ using Test
 
 using NEOs: dynamicalmodel, opticalindices, numtypes, nominaltime, radius,
       initialcondition, nominalstate, difft, domain_radius, convergence_radius,
-      convergence_domain, isconvergent, timeofca, distance, radialvelocity,
+      convergence_domain, isconvergent, timeofca, edgedistance, radialvelocity,
       concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity,
-      trusted_domain, tpderivatives, distancederivatives, linkstatus, holes, segments,
-      coverage, unresolvedprobability, iscandidate, lovdensity, refinereturns
+      trusted_domain, tpderivatives, edgederivatives, linkstatus, holes, segments,
+      coverage, unresolvedprobability, iscandidate, lovdensity, refinereturns,
+      centerdistance, centerderivatives
 
 const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
@@ -141,10 +142,10 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         fξ(s, Δ, a1 = 100.0) = 10.0 + a1 * s + 1.0 / (2.0 - s) + Δ
         fζ(s) = -50.0 + 2000.0 * s^2
         TP = BPlane{T1S}
-        function CA(σ, dom; Δ = 0.0, tp = TP, t0 = 1000.0, a1 = 100.0)
+        function CA(σ, dom; Δ = 0.0, tp = TP, t0 = 1000.0, a1 = 100.0, b1 = 0.0)
             s = σ + max(dom[2] - σ, σ - dom[1]) * NEOs.Taylor1S(Float64, Val(5))
             return CloseApproach(σ, dom, t0 + 3.0 * s, -0.01 + 0.0 * s, fξ(s, Δ, a1),
-                                 fζ(s), 2.0 + 0.0 * s, tp)
+                                 fζ(s), 2.0 + b1 * s, tp)
         end
         x, y = CA(0.0, (-0.1, 0.1)), CA(0.2, (0.1, 0.3))
         # Intersection of domains
@@ -162,13 +163,18 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test D.x[3] ≈ 2 / (2 - σ)^3 rtol = 1E-3
         @test D.y[2] ≈ 4000σ && D.y[3] ≈ 4000 && D.t[2] ≈ 3
         @test D.t[3] ≈ 0 atol = 1E-10
-        d0, d1, d2 = distancederivatives(x, σ)
+        d0, d1, d2 = edgederivatives(x, σ)
         ε = 1E-5
-        @test d0 == distance(x, σ)
-        @test d1 == radialvelocity(x, σ)
-        @test d2 == concavity(x, σ)
-        @test d1 ≈ (distance(x, σ + ε) - distance(x, σ - ε)) / 2ε rtol = 1E-6
-        @test d2 ≈ (radialvelocity(x, σ + ε) - radialvelocity(x, σ - ε)) / 2ε rtol = 1E-6
+        @test d0 == edgedistance(x, σ)
+        @test d1 ≈ (edgedistance(x, σ + ε) - edgedistance(x, σ - ε)) / 2ε rtol = 1E-6
+        @test d2 ≈ (edgederivatives(x, σ + ε)[2] -
+                    edgederivatives(x, σ - ε)[2]) / 2ε rtol = 1E-6
+        r0, r1, r2 = centerderivatives(x, σ)
+        @test r0 == centerdistance(x, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ))
+        @test r1 == radialvelocity(x, σ) && r2 == concavity(x, σ)
+        @test r1 ≈ (centerdistance(x, σ + ε) - centerdistance(x, σ - ε)) / 2ε rtol = 1E-6
+        @test r2 ≈ (radialvelocity(x, σ + ε) - radialvelocity(x, σ - ε)) / 2ε rtol = 1E-6
+        @test (d0, d1, d2) == (r0, r1, r2) .- D.z
         # Links
         @test linkstatus(x, y, 1E-3, 1E-3) == :linked
         @test linkstatus(x, CA(0.2, (0.1, 0.3); Δ = 1.0), 1E-3, 1E-3) == :mismatch
@@ -206,24 +212,34 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test all(S.cuts .+ S.hws .< [sigma(x), sigma(y)])
         # Outside the blending windows, the owner polynomial is evaluated exactly
         for (c, σ) in ((w, -0.2), (x, 0.0), (y, 0.2))
-            @test distance(RT, S, σ) == distance(c, σ) == distance(RT, σ)
+            @test edgedistance(RT, S, σ) == edgedistance(c, σ) == edgedistance(RT, σ)
             @test tpderivatives(RT, σ) == tpderivatives(c, σ)
             @test targetplane(RT, σ) == targetplane(c, σ)
             @test timeofca(RT, σ) == timeofca(c, σ)
-            @test distancederivatives(RT, σ) == distancederivatives(c, σ)
+            @test edgederivatives(RT, σ) == edgederivatives(c, σ)
+            @test centerdistance(RT, S, σ) == centerdistance(c, σ) == centerdistance(RT, σ)
+            @test centerderivatives(RT, σ) == centerderivatives(c, σ)
         end
         # Within a blending window, the result is smooth and consistent
         σ, ε = S.cuts[1] + S.hws[1] / 2, 1E-6
-        @test distance(RT, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ)) - 2
-        @test radialvelocity(RT, σ) ≈ (distance(RT, σ + ε) - distance(RT, σ - ε)) / 2ε rtol = 1E-6
+        @test edgedistance(RT, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ)) - 2
+        @test radialvelocity(RT, σ) ≈
+            (centerdistance(RT, σ + ε) - centerdistance(RT, σ - ε)) / 2ε rtol = 1E-6
         @test concavity(RT, σ) ≈
             (radialvelocity(RT, σ + ε) - radialvelocity(RT, σ - ε)) / 2ε rtol = 1E-6
         D, Dp, Dm = tpderivatives(RT, σ), tpderivatives(RT, σ + ε), tpderivatives(RT, σ - ε)
         @test [D.x[1], D.y[1], D.z[1]] ≈ targetplane(RT, σ)
         @test D.x[2] ≈ (Dp.x[1] - Dm.x[1]) / 2ε rtol = 1E-6
         @test D.y[3] ≈ (Dp.y[2] - Dm.y[2]) / 2ε rtol = 1E-6
-        @test_throws AssertionError distance(RT, S, 1.0)
-        @test_throws ArgumentError distance(RT, 1.0)
+        C = centerderivatives(RT, σ)
+        Cp, Cm = centerderivatives(RT, σ + ε), centerderivatives(RT, σ - ε)
+        @test C[1] ≈ centerdistance(RT, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ))
+        @test C[2] == radialvelocity(RT, σ) && C[3] == concavity(RT, σ)
+        @test C[2] ≈ (Cp[1] - Cm[1]) / 2ε rtol = 1E-6
+        @test C[3] ≈ (Cp[2] - Cm[2]) / 2ε rtol = 1E-6
+        @test all(edgederivatives(RT, σ) .≈ C .- D.z)
+        @test_throws AssertionError edgedistance(RT, S, 1.0)
+        @test_throws ArgumentError edgedistance(RT, 1.0)
         # Gaps split the return and leave holes uncovered
         RTg = only(showersnreturns([w, x, y]; ctol = 1E-12))
         Ss = segments(RTg)
@@ -231,7 +247,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test [S.idxs for S in Ss] == [1:1, 2:2, 3:3]
         @test [S.domain for S in Ss] == convergence_domain.([w, x, y], 1E-12)
         @test !isconvergent(RTg)
-        @test_throws ArgumentError distance(RTg, -0.1)
+        @test_throws ArgumentError edgedistance(RTg, -0.1)
         # Mismatched close approaches leave their overlap uncovered
         ym = CA(0.2, (0.1, 0.3); Δ = 1.0)
         dx, dy = convergence_domain(x, ctol), convergence_domain(ym, ctol)
@@ -284,14 +300,16 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test length(VIs) == 2
         VI, VIo = VIs
         @test VI.domain[1] < σz < VI.domain[2] && width(VI) < 0.01
-        @test distance(RTv, VI.domain[1]) ≈ 0 atol = 1E-8
-        @test distance(RTv, VI.domain[2]) ≈ 0 atol = 1E-8
+        @test edgedistance(RTv, VI.domain[1]) ≈ 0 atol = 1E-8
+        @test edgedistance(RTv, VI.domain[2]) ≈ 0 atol = 1E-8
         # Overlapping on-LOV virtual impactors are merged, off-LOV ones are kept
         @test virtualimpactors([RTv, RTv]) == [VI, VIo, VIo]
         @test all(x -> x.status == :candidate && isempty(initialcondition(x)), VIs)
-        # Off-LOV candidate: local minimum of the distance outside the planet
+        # Off-LOV candidate: local minimum of the center distance outside the impact
+        # cross section
         σo = sigma(VIo)
-        @test isoutlov(VIo) && 0 < distance(RTv, σo) < 200
+        @test isoutlov(VIo) && 0 < edgedistance(RTv, σo) < 200
+        @test abs(radialvelocity(RTv, σo)) < 1E-6 && concavity(RTv, σo) > 0
         @test VIo.ip == NEOs.offlovbound(RTv, σo) > 1E-6
         # The bound exceeds the 2D linearized impact probability, whatever the semi-width
         D = tpderivatives(RTv, σo)
@@ -305,6 +323,16 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
             @test VIsn == [VI, VirtualImpactor(VIo, :negligible)]
         end
         @test unverifiedprobability(virtualimpactors(RTv; ipmin = 1.0)) == VIo.ip
+        # With an impact cross section that varies along the LOV, the off-LOV candidate
+        # is a minimum of the center distance, not of the edge distance
+        RTb = only(showersnreturns([CA(σ, (σ - 0.1, σ + 0.1); Δ, b1 = 5.0)
+                                    for σ in (-0.2, 0.0, 0.2)]; ctol))
+        VIb = only(filter(isoutlov, virtualimpactors(RTb)))
+        σb = sigma(VIb)
+        @test abs(radialvelocity(RTb, σb)) < 1E-6 && concavity(RTb, σb) > 0
+        @test edgederivatives(RTb, σb)[2] ≈ -5.0 rtol = 1E-6
+        @test 0 < edgedistance(RTb, σb) < 200
+        @test any(!isoutlov, virtualimpactors(RTb))
         # Status predicates and probability of the unverified virtual impactors
         VIn, VIu = VirtualImpactor(VI, :negligible), VirtualImpactor(VI, :unresolved)
         @test isnegligible(VIn) && isunresolved(VIu) && !isverified(VIn)
@@ -633,7 +661,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test only(segments(RT)).domain == convergence_domain(CA, ctol)
         @test isconvergent(RT)
 
-        @test distance(CA, 0.0) ≈ distance(RT, 0.0) < 0
+        @test edgedistance(CA, 0.0) ≈ edgedistance(RT, 0.0) < 0
         @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0)
         @test concavity(CA, 0.0) ≈ concavity(RT, 0.0) > 0
 
@@ -875,7 +903,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test only(segments(RT)).domain == convergence_domain(CA, ctol)
         @test isconvergent(RT)
 
-        @test distance(CA, 0.0) ≈ distance(RT, 0.0) > 0
+        @test edgedistance(CA, 0.0) ≈ edgedistance(RT, 0.0) > 0
         @test radialvelocity(CA, 0.0) ≈ radialvelocity(RT, 0.0)
         @test concavity(CA, 0.0) ≈ concavity(RT, 0.0) > 0
 

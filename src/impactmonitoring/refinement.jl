@@ -37,7 +37,7 @@ end
 Refine the returns `RTs`, under the impact monitoring problem `IM` with line of
 variations `lov`, by propagating probes (new virtual asteroids) into the holes that
 could hide a virtual impactor, see [`iscandidate`](@ref). Each probe is centered at
-the predicted minimum distance of its hole; if it has a close approach within the
+the predicted minimum edge distance of its hole; if it has a close approach within the
 time window of the return, the close approach is added to the return. The close
 approaches of a probe at other times are also added to the earlier returns with a
 hole at the probe's LOV index. For a list of parameters, see the `Propagation`
@@ -54,7 +54,7 @@ The holes of the refined returns have one of the following status:
 
 - `ipmin::Real`: minimum impact probability bound of a candidate hole
     (default: `1E-6`).
-- `dprobe::Real`: maximum predicted distance of a candidate hole [planet radii]
+- `dprobe::Real`: maximum predicted edge distance of a candidate hole [planet radii]
     (default: `100.0`).
 - `maxprobes::Int`: maximum number of probes per hole (default: `3`).
 - `maxprobes_total::Int`: maximum total number of probes (default: `typemax(Int)`).
@@ -107,7 +107,7 @@ function refinereturns(
                     status = :unresolved
                     break
                 end
-                # Probe centered at the predicted minimum distance, with a half-width
+                # Probe centered at the predicted minimum edge distance, with a half-width
                 # given by the convergence radius of the neighbors
                 σp = clamp(H.σmin, intersection(H.domain, region)...)
                 w = width(H)

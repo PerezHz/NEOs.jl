@@ -12,7 +12,7 @@ not covered by the convergence domain of any of its close approaches.
     within the hole, i.e. the minimum between the probability of `domain` and
     `2 b p / S`, where `b` is the impact cross section, `p` the maximum LOV density
     in `domain` and `S` the minimum stretching at the boundaries of the hole.
-- `dmin::T`: minimum distance to the planet [planet radii] predicted by a
+- `dmin::T`: minimum edge distance [planet radii] predicted by a
     second-order extrapolation of the target plane trace into the hole.
 - `σmin::T`: LOV index of `dmin`.
 - `tip::Bool`: whether the stretching, extrapolated into the hole, vanishes.
@@ -183,7 +183,7 @@ _segments(::AbstractVector{<:CloseApproach}, ::T, ::T) where {T <: Real} = Segme
 
 # Geometry of a hole of width `w` as seen from the close approach `c` at the boundary
 # `σe`, with the hole towards `dir` (±1): stretching, impact cross section, whether the
-# stretching vanishes within the hole, and the minimum distance predicted by a
+# stretching vanishes within the hole, and the minimum edge distance predicted by a
 # second-order extrapolation of the target plane trace, with its LOV index
 function _holeside(c::CloseApproachT1, σe::T, dir::Int, w::T) where {T <: Real}
     D = tpderivatives(c, σe)
@@ -215,7 +215,7 @@ function _hole(kind::Symbol, domain::NTuple{2, T}, sides) where {T <: Real}
     end
     if kind == :mismatch
         for σ in Base.range(a, b, length = 101), (c, _) in sides
-            d = distance(c, σ)
+            d = edgedistance(c, σ)
             d < dmin && ((dmin, σmin) = (d, σ))
         end
     end
@@ -331,16 +331,22 @@ function _blend(f::Function, x::Return, S::Segment, σ::Real)
     return (1 - φ) * f(x.CAs[k], σ) + φ * f(x.CAs[k+1], σ)
 end
 
-# The derivatives include those of the blending weight, so that `radialvelocity`
-# and `concavity` are the exact derivatives of `distance`
-function distancederivatives(x::ReturnT1, S::Segment, σ::Real)
-    k, blend, φ, dφ, d2φ = _owner(x, S, σ)
-    blend || return distancederivatives(x.CAs[k], σ)
-    f0, f1, f2 = distancederivatives(x.CAs[k], σ)
-    g0, g1, g2 = distancederivatives(x.CAs[k+1], σ)
+# Value and first two derivatives of `(1 - φ) * f + φ * g`, given those of `f`, `g`
+# and the blending weight `φ`
+function _blendderivatives((f0, f1, f2), (g0, g1, g2), φ, dφ, d2φ)
     return (1 - φ) * f0 + φ * g0,
            (1 - φ) * f1 + φ * g1 + dφ * (g0 - f0),
            (1 - φ) * f2 + φ * g2 + 2dφ * (g1 - f1) + d2φ * (g0 - f0)
+end
+
+# The derivatives include those of the blending weight, so that they are the exact
+# derivatives of `centerdistance` and `edgedistance`
+for f in (:(centerderivatives), :(edgederivatives))
+    @eval function $f(x::ReturnT1, S::Segment, σ::Real)
+        k, blend, φ, dφ, d2φ = _owner(x, S, σ)
+        blend || return $f(x.CAs[k], σ)
+        return _blendderivatives($f(x.CAs[k], σ), $f(x.CAs[k+1], σ), φ, dφ, d2φ)
+    end
 end
 
 # As `tpderivatives(::CloseApproachT1, σ)`, including the derivatives of the blending
@@ -349,23 +355,21 @@ function tpderivatives(x::ReturnT1, S::Segment, σ::Real)
     k, blend, φ, dφ, d2φ = _owner(x, S, σ)
     blend || return tpderivatives(x.CAs[k], σ)
     F, G = tpderivatives(x.CAs[k], σ), tpderivatives(x.CAs[k+1], σ)
-    return map(F, G) do (f0, f1, f2), (g0, g1, g2)
-        ((1 - φ) * f0 + φ * g0,
-         (1 - φ) * f1 + φ * g1 + dφ * (g0 - f0),
-         (1 - φ) * f2 + φ * g2 + 2dφ * (g1 - f1) + d2φ * (g0 - f0))
-    end
+    return map((f, g) -> _blendderivatives(f, g, φ, dφ, d2φ), F, G)
 end
 
-radialvelocity(x::ReturnT1, S::Segment, σ::Real) = distancederivatives(x, S, σ)[2]
-concavity(x::ReturnT1, S::Segment, σ::Real) = distancederivatives(x, S, σ)[3]
+radialvelocity(x::ReturnT1, S::Segment, σ::Real) = centerderivatives(x, S, σ)[2]
+concavity(x::ReturnT1, S::Segment, σ::Real) = centerderivatives(x, S, σ)[3]
 
-for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(distance))
+for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(centerdistance),
+          :(edgedistance))
     @eval $f(x::ReturnT1, S::Segment, σ::Real) = _blend($f, x, S, σ)
 end
 
 # Evaluation on a return, through the segment that covers `σ`
-for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(distance),
-          :(tpderivatives), :(distancederivatives), :(radialvelocity), :(concavity))
+for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(centerdistance),
+          :(edgedistance), :(tpderivatives), :(centerderivatives), :(edgederivatives),
+          :(radialvelocity), :(concavity))
     @eval $f(x::ReturnT1, σ::Real) = $f(x, _segment(x, σ), σ)
 end
 

@@ -132,11 +132,11 @@ impact_probability(a::Real, b::Real) = erf(a/sqrt(2), b/sqrt(2)) / 2
     offlovbound(RT, [S,] σ)
 
 Upper bound of the impact probability of an off-LOV virtual impactor near the local
-minimum of the distance, outside the planet, at LOV index `σ` of the return `RT`
-(segment `S`). In the linear strip approximation, the bound is `π b² p / (√(2πe) Λ d)`,
-where `b` is the impact cross section, `p` the LOV density, `Λ` the stretching and `d`
-the distance to the planet; `1 / (√(2πe) d)` bounds the lateral density of the strip
-over the impact cross section, whatever its semi-width.
+minimum of the center distance, outside the impact cross section, at LOV index `σ` of
+the return `RT` (segment `S`). In the linear strip approximation, the bound is
+`π b² p / (√(2πe) Λ d)`, where `b` is the impact cross section, `p` the LOV density,
+`Λ` the stretching and `d` the edge distance; `1 / (√(2πe) d)` bounds the lateral
+density of the strip over the impact cross section, whatever its semi-width.
 """
 function offlovbound(x::ReturnT1{T}, S::Segment{T}, σ::Real) where {T <: Real}
     D = tpderivatives(x, S, σ)
@@ -475,6 +475,31 @@ function mergevirtualimpactors(
     return newVIs[perm], newRTs[perm], newSs[perm]
 end
 
+# Roots of `f` over `domain`, a subset of the domain of the segment `S`; the search is
+# done in each piece between the edges of the blending windows of `S`, and roots
+# shared by contiguous pieces are counted once
+function _segmentroots(f::Function, S::Segment{T}, domain::NTuple{2, <:Real},
+                       no_pts::Int) where {T <: Real}
+    a, b = domain
+    # Pieces
+    bps = [a, b]
+    for (c, h) in zip(S.cuts, S.hws), p in (c - h, c + h)
+        a < p < b && push!(bps, p)
+    end
+    unique!(sort!(bps))
+    # Roots in each piece
+    _rs_ = T[]
+    for (p, q) in zip(bps[1:end-1], bps[2:end])
+        append!(_rs_, find_zeros(f, (p, q); no_pts))
+    end
+    # Roots shared by contiguous pieces
+    rs = T[]
+    for r in sort!(_rs_)
+        (isempty(rs) || r - rs[end] > 8 * eps(T) * max(one(T), abs(r))) && push!(rs, r)
+    end
+    return rs
+end
+
 function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
                           no_pts::Int = 20, dmax::Real = 200.0, ipmin::Real = 1E-6,
                           trange::NTuple{2, <:Real} = (MINDAYSTDB, MAXDAYSTDB)
@@ -484,27 +509,12 @@ function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
     # Search domain
     a, b = intersection(S.domain, (-σmax, σmax))
     b - a < (1 + no_pts) * eps(T) && return VIs
-    # Pieces: the domain is split at the edges of the blending windows
-    bps = [a, b]
-    for (c, h) in zip(S.cuts, S.hws), p in (c - h, c + h)
-        a < p < b && push!(bps, p)
-    end
-    unique!(sort!(bps))
-    # Find the roots of the radial velocity in each piece
-    _rs_ = T[]
-    for (p, q) in zip(bps[1:end-1], bps[2:end])
-        append!(_rs_, find_zeros(σ -> radialvelocity(RT, S, σ), (p, q); no_pts))
-    end
-    # Roots shared by contiguous pieces are counted once
-    rs = T[]
-    for r in sort!(_rs_)
-        (isempty(rs) || r - rs[end] > 8 * eps(T) * max(one(T), abs(r))) && push!(rs, r)
-    end
-    # Local minima of the distance outside the planet: off-LOV candidates if they are
-    # closer than `dmax` and their impact probability bound is at least `ipmin`;
-    # otherwise, negligible
+    # Local minima of the center distance outside the impact cross section: off-LOV
+    # candidates if their edge distance is less than `dmax` and their impact
+    # probability bound is at least `ipmin`; otherwise, negligible
+    rs = _segmentroots(σ -> radialvelocity(RT, S, σ), S, (a, b), no_pts)
     for σ in rs
-        d = distance(RT, S, σ)
+        d = edgedistance(RT, S, σ)
         (0 < d && 0 < concavity(RT, S, σ)) || continue
         VI = VirtualImpactor(RT, S, σ, zero(T), (σ, σ))
         trange[1] ≤ nominaltime(VI) ≤ trange[2] || continue
@@ -512,20 +522,21 @@ function virtualimpactors(RT::ReturnT1{T}, S::Segment{T}; σmax::Real = 5.0,
         status = (d < dmax && P ≥ ipmin) ? :candidate : :negligible
         push!(VIs, VirtualImpactor(VI, status, P))
     end
-    # Search for virtual impactors between the roots of the radial velocity
-    # Since there are no critical points in domain, the radial distance is monotonic
-    for domain in zip(Iterators.flatten((a, rs)), Iterators.flatten((rs, b)))
-        da, db = distance(RT, S, domain[1]), distance(RT, S, domain[2])
-        # The radial distance is always positive in domain
+    # On-LOV virtual impactors between the critical points of the edge distance, which
+    # is monotonic in between
+    es = _segmentroots(σ -> edgederivatives(RT, S, σ)[2], S, (a, b), no_pts)
+    for domain in zip(Iterators.flatten((a, es)), Iterators.flatten((es, b)))
+        da, db = edgedistance(RT, S, domain[1]), edgedistance(RT, S, domain[2])
+        # The edge distance is always positive in domain
         (da > 0 && db > 0) && continue
-        # The radial distance changes sign in domain, so there is a root
+        # The edge distance changes sign in domain, so there is a root
         if da * db < 0
-            σ = find_zero(σ -> distance(RT, S, σ), domain, Bisection())
+            σ = find_zero(σ -> edgedistance(RT, S, σ), domain, Bisection())
             domain = (da < 0 && db > 0) ? (domain[1], σ) : (σ, domain[2])
         end
         σ = midpoint(domain)
         VI = VirtualImpactor(RT, S, σ, zero(T), domain)
-        if trange[1] ≤ nominaltime(VI) ≤ trange[2] && distance(RT, S, σ) < dmax
+        if trange[1] ≤ nominaltime(VI) ≤ trange[2] && edgedistance(RT, S, σ) < dmax
             push!(VIs, VI)
         end
     end
@@ -580,17 +591,17 @@ Return the virtual impactors, under the impact monitoring problem `IM` with line
 variations `lov`, found in a vector of returns `RTs`. For a list of parameters, see
 the `Propagation` section of [`Parameters`](@ref).
 
-The candidates are the segments of the line of variations inside the planet and the
-local minima of the distance outside the planet (off-LOV) closer than `dmax` whose
-impact probability bound, see [`offlovbound`](@ref), is at least `ipmin`; the other
-local minima are `:negligible`. Then, each candidate is verified with
-[`verifyvirtualimpactor`](@ref).
+The candidates are the segments of the line of variations inside the impact cross
+section (on-LOV) and the local minima of the center distance outside it (off-LOV)
+whose edge distance is less than `dmax` and whose impact probability bound, see
+[`offlovbound`](@ref), is at least `ipmin`; the other local minima are `:negligible`.
+Then, each candidate is verified with [`verifyvirtualimpactor`](@ref).
 
 # Keyword arguments
 
-- `no_pts::Int`: number of points used to find the roots of `radialvelocity`
-    in each piece of each segment (default: `20`).
-- `dmax::Real`: maximum distance of an off-LOV candidate [planet radii]
+- `no_pts::Int`: number of points used to find the critical points of the center
+    and edge distances in each piece of each segment (default: `20`).
+- `dmax::Real`: maximum edge distance of an off-LOV candidate [planet radii]
     (default: `200.0`).
 - `ipmin::Real`: minimum impact probability bound of an off-LOV candidate
     (default: `1E-6`).
