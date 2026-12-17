@@ -331,16 +331,22 @@ function _blend(f::Function, x::Return, S::Segment, σ::Real)
     return (1 - φ) * f(x.CAs[k], σ) + φ * f(x.CAs[k+1], σ)
 end
 
-# The derivatives include those of the blending weight, so that `radialvelocity`
-# and `concavity` are the exact derivatives of `edgedistance`
-function edgederivatives(x::ReturnT1, S::Segment, σ::Real)
-    k, blend, φ, dφ, d2φ = _owner(x, S, σ)
-    blend || return edgederivatives(x.CAs[k], σ)
-    f0, f1, f2 = edgederivatives(x.CAs[k], σ)
-    g0, g1, g2 = edgederivatives(x.CAs[k+1], σ)
+# Value and first two derivatives of `(1 - φ) * f + φ * g`, given those of `f`, `g`
+# and the blending weight `φ`
+function _blendderivatives((f0, f1, f2), (g0, g1, g2), φ, dφ, d2φ)
     return (1 - φ) * f0 + φ * g0,
            (1 - φ) * f1 + φ * g1 + dφ * (g0 - f0),
            (1 - φ) * f2 + φ * g2 + 2dφ * (g1 - f1) + d2φ * (g0 - f0)
+end
+
+# The derivatives include those of the blending weight, so that they are the exact
+# derivatives of `centerdistance` and `edgedistance`
+for f in (:(centerderivatives), :(edgederivatives))
+    @eval function $f(x::ReturnT1, S::Segment, σ::Real)
+        k, blend, φ, dφ, d2φ = _owner(x, S, σ)
+        blend || return $f(x.CAs[k], σ)
+        return _blendderivatives($f(x.CAs[k], σ), $f(x.CAs[k+1], σ), φ, dφ, d2φ)
+    end
 end
 
 # As `tpderivatives(::CloseApproachT1, σ)`, including the derivatives of the blending
@@ -349,23 +355,21 @@ function tpderivatives(x::ReturnT1, S::Segment, σ::Real)
     k, blend, φ, dφ, d2φ = _owner(x, S, σ)
     blend || return tpderivatives(x.CAs[k], σ)
     F, G = tpderivatives(x.CAs[k], σ), tpderivatives(x.CAs[k+1], σ)
-    return map(F, G) do (f0, f1, f2), (g0, g1, g2)
-        ((1 - φ) * f0 + φ * g0,
-         (1 - φ) * f1 + φ * g1 + dφ * (g0 - f0),
-         (1 - φ) * f2 + φ * g2 + 2dφ * (g1 - f1) + d2φ * (g0 - f0))
-    end
+    return map((f, g) -> _blendderivatives(f, g, φ, dφ, d2φ), F, G)
 end
 
 radialvelocity(x::ReturnT1, S::Segment, σ::Real) = edgederivatives(x, S, σ)[2]
 concavity(x::ReturnT1, S::Segment, σ::Real) = edgederivatives(x, S, σ)[3]
 
-for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(edgedistance))
+for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(centerdistance),
+          :(edgedistance))
     @eval $f(x::ReturnT1, S::Segment, σ::Real) = _blend($f, x, S, σ)
 end
 
 # Evaluation on a return, through the segment that covers `σ`
-for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(edgedistance),
-          :(tpderivatives), :(edgederivatives), :(radialvelocity), :(concavity))
+for f in (:(targetplane), :(timeofca), :(semimajoraxis), :(centerdistance),
+          :(edgedistance), :(tpderivatives), :(centerderivatives), :(edgederivatives),
+          :(radialvelocity), :(concavity))
     @eval $f(x::ReturnT1, σ::Real) = $f(x, _segment(x, σ), σ)
 end
 

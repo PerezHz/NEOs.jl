@@ -13,7 +13,8 @@ using NEOs: dynamicalmodel, opticalindices, numtypes, nominaltime, radius,
       convergence_domain, isconvergent, timeofca, edgedistance, radialvelocity,
       concavity, width, isoutlov, vinf, closeapproaches, issamereturn, escapevelocity,
       trusted_domain, tpderivatives, edgederivatives, linkstatus, holes, segments,
-      coverage, unresolvedprobability, iscandidate, lovdensity, refinereturns
+      coverage, unresolvedprobability, iscandidate, lovdensity, refinereturns,
+      centerdistance, centerderivatives
 
 const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 
@@ -169,6 +170,12 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test d2 == concavity(x, σ)
         @test d1 ≈ (edgedistance(x, σ + ε) - edgedistance(x, σ - ε)) / 2ε rtol = 1E-6
         @test d2 ≈ (radialvelocity(x, σ + ε) - radialvelocity(x, σ - ε)) / 2ε rtol = 1E-6
+        r0, r1, r2 = centerderivatives(x, σ)
+        @test r0 == centerdistance(x, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ))
+        @test r1 ≈ (centerdistance(x, σ + ε) - centerdistance(x, σ - ε)) / 2ε rtol = 1E-6
+        @test r2 ≈ (centerderivatives(x, σ + ε)[2] -
+                    centerderivatives(x, σ - ε)[2]) / 2ε rtol = 1E-6
+        @test (d0, d1, d2) == (r0, r1, r2) .- D.z
         # Links
         @test linkstatus(x, y, 1E-3, 1E-3) == :linked
         @test linkstatus(x, CA(0.2, (0.1, 0.3); Δ = 1.0), 1E-3, 1E-3) == :mismatch
@@ -211,6 +218,8 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
             @test targetplane(RT, σ) == targetplane(c, σ)
             @test timeofca(RT, σ) == timeofca(c, σ)
             @test edgederivatives(RT, σ) == edgederivatives(c, σ)
+            @test centerdistance(RT, S, σ) == centerdistance(c, σ) == centerdistance(RT, σ)
+            @test centerderivatives(RT, σ) == centerderivatives(c, σ)
         end
         # Within a blending window, the result is smooth and consistent
         σ, ε = S.cuts[1] + S.hws[1] / 2, 1E-6
@@ -223,6 +232,12 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test [D.x[1], D.y[1], D.z[1]] ≈ targetplane(RT, σ)
         @test D.x[2] ≈ (Dp.x[1] - Dm.x[1]) / 2ε rtol = 1E-6
         @test D.y[3] ≈ (Dp.y[2] - Dm.y[2]) / 2ε rtol = 1E-6
+        C = centerderivatives(RT, σ)
+        Cp, Cm = centerderivatives(RT, σ + ε), centerderivatives(RT, σ - ε)
+        @test C[1] ≈ centerdistance(RT, σ) ≈ hypot(fξ(σ, 0.0), fζ(σ))
+        @test C[2] ≈ (Cp[1] - Cm[1]) / 2ε rtol = 1E-6
+        @test C[3] ≈ (Cp[2] - Cm[2]) / 2ε rtol = 1E-6
+        @test all(edgederivatives(RT, σ) .≈ C .- D.z)
         @test_throws AssertionError edgedistance(RT, S, 1.0)
         @test_throws ArgumentError edgedistance(RT, 1.0)
         # Gaps split the return and leave holes uncovered

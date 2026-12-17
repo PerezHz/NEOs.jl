@@ -118,6 +118,14 @@ function targetplane(x::CloseApproachT1, σ::Real)
     return [x.x(dσ), x.y(dσ), x.z(dσ)]
 end
 
+# Distance on the target plane [planet radii] to the center of the planet
+function centerdistance(x::CloseApproachT1, σ::Real)
+    dσ = deltasigma(x, σ)
+    return hypot(x.x(dσ), x.y(dσ))
+end
+
+# Distance on the target plane [planet radii] to the edge of the impact cross
+# section; negative inside it
 function edgedistance(x::CloseApproachT1, σ::Real)
     dσ = deltasigma(x, σ)
     return hypot(x.x(dσ), x.y(dσ)) - x.z(dσ)
@@ -144,14 +152,24 @@ function tpderivatives(x::CloseApproachT1, σ::Real)
     return (x = f(x.x), y = f(x.y), z = f(x.z), t = f(x.t))
 end
 
-# Value and first two derivatives of `edgedistance(x, σ)` with respect to the LOV index
-function edgederivatives(x::CloseApproachT1, σ::Real)
-    D = tpderivatives(x, σ)
-    (ξ, dξ, d2ξ), (ζ, dζ, d2ζ), (b, db, d2b) = D.x, D.y, D.z
+# Value and first two derivatives of the center distance, given the output `D`
+# of `tpderivatives`
+function _centerderivatives(D)
+    (ξ, dξ, d2ξ), (ζ, dζ, d2ζ) = D.x, D.y
     r = hypot(ξ, ζ)
     rv = ξ * dξ + ζ * dζ
     ra = ξ * d2ξ + dξ^2 + ζ * d2ζ + dζ^2
-    return r - b, rv / r - db, ra / r - rv^2 / r^3 - d2b
+    return r, rv / r, ra / r - rv^2 / r^3
+end
+
+# Value and first two derivatives of `centerdistance(x, σ)` with respect to the LOV index
+centerderivatives(x::CloseApproachT1, σ::Real) = _centerderivatives(tpderivatives(x, σ))
+
+# Value and first two derivatives of `edgedistance(x, σ)` with respect to the LOV index
+function edgederivatives(x::CloseApproachT1, σ::Real)
+    D = tpderivatives(x, σ)
+    (r, dr, d2r), (b, db, d2b) = _centerderivatives(D), D.z
+    return r - b, dr - db, d2r - d2b
 end
 
 radialvelocity(x::CloseApproachT1, σ::Real) = edgederivatives(x, σ)[2]
