@@ -134,17 +134,22 @@ impact_probability(a::Real, b::Real) = erf(a/sqrt(2), b/sqrt(2)) / 2
 Upper bound of the impact probability of an off-LOV virtual impactor near the local
 minimum of the center distance, outside the impact cross section, at LOV index `σ` of
 the return `RT` (segment `S`). In the linear strip approximation, the bound is
-`π b² p / (√(2πe) Λ d)`, where `b` is the impact cross section, `p` the LOV density,
-`Λ` the stretching and `d` the edge distance; `1 / (√(2πe) d)` bounds the lateral
-density of the strip over the impact cross section, whatever its semi-width.
+`√(π / 2e) M b² / (Λ d)`, where `b` is the impact cross section, `Λ` the stretching,
+`d` the edge distance and `M` the maximum of the LOV density over `|s - σ| ≤ b / Λ`;
+`1 / (√(2πe) d)` bounds the lateral density of the strip over the impact cross
+section, whatever its semi-width.
 """
 function offlovbound(x::ReturnT1{T}, S::Segment{T}, σ::Real) where {T <: Real}
     D = tpderivatives(x, S, σ)
     (ξ, dξ, _), (ζ, dζ, _), b = D.x, D.y, D.z[1]
     d = hypot(ξ, ζ) - b
     Λ = hypot(dξ, dζ)
-    return π * b^2 * lovdensity(σ) / (sqrt(2π * ℯ) * Λ * d)
+    M = maxlovdensity(σ, b / Λ)
+    return sqrt(π / (2ℯ)) * M * b^2 / (Λ * d)
 end
+
+# Maximum of the LOV density over `[σ - h, σ + h]`
+maxlovdensity(σ::Real, h::Real) = lovdensity(max(zero(σ), abs(σ) - h))
 
 offlovbound(x::ReturnT1, σ::Real) = offlovbound(x, _segment(x, σ), σ)
 
