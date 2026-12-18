@@ -538,7 +538,9 @@ function linkage(
     for (i, trk) in enumerate(tracklets)
         x = maximum(log10chi, view(res, opticalindices(trk)))
         mags[i] = ceil(Int, clamp(x, kmin, kmax))
-        mask[i] = mags[i] > 0
+        # The initial exponent is the smallest selected mags[i] minus one.
+        # Including mags[i] == 1 would disable scaling for all tracklets.
+        mask[i] = mags[i] > 1
         k = mask[i] ? min(k, mags[i]) : k
     end
     k = k == kmax ? 0 : k - 1
