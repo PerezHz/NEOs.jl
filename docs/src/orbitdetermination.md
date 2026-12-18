@@ -12,8 +12,8 @@ First, we declare the orbit determination problem that we want to solve, which c
 
 A weighting scheme assigns to each observation the covariance matrix [arcsec²] of its right ascension (times the cosine of the declination) and declination measurement errors. Currently, NEOs supports four weighting schemes:
 - `UniformWeights`: all observations have uncorrelated 1 arcsec uncertainties.
-- `SourceWeights`: the uncertainties and correlations are extracted from the observations' format.
-- `Veres17`: assign uncertainties according to [Veres2017](@cite).
+- `SourceWeights`: use the reported ADES uncertainties and correlation (zero if omitted). Use `Veres17` for MPC80 and for each ADES observation with missing or invalid uncertainties or an invalid correlation. RWO observations retain their own uncertainties and selection flags.
+- `Veres17` (default): assign uncertainties according to [Veres2017](@cite).
 - `CustomWeights`: user-defined covariance matrices (see `radeccovariance`);
 and four debiasing schemes:
 - `ZeroDebiasing`: all debiasing factors are set to zero.
@@ -23,6 +23,8 @@ and four debiasing schemes:
 
 !!! note
     Most weighting and debiasing schemes do not define a custom value for each observatory. In that case, the default uncertainty is 1 arcsec and the default debasing factor is 0 arcsec.
+
+    To use reported uncertainties, pass `weights = SourceWeights` to `ODProblem`. For ADES and MPC80, both `SourceWeights` and `Veres17` multiply uncertainties by `sqrt(N/4)` when the same observatory reports more than four observations on the same night. The count `N` includes observations with and without reported uncertainties.
 
 Thus, to declare the orbit determination problem use the following sintax:
 ```@example 2024XA1
