@@ -380,14 +380,15 @@ function jtls(
         # Incrementally add observations to fit
         oidxs, fit = addoptical!(Val(mode), oidxs, fit, lscache, lsmethods,
                                  trksin, trksout, res, x0, params; e)
-        fit.Γ .= project(q0[variables], fit)
-        # Outlier rejection
+        # The residual derivatives and covariance must refer to the same
+        # jet transport variables during outlier rejection.
         if outrej
             mro = view(outliers(od), oidxs)
             outlier_rejection!(view(res, oidxs), fit.x, fit.Γ, orcache;
                 mro, χ2_rec, χ2_rej, fudge, max_per)
         end
         # Update orbit
+        fit.Γ .= project(q0[variables], fit)
         orbits[i] = updateorbit(LeastSquaresOrbit(
             od.dynamics, variables, marsden, od.optical[oidxs], trksin, nothing,
             CustomWeights(od.weights, oidxs), bwd, fwd, res[oidxs], nothing, fit,
@@ -465,14 +466,15 @@ function jtls(
         # Incrementally add observations to fit
         oidxs, ridxs, fit = addobservations!(od, oidxs, ridxs, fit, lscache, lsmethods,
             trksin, trksout, radarin, radarout, res, x0, params; e)
-        fit.Γ .= project(q0[variables], fit)
-        # Outlier rejection
+        # The residual derivatives and covariance must refer to the same
+        # jet transport variables during outlier rejection.
         if outrej
             mro = view(outliers(od), oidxs)
             outlier_rejection!(view(res[1], oidxs), fit.x, fit.Γ, orcache;
                 mro, χ2_rec, χ2_rej, fudge, max_per)
         end
         # Update orbit
+        fit.Γ .= project(q0[variables], fit)
         orbits[i] = updateorbit(LeastSquaresOrbit(
             od.dynamics, variables, marsden, od.optical[oidxs], trksin, od.radar[ridxs],
             CustomWeights(od.weights, oidxs), bwd, fwd, res[1][oidxs], res[2][ridxs],
