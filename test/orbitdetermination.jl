@@ -7,10 +7,10 @@ using LinearAlgebra
 using StaticArraysCore
 using Test
 
-using NEOs: OpticalMPC80, RadarJPL, AbstractOpticalVector, RadarResidual, KeplerianElements,
-      EquinoctialElements, AttributableElements, μ_S, opticalindices, equatorial2ecliptic,
-      ecliptic2equatorial, numtypes, sseph, covariance, scalartype, opticaltype, radartype,
-      dof, hasradar, μ_E
+using NEOs: OpticalMPC80, RadarJPL, AbstractOpticalVector, OpticalResidual, RadarResidual,
+      KeplerianElements, EquinoctialElements, AttributableElements, μ_S, opticalindices,
+      equatorial2ecliptic, ecliptic2equatorial, numtypes, sseph, covariance, scalartype,
+      opticaltype, radartype, dof, hasradar, μ_E
 using SPICE: furnsh, spkgeo
 using Statistics: mean
 
@@ -234,6 +234,199 @@ end
         kep2 = equinoctial2keplerian(keplerian2equinoctial(kep0, mjd0; μ = μ_S), mjd0; μ = μ_S)
         @test mre(kep0, kep1, σkep0) < 3.1E-10
         @test mre(kep0, kep2, σkep0) < 1.3E-10
+    end
+
+end
+
+@testset "Jet transport least squares convergence" begin
+    using NEOs: JTLSSnapshot, notout, _truenms, _jtlsdistance
+    using TaylorSeries: TaylorSeries
+
+    # Default parameters
+    params = Parameters()
+    @test params.jtlsMtol == 0.1
+    @test params.jtlsbacktrack == 3
+
+    T = Float64
+    x = TaylorSeries.variables!(T, "dx"; order = 2, numvars = 2)
+    U = TaylorSeries.TaylorN{T}
+    W1 = SMatrix{2, 2, T, 4}(1.0, 0.0, 0.0, 1.0)
+    W2 = SMatrix{2, 2, T, 4}(4.0, 1.0, 1.0, 2.0)
+    res = [
+        OpticalResidual{T, U}(1.0 + x[1], 2.0 + x[2], W1, 0.0, 0.0, false),
+        OpticalResidual{T, U}(-1.0 + 2x[1], 0.5 - x[2] + x[1]^2, W2, 0.0, 0.0, false),
+        OpticalResidual{T, U}(3.0 + x[2], -1.0 + 0.0x[1], W1, 0.0, 0.0, true),
+    ]
+    # Snapshots of the fitted astrometry
+    s = JTLSSnapshot(res, [1, 2, 3], Int[])
+    @test s.omask == [false, false, true]
+    @test isempty(s.ridxs) && isempty(s.rmask)
+    @test notout(s) == 2
+    @test s == JTLSSnapshot(res, [1, 2, 3], Int[])
+    @test s != JTLSSnapshot(res, [1, 2], Int[])
+    res2 = copy(res)
+    res2[3] = OpticalResidual{T, U}(3.0 + x[2], -1.0 + 0.0x[1], W1, 0.0, 0.0, false)
+    @test s != JTLSSnapshot(res2, [1, 2, 3], Int[])
+    # True (constant term) normalized mean square: (5 + 3.5) / 4
+    @test _truenms(T, res, s) ≈ 2.125
+    @test _truenms(T, res, s) ≈ TaylorSeries.constant_term(NEOs.nms(res))
+    # The outlier flags are taken from the snapshot, not from the residuals
+    @test _truenms(T, res2, s) ≈ 2.125
+    @test _truenms(T, res2, JTLSSnapshot(res2, [1, 2, 3], Int[])) ≈ (8.5 + 10.0) / 6
+    # Mahalanobis distance of the jtls step: BᵀB = diag(5, 2)
+    reslin = [
+        OpticalResidual{T, U}(1.0 + x[1], 2.0 + x[2], W1, 0.0, 0.0, false),
+        OpticalResidual{T, U}(-1.0 + 2x[1], 0.5 - x[2], W1, 0.0, 0.0, false),
+    ]
+    @test _jtlsdistance(reslin, [0.3, -0.2]) ≈ sqrt((5 * 0.09 + 2 * 0.04) / 2)
+    @test iszero(_jtlsdistance(reslin, zeros(2)))
+    @test _jtlsdistance(view(reslin, 1:2), [0.3, -0.2]) ≈ _jtlsdistance(reslin, [0.3, -0.2])
+
+end
+
+@testset "Least squares covariance" begin
+
+    using NEOs: lscovariance
+    using TaylorSeries: TaylorSeries
+
+    # Jet transport variables
+    x = TaylorSeries.variables!(Float64, "dx"; order = 2, numvars = 3)
+    x0 = zeros(3)
+    # Linear model
+    A = [1.0 2.0 0.0; 0.0 1.0 1.0; 3.0 0.0 1.0; 1.0 1.0 1.0]
+    b = [0.1, -0.2, 0.3, 0.0]
+    V = [sum(A[k, j] * x[j] for j in 1:3) + b[k] for k in 1:4]
+
+    # Linear model: the Hessian and Gauss-Newton covariance matrices coincide
+    Γ, covtype, λ = lscovariance(V, x0)
+    @test covtype == :hessian
+    @test Γ ≈ inv(A' * A)
+    @test Γ == Γ'
+    @test maximum(abs, λ) < 1E-12
+
+    # Nonlinear model: inverse of the full Hessian of (N/2) Q = (V ⋅ V) / 2
+    W = V + [0.5 * x[1]^2, 0.0, -0.3 * x[2] * x[3], 0.0]
+    H = TaylorSeries.hessian(sum(w^2 for w in W) / 2, x0)
+    Γ, covtype, λ = lscovariance(W, x0)
+    @test covtype == :hessian
+    @test Γ ≈ inv(H)
+    @test Γ == Γ'
+    @test maximum(abs, λ) > 1E-3
+    # Gauss-Newton covariance matrix (the design matrix at x0 is A)
+    Γ, covtype, _ = lscovariance(W, x0; covtype = :gaussnewton)
+    @test covtype == :gaussnewton
+    @test Γ ≈ inv(A' * A)
+    # Subset of parameters
+    Γ, covtype, _ = lscovariance(W, x0, [1, 3])
+    @test covtype == :hessian
+    @test Γ ≈ inv(H[[1, 3], [1, 3]])
+    # Penalty term: (N/2) ∇²P is added to the Hessian
+    P = 0.25 * x[1]^2
+    Γ, covtype, _ = lscovariance(W, x0, 1:3, P)
+    @test covtype == :hessian
+    @test Γ ≈ inv(H + (length(W) / 2) * TaylorSeries.hessian(P, x0))
+
+    # Indefinite Hessian
+    Z = V + [-200.0 * x[1]^2, 0.0, 0.0, 0.0]
+    Γ, covtype, λ = lscovariance(Z, x0; covtype = :hessian)
+    @test covtype == :indefinite
+    @test all(isnan, Γ)
+    @test minimum(λ) < -1
+    Γ, covtype, _ = lscovariance(Z, x0)
+    @test covtype == :gaussnewton
+    @test Γ ≈ inv(A' * A)
+
+    # Ill-conditioned design matrix: the first residual has a much larger weight,
+    # so in the limit it becomes a constraint aᵀx = const, with a = A[1, :], and
+    # Γ → Γ₀ - Γ₀ a (aᵀ Γ₀ a)⁻¹ aᵀ Γ₀, where Γ₀ is the covariance matrix of
+    # the remaining residuals. Note that the condition number of Γ is the square
+    # of that of the design matrix (≈ 1E18 > 1 / eps), so its smallest eigenvalue
+    # (≈ 1E-18) is lost to roundoff and Γ is only positive semi-definite in
+    # floating point arithmetic; on the other hand, inverting the normal matrix
+    # directly gives meaningless results, e.g. negative variances
+    Y = copy(V)
+    Y[1] = 1E9 * Y[1]
+    Γ, covtype, λ = lscovariance(Y, x0)
+    @test covtype == :hessian
+    @test maximum(abs, λ) < 1E-6
+    a = A[1, :]
+    Γ₀ = inv(A[2:end, :]' * A[2:end, :])
+    @test Γ ≈ Γ₀ - (Γ₀ * a) * (Γ₀ * a)' / dot(a, Γ₀, a)
+    @test all(>(0), diag(Γ))
+    @test minimum(eigvals(Symmetric(Γ))) > -1E-14 * opnorm(Γ)
+
+    # Rank deficient design matrix
+    R = [x[1] + x[2], x[1] + x[2] + 0.1, 2 * (x[1] + x[2]), x[3]]
+    Γ, covtype, λ = lscovariance(R, x0)
+    @test covtype == :singular
+    @test all(isnan, Γ) && all(isnan, λ)
+
+    # Invalid covariance type
+    @test_throws ArgumentError lscovariance(V, x0; covtype = :foo)
+
+end
+
+@testset "Safeguarded least squares steps" begin
+
+    using NEOs: trsubproblem, lsstep, isrejected, normalmatrix, Newton,
+          LevenbergMarquardt, OpticalResidual
+    using TaylorSeries: TaylorSeries
+
+    # Trust region subproblem
+    # Positive definite Hessian, Newton step inside the trust region
+    H = [2.0 0.0; 0.0 4.0]
+    g = [-2.0, -4.0]
+    @test trsubproblem(H, g, 10.0) ≈ [1.0, 1.0]
+    @test trsubproblem(H, g, Inf) ≈ [1.0, 1.0]
+    # Positive definite Hessian, Newton step outside the trust region
+    p = trsubproblem(H, g, 0.5)
+    @test norm(p) ≈ 0.5
+    @test dot(g, p) < 0
+    m(p) = dot(g, p) + dot(p, H, p) / 2
+    @test m(p) ≤ m(0.5 * [1.0, 1.0] / sqrt(2))
+    # Indefinite Hessian
+    H = [-1.0 0.0; 0.0 2.0]
+    g = [1.0, 1.0]
+    p = trsubproblem(H, g, 1.0)
+    @test norm(p) ≈ 1.0
+    @test m(p) < 0
+    @test all(θ -> m(p) ≤ m([cos(θ), sin(θ)]) + 1E-10, range(0, 2π, 721))
+    # Hard case: no gradient component along the negative curvature direction
+    g = [0.0, 1.0]
+    p = trsubproblem(H, g, 2.0)
+    @test norm(p) ≈ 2.0
+    @test m(p) < m([0.0, -0.5])
+    # Saddle point: move along the negative curvature direction
+    p = trsubproblem(H, [0.0, 0.0], 1.0)
+    @test norm(p) ≈ 1.0 && abs(p[1]) ≈ 1.0
+
+    # Newton and Levenberg-Marquardt steps with an indefinite Hessian
+    x = TaylorSeries.variables!(Float64, "dx"; order = 2, numvars = 2)
+    x0 = zeros(2)
+    W = SMatrix{2, 2, Float64, 4}(1.0, 0.0, 0.0, 1.0)
+    res = [OpticalResidual{Float64, TaylorSeries.TaylorN{Float64}}(
+        3.0 + x[1] - 0.25 * x[1]^2, 0.5 + x[2], W, 0.0, 0.0, false)]
+    Q = NEOs.nms(res)
+    # The Hessian is indefinite, so the classical Newton step goes to a saddle point
+    # where the target function increases
+    H = TaylorSeries.hessian(Q, x0)
+    @test H[1, 1] < 0
+    ΔxN = -H \ TaylorSeries.gradient(Q)(x0)
+    @test Q(x0 + ΔxN) > Q(x0)
+    for method in (Newton, LevenbergMarquardt)
+        ls = method(res, x0)
+        @test normalmatrix(ls, x0) ≈ [1.0 0.0; 0.0 1.0]
+        # Rejected steps shrink the trust region (increase the damping factor)
+        # until the target function decreases
+        Δx, flag = lsstep(ls, x0)
+        k = 1
+        while isrejected(ls, Δx) && k < 20
+            Δx, flag = lsstep(ls, x0)
+            k += 1
+        end
+        @test flag
+        @test !isrejected(ls, Δx)
+        @test 0 < Q(x0 + Δx) < Q(x0)
     end
 
 end
@@ -893,8 +1086,7 @@ end
             gaussorder = 2, safegauss = true,
             mmovorder = 2, mmoviter = 500, mmovQtol = 1e-5, jtlsorder = 4,
             jtlsmask = false, jtlsiter = 20, lsiter = 10, significance = 0.99,
-            outrej = true, χ2_rec = sqrt(9.21), χ2_rej = sqrt(10),
-            fudge = 100.0, max_per = 34.0,
+            outrej = false,
         )
         # Orbit determination problem
         od = ODProblem(newtonian!, suboptical)
@@ -1810,198 +2002,5 @@ end
         @test isnothing(print_mpec(orbit, params))
         println()
     end
-
-end
-
-@testset "Least squares covariance" begin
-
-    using NEOs: lscovariance
-    using TaylorSeries: TaylorSeries
-
-    # Jet transport variables
-    x = TaylorSeries.variables!(Float64, "dx"; order = 2, numvars = 3)
-    x0 = zeros(3)
-    # Linear model
-    A = [1.0 2.0 0.0; 0.0 1.0 1.0; 3.0 0.0 1.0; 1.0 1.0 1.0]
-    b = [0.1, -0.2, 0.3, 0.0]
-    V = [sum(A[k, j] * x[j] for j in 1:3) + b[k] for k in 1:4]
-
-    # Linear model: the Hessian and Gauss-Newton covariance matrices coincide
-    Γ, covtype, λ = lscovariance(V, x0)
-    @test covtype == :hessian
-    @test Γ ≈ inv(A' * A)
-    @test Γ == Γ'
-    @test maximum(abs, λ) < 1E-12
-
-    # Nonlinear model: inverse of the full Hessian of (N/2) Q = (V ⋅ V) / 2
-    W = V + [0.5 * x[1]^2, 0.0, -0.3 * x[2] * x[3], 0.0]
-    H = TaylorSeries.hessian(sum(w^2 for w in W) / 2, x0)
-    Γ, covtype, λ = lscovariance(W, x0)
-    @test covtype == :hessian
-    @test Γ ≈ inv(H)
-    @test Γ == Γ'
-    @test maximum(abs, λ) > 1E-3
-    # Gauss-Newton covariance matrix (the design matrix at x0 is A)
-    Γ, covtype, _ = lscovariance(W, x0; covtype = :gaussnewton)
-    @test covtype == :gaussnewton
-    @test Γ ≈ inv(A' * A)
-    # Subset of parameters
-    Γ, covtype, _ = lscovariance(W, x0, [1, 3])
-    @test covtype == :hessian
-    @test Γ ≈ inv(H[[1, 3], [1, 3]])
-    # Penalty term: (N/2) ∇²P is added to the Hessian
-    P = 0.25 * x[1]^2
-    Γ, covtype, _ = lscovariance(W, x0, 1:3, P)
-    @test covtype == :hessian
-    @test Γ ≈ inv(H + (length(W) / 2) * TaylorSeries.hessian(P, x0))
-
-    # Indefinite Hessian
-    Z = V + [-200.0 * x[1]^2, 0.0, 0.0, 0.0]
-    Γ, covtype, λ = lscovariance(Z, x0; covtype = :hessian)
-    @test covtype == :indefinite
-    @test all(isnan, Γ)
-    @test minimum(λ) < -1
-    Γ, covtype, _ = lscovariance(Z, x0)
-    @test covtype == :gaussnewton
-    @test Γ ≈ inv(A' * A)
-
-    # Ill-conditioned design matrix: the first residual has a much larger weight,
-    # so in the limit it becomes a constraint aᵀx = const, with a = A[1, :], and
-    # Γ → Γ₀ - Γ₀ a (aᵀ Γ₀ a)⁻¹ aᵀ Γ₀, where Γ₀ is the covariance matrix of
-    # the remaining residuals. Note that the condition number of Γ is the square
-    # of that of the design matrix (≈ 1E18 > 1 / eps), so its smallest eigenvalue
-    # (≈ 1E-18) is lost to roundoff and Γ is only positive semi-definite in
-    # floating point arithmetic; on the other hand, inverting the normal matrix
-    # directly gives meaningless results, e.g. negative variances
-    Y = copy(V)
-    Y[1] = 1E9 * Y[1]
-    Γ, covtype, λ = lscovariance(Y, x0)
-    @test covtype == :hessian
-    @test maximum(abs, λ) < 1E-6
-    a = A[1, :]
-    Γ₀ = inv(A[2:end, :]' * A[2:end, :])
-    @test Γ ≈ Γ₀ - (Γ₀ * a) * (Γ₀ * a)' / dot(a, Γ₀, a)
-    @test all(>(0), diag(Γ))
-    @test minimum(eigvals(Symmetric(Γ))) > -1E-14 * opnorm(Γ)
-
-    # Rank deficient design matrix
-    R = [x[1] + x[2], x[1] + x[2] + 0.1, 2 * (x[1] + x[2]), x[3]]
-    Γ, covtype, λ = lscovariance(R, x0)
-    @test covtype == :singular
-    @test all(isnan, Γ) && all(isnan, λ)
-
-    # Invalid covariance type
-    @test_throws ArgumentError lscovariance(V, x0; covtype = :foo)
-
-end
-
-@testset "Safeguarded least squares steps" begin
-
-    using NEOs: trsubproblem, lsstep, isrejected, normalmatrix, Newton,
-          LevenbergMarquardt, OpticalResidual
-    using TaylorSeries: TaylorSeries
-
-    # Trust region subproblem
-    # Positive definite Hessian, Newton step inside the trust region
-    H = [2.0 0.0; 0.0 4.0]
-    g = [-2.0, -4.0]
-    @test trsubproblem(H, g, 10.0) ≈ [1.0, 1.0]
-    @test trsubproblem(H, g, Inf) ≈ [1.0, 1.0]
-    # Positive definite Hessian, Newton step outside the trust region
-    p = trsubproblem(H, g, 0.5)
-    @test norm(p) ≈ 0.5
-    @test dot(g, p) < 0
-    m(p) = dot(g, p) + dot(p, H, p) / 2
-    @test m(p) ≤ m(0.5 * [1.0, 1.0] / sqrt(2))
-    # Indefinite Hessian
-    H = [-1.0 0.0; 0.0 2.0]
-    g = [1.0, 1.0]
-    p = trsubproblem(H, g, 1.0)
-    @test norm(p) ≈ 1.0
-    @test m(p) < 0
-    @test all(θ -> m(p) ≤ m([cos(θ), sin(θ)]) + 1E-10, range(0, 2π, 721))
-    # Hard case: no gradient component along the negative curvature direction
-    g = [0.0, 1.0]
-    p = trsubproblem(H, g, 2.0)
-    @test norm(p) ≈ 2.0
-    @test m(p) < m([0.0, -0.5])
-    # Saddle point: move along the negative curvature direction
-    p = trsubproblem(H, [0.0, 0.0], 1.0)
-    @test norm(p) ≈ 1.0 && abs(p[1]) ≈ 1.0
-
-    # Newton and Levenberg-Marquardt steps with an indefinite Hessian
-    x = TaylorSeries.variables!(Float64, "dx"; order = 2, numvars = 2)
-    x0 = zeros(2)
-    W = SMatrix{2, 2, Float64, 4}(1.0, 0.0, 0.0, 1.0)
-    res = [OpticalResidual{Float64, TaylorSeries.TaylorN{Float64}}(
-        3.0 + x[1] - 0.25 * x[1]^2, 0.5 + x[2], W, 0.0, 0.0, false)]
-    Q = NEOs.nms(res)
-    # The Hessian is indefinite, so the classical Newton step goes to a saddle point
-    # where the target function increases
-    H = TaylorSeries.hessian(Q, x0)
-    @test H[1, 1] < 0
-    ΔxN = -H \ TaylorSeries.gradient(Q)(x0)
-    @test Q(x0 + ΔxN) > Q(x0)
-    for method in (Newton, LevenbergMarquardt)
-        ls = method(res, x0)
-        @test normalmatrix(ls, x0) ≈ [1.0 0.0; 0.0 1.0]
-        # Rejected steps shrink the trust region (increase the damping factor)
-        # until the target function decreases
-        Δx, flag = lsstep(ls, x0)
-        k = 1
-        while isrejected(ls, Δx) && k < 20
-            Δx, flag = lsstep(ls, x0)
-            k += 1
-        end
-        @test flag
-        @test !isrejected(ls, Δx)
-        @test 0 < Q(x0 + Δx) < Q(x0)
-    end
-
-end
-
-@testset "Jet transport least squares convergence" begin
-    using NEOs: JTLSSnapshot, notout, _truenms, _jtlsdistance
-    using TaylorSeries: TaylorSeries
-
-    # Default parameters
-    params = Parameters()
-    @test params.jtlsMtol == 0.1
-    @test params.jtlsbacktrack == 3
-
-    T = Float64
-    x = TaylorSeries.variables!(T, "dx"; order = 2, numvars = 2)
-    U = TaylorSeries.TaylorN{T}
-    W1 = SMatrix{2, 2, T, 4}(1.0, 0.0, 0.0, 1.0)
-    W2 = SMatrix{2, 2, T, 4}(4.0, 1.0, 1.0, 2.0)
-    res = [
-        OpticalResidual{T, U}(1.0 + x[1], 2.0 + x[2], W1, 0.0, 0.0, false),
-        OpticalResidual{T, U}(-1.0 + 2x[1], 0.5 - x[2] + x[1]^2, W2, 0.0, 0.0, false),
-        OpticalResidual{T, U}(3.0 + x[2], -1.0 + 0x[1], W1, 0.0, 0.0, true),
-    ]
-    # Snapshots of the fitted astrometry
-    s = JTLSSnapshot(res, [1, 2, 3], Int[])
-    @test s.omask == [false, false, true]
-    @test isempty(s.ridxs) && isempty(s.rmask)
-    @test notout(s) == 2
-    @test s == JTLSSnapshot(res, [1, 2, 3], Int[])
-    @test s != JTLSSnapshot(res, [1, 2], Int[])
-    res2 = copy(res)
-    res2[3] = OpticalResidual{T, U}(3.0 + x[2], -1.0 + 0x[1], W1, 0.0, 0.0, false)
-    @test s != JTLSSnapshot(res2, [1, 2, 3], Int[])
-    # True (constant term) normalized mean square: (5 + 3.5) / 4
-    @test _truenms(T, res, s) ≈ 2.125
-    @test _truenms(T, res, s) ≈ TaylorSeries.constant_term(NEOs.nms(res))
-    # The outlier flags are taken from the snapshot, not from the residuals
-    @test _truenms(T, res2, s) ≈ 2.125
-    @test _truenms(T, res2, JTLSSnapshot(res2, [1, 2, 3], Int[])) ≈ (8.5 + 10.0) / 6
-    # Mahalanobis distance of the jtls step: BᵀB = diag(5, 2)
-    reslin = [
-        OpticalResidual{T, U}(1.0 + x[1], 2.0 + x[2], W1, 0.0, 0.0, false),
-        OpticalResidual{T, U}(-1.0 + 2x[1], 0.5 - x[2], W1, 0.0, 0.0, false),
-    ]
-    @test _jtlsdistance(reslin, [0.3, -0.2]) ≈ sqrt((5 * 0.09 + 2 * 0.04) / 2)
-    @test iszero(_jtlsdistance(reslin, zeros(2)))
-    @test _jtlsdistance(view(reslin, 1:2), [0.3, -0.2]) ≈ _jtlsdistance(reslin, [0.3, -0.2])
 
 end
