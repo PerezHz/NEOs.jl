@@ -829,7 +829,7 @@ isvalidEros(x::AbstractOpticalAstrometry) =
         Γ11, Γ12, Γ13 = covariances(w11), covariances(w12), covariances(w13)
         @test length(Γ11) == length(Γ12) == length(Γ13)
         @test all(==(radeccovariance(1.0, 1.0)), Γ11)
-        @test all(==(radeccovariance(1.0, 1.0)), Γ12)
+        @test Γ12 == Γ13
         @test all(Γ -> Γ[1, 1] == Γ[2, 2] > 0 && iszero(Γ[1, 2]) && iszero(Γ[2, 1]), Γ13)
         @test Γ11 == covariances.(Ref(w11), eachindex(Γ11)) == covariances(w11, eachindex(Γ11))
         @test Γ12 == covariances.(Ref(w12), eachindex(Γ12)) == covariances(w12, eachindex(Γ12))
@@ -904,10 +904,10 @@ isvalidEros(x::AbstractOpticalAstrometry) =
         Γ31, Γ32, Γ33 = covariances(w31), covariances(w32), covariances(w33)
         @test length(Γ31) == length(Γ32) == length(Γ33)
         @test all(==(radeccovariance(1.0, 1.0)), Γ31)
-        @test all(map(Γ32, optical3) do Γ, x
-            σx = rms(x)
+        @test all(map(Γ32, Γ33, optical3, NEOs.rexveres17(optical3)) do Γ, fallback, x, r
+            (isnan(x.rmsra) || isnan(x.rmsdec)) && return Γ == fallback
             ρ = isnan(x.rmscorr) ? 0.0 : x.rmscorr
-            Γ == radeccovariance(σx[1], σx[2], ρ)
+            Γ == radeccovariance(r * x.rmsra, r * x.rmsdec, ρ)
         end)
         @test all(Γ -> Γ[1, 1] == Γ[2, 2] > 0 && iszero(Γ[1, 2]) && iszero(Γ[2, 1]), Γ33)
         @test Γ31 == covariances.(Ref(w31), eachindex(Γ31)) == covariances(w31, eachindex(Γ31))
@@ -958,6 +958,45 @@ isvalidEros(x::AbstractOpticalAstrometry) =
         @test covariances(w31) == [radeccovariance(1.0, 1.0)] && outliers(w31) == [false]
         @test covariances(w32) == [radeccovariance(1.0, 1.0)] && outliers(w32) == [false]
         @test covariances(w33) == [radeccovariance(1.0, 1.0)] && outliers(w33) == [false]
+
+        @testset "Reported uncertainties and Veres17 fallback" begin
+            # One night at F51. Reported and fallback uncertainties share
+            # the same relaxation, including a reported value of 1 arcsec.
+            errors = [
+                "<rmsRA>0.1</rmsRA><rmsDec>0.3</rmsDec><rmsCorr>-0.4</rmsCorr>",
+                "<rmsRA>1</rmsRA><rmsDec>1</rmsDec>",
+                "",
+                "<rmsRA>0.1</rmsRA>",
+                "<rmsRA>0</rmsRA><rmsDec>0.3</rmsDec>",
+                "<rmsRA>0.1</rmsRA><rmsDec>-0.3</rmsDec>",
+                "<rmsRA>0.1</rmsRA><rmsDec>0.3</rmsDec><rmsCorr>1</rmsCorr>",
+                "<deprecated>X</deprecated>"
+            ]
+            records = map(eachindex(errors)) do i
+                """
+                <optical>
+                    <trkSub>Test</trkSub><mode>CCD</mode><stn>F51</stn>
+                    <obsTime>2024-01-01T08:0$(i):00.00Z</obsTime>
+                    <ra>60.00$(i)</ra><dec>15</dec>$(errors[i])<astCat>Gaia3</astCat>
+                </optical>
+                """
+            end
+            obs = parse_optical_ades("<ades version=\"2022\">$(join(records))</ades>")
+            od = ODProblem(newtonian!, obs; weights = SourceWeights, debias = ZeroDebiasing)
+            @test od.weights isa SourceWeights
+            r = sqrt(8/4)
+            @test covariances(od)[1] ≈ radeccovariance(0.1r, 0.3r, -0.4)
+            @test covariances(od)[2] ≈ radeccovariance(r, r)
+            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(od)[3:8])
+            @test findall(outliers(od)) == [8]
+            table = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
+            @test table.weights isa Veres17
+            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(table))
+            update!(od, obs[1:4])
+            @test covariances(od) == [radeccovariance(0.1, 0.3, -0.4),
+                radeccovariance(1.0, 1.0), radeccovariance(0.2, 0.2), radeccovariance(0.2, 0.2)]
+            @test !any(outliers(od))
+        end
 
         # Custom weights
         w14 = Veres17(optical1)

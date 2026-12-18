@@ -111,8 +111,12 @@ covsuniform(optical::AbstractOpticalVector{T}) where {T <: Real} =
 """
     SourceWeights{T} <: AbstractWeightingScheme{T}
 
-Source optical astrometry weighting scheme: the uncertainties and
-correlations are extracted from the observations' format.
+Use the reported ADES uncertainties and correlation (zero if omitted).
+Use [`Veres17`](@ref) for MPC80 observations and for individual ADES
+observations without a valid pair of uncertainties and correlation.
+In both cases, apply the same relaxation for more than four observations
+from the same observatory on the same night. RWO observations retain
+their own uncertainties and selection flags.
 """
 mutable struct SourceWeights{T} <: AbstractWeightingScheme{T}
     covariances::Vector{SMatrix{2, 2, T, 4}}
@@ -122,7 +126,7 @@ end
 # Constructor
 function SourceWeights(optical::AbstractOpticalVector{T}) where {T <: Real}
     covariances = covssource(optical)
-    outliers = covoutliers(isoutlier.(optical), covariances)
+    outliers = covoutliers(sourceoutlier.(optical), covariances)
     return SourceWeights{T}(covariances, outliers)
 end
 
@@ -134,12 +138,37 @@ outliers(x::SourceWeights) = x.outliers
 # Override update!
 function update!(x::SourceWeights{T}, optical::AbstractOpticalVector{T}) where {T <: Real}
     x.covariances = covssource(optical)
-    x.outliers = covoutliers(isoutlier.(optical), x.covariances)
+    x.outliers = covoutliers(sourceoutlier.(optical), x.covariances)
     return nothing
 end
 
-covssource(optical::AbstractOpticalVector{T}) where {T <: Real} =
-    [radeccovariance(rms(x)..., corr(x)) for x in optical]
+# An invalid ADES correlation calls for a different covariance, not the
+# exclusion of an otherwise usable observation.
+sourceoutlier(x::AbstractOpticalAstrometry) = isoutlier(x)
+sourceoutlier(x::OpticalADES) = isdeprecated(x)
+
+covssource(optical::AbstractOpticalVector) = map(covsource, optical, rexveres17(optical))
+covssource(optical::AbstractVector{<:OpticalRWO}) = map(covsource, optical)
+
+covsource(x::AbstractOpticalAstrometry, r=nothing) = radeccovariance(rms(x)..., corr(x))
+covsource(x::OpticalMPC80, r) = covveres17(x, r)
+
+function covsource(x::OpticalADES, r)
+    # rms(x) substitutes 1 arcsec for missing values. Check the reported
+    # values instead, since 1 arcsec can itself be a reported uncertainty.
+    σα, σδ, ρ = x.rmsra, x.rmsdec, corr(x)
+    if 0 < σα < Inf && 0 < σδ < Inf && abs(ρ) < 1
+        r = oftype(σα, r)
+        Γ = radeccovariance(r * σα, r * σδ, ρ)
+        all(isfinite, Γ) && isposdefcov(Γ) && return Γ
+    end
+    return covveres17(x, r)
+end
+
+function covveres17(x::AbstractOpticalAstrometry, r)
+    σ = r * σsveres17(x)
+    return radeccovariance(σ, σ)
+end
 
 """
     Veres17{T} <: AbstractWeightingScheme{T}
