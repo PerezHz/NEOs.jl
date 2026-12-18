@@ -147,10 +147,12 @@ end
 sourceoutlier(x::AbstractOpticalAstrometry) = isoutlier(x)
 sourceoutlier(x::OpticalADES) = isdeprecated(x)
 
-covssource(optical::AbstractOpticalVector) = map(covsource, optical, rexveres17(optical))
-covssource(optical::AbstractVector{<:OpticalRWO}) = map(covsource, optical)
+covssource(optical::AbstractOpticalVector{T}) where {T <: Real} =
+    [radeccovariance(rms(x)..., corr(x)) for x in optical]
 
-covsource(x::AbstractOpticalAstrometry, r=nothing) = radeccovariance(rms(x)..., corr(x))
+covssource(optical::AbstractVector{<:Union{OpticalADES{T}, OpticalMPC80{T}}}) where {T <: Real} =
+    map(covsource, optical, rexveres17(optical))
+
 covsource(x::OpticalMPC80, r) = covveres17(x, r)
 
 function covsource(x::OpticalADES, r)

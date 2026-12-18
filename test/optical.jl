@@ -13,6 +13,15 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
 isvalidEros(x::AbstractOpticalAstrometry) =
     Date(2000) < date(x) < Date(2025) && observatorycode(x) != "K73"
 
+# Source weights for other optical formats need no observatory or time of day.
+struct TestOptical <: AbstractOpticalAstrometry{Float64}
+    outlier::Bool
+end
+
+NEOs.rms(::TestOptical) = (0.1, 0.3)
+NEOs.corr(::TestOptical) = -0.4
+NEOs.isoutlier(x::TestOptical) = x.outlier
+
 @testset "AbstractOpticalAstrometry" begin
 
     @testset "OpticalMPC80" begin
@@ -958,6 +967,13 @@ isvalidEros(x::AbstractOpticalAstrometry) =
         @test covariances(w31) == [radeccovariance(1.0, 1.0)] && outliers(w31) == [false]
         @test covariances(w32) == [radeccovariance(1.0, 1.0)] && outliers(w32) == [false]
         @test covariances(w33) == [radeccovariance(1.0, 1.0)] && outliers(w33) == [false]
+
+        @testset "SourceWeights for other optical formats" begin
+            obs = [TestOptical(false), TestOptical(true)]
+            w = SourceWeights(obs)
+            @test all(==(radeccovariance(0.1, 0.3, -0.4)), covariances(w))
+            @test outliers(w) == [false, true]
+        end
 
         @testset "Reported uncertainties and Veres17 fallback" begin
             # One night at F51. Reported and fallback uncertainties share
