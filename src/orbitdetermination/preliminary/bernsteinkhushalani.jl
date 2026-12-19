@@ -174,7 +174,9 @@ or `nothing` if the fit fails. Only gravitational models are supported.
 If the data do not determine the radial velocity, set it to zero and
 estimate its variance assuming a bound orbit. If the transverse motion
 is also poorly determined, include the energy constraint of Eq. (21).
-The corresponding uncertainties depend on these assumptions.
+The corresponding uncertainties depend on these assumptions. Only a rank
+deficiency or the fitted uncertainties justify a more constrained fit.
+If a fit does not converge within `maxiter` iterations, return `nothing`.
 
 !!! warning
     This function may change the (global) `TaylorSeries` variables.
@@ -192,6 +194,7 @@ end
 function bkmethod(od::OpticalODProblem{D, T}, params::Parameters{T}, seed,
                   maxiter::Int) where {D, T}
     @unpack frame, abg = seed
+    all(isfinite, abg) && abg[3] > 0 || return nothing
     set_od_order(T, 1)
     variables = collect(1:6)
     # Scale the first-order terms to stay below the distance of the object.
@@ -208,16 +211,18 @@ function bkmethod(od::OpticalODProblem{D, T}, params::Parameters{T}, seed,
     for regime in (:full, :acceleration, :slope)
         n = regime == :full ? 6 : 5
         pair && regime != :slope && continue
-        # A failed propagation empties res. Restart each constrained fit
-        # at the linear solution, with the original outlier flags.
+        # Start each constrained fit at the original estimate.
         res = init_optical_residuals(TaylorN{T}, od)
         x = copy(abg)
-        for _ in 1:maxiter
-            x[3] > 0 && all(isfinite, x) || break
+        regime == :full || (x[6] = zero(T))
+        previous = copy(x)
+        best = T(Inf)
+        for iter in 1:maxiter
+            x[3] > 0 && all(isfinite, x) || return nothing
             a = x .+ dx
             q = bk2bary(frame, a)
             propres!(res, od, q, jd0, p; buffer)
-            isempty(res) && break
+            isempty(res) && return nothing
             V = normalized_residuals(res)
             if regime == :slope
                 # Eq. (21) adds one term to chi-square, not to its mean.
@@ -227,37 +232,50 @@ function bkmethod(od::OpticalODProblem{D, T}, params::Parameters{T}, seed,
             # Solve directly with the whitened design matrix. Forming the
             # normal matrix squares the condition number on short arcs.
             J = TS.jacobian(V)[:, 1:n]
-            all(isfinite, J) && size(J, 1) >= n || break
+            v = cte.(V)
+            all(isfinite, J) && all(isfinite, v) || return nothing
+            size(J, 1) >= n || break
             F = qr(J)
             rank(F.R) == n || break
-            Δ = F \ cte.(V)
-            all(isfinite, Δ) || break
+            Δ = F \ v
+            all(isfinite, Δ) || return nothing
             # Stop when the correction changes the predicted observations
             # by less than 0.0001 times their uncertainties in quadrature.
             if norm(J * Δ) > 1E-4
-                x[1:n] .-= scale .* Δ
+                iter == maxiter && return nothing
+                # Halve a correction that increased the sum of squares.
+                # A poor step is not evidence of an undetermined velocity.
+                cost = sum(abs2, v)
+                if cost > best
+                    @. x = (previous + x) / 2
+                else
+                    best = cost
+                    copyto!(previous, x)
+                    x[1:n] .-= scale .* Δ
+                end
                 continue
             end
             R = inv(UpperTriangular(F.R))
             Γ = zeros(T, 6, 6)
             Γ[1:n, 1:n] = scale^2 .* (R * R')
-            # From E < 0 in Eq. (14): the squared escape speed is 2GM/r.
+            # Use 2GM/r from the energy in Eq. (14), not GM/r as printed
+            # in Eq. (19). A uniform range of radial velocities gives /3.
             r = norm(cte.(q[1:3]))
             bind = (2μ_S * x[3]^2 / r - x[4]^2 - x[5]^2) / 3
-            bind > 0 || break
             if regime == :full
                 Γ[6, 6] < bind || break
             else
-                # Compare the transverse uncertainties with the velocity
-                # scale of a circular orbit (Sect. 2.5.2).
+                # Sect. 2.5.2 gives no numerical cutoff. Use one third of
+                # the squared circular speed as the transverse variance limit.
                 if regime == :acceleration && max(Γ[4, 4], Γ[5, 5]) > μ_S * x[3]^3 / 3
                     break
                 end
+                bind > 0 || return nothing
                 Γ[6, 6] = bind
             end
             # Convert the covariance in physical BK units to Cartesian units.
             C = project(q, zeros(T, 6), Γ) ./ scale^2
-            isposdefcov(C) || break
+            isposdefcov(C) || return nothing
             bwd, fwd, ores = propres(od, cte.(q), jd0, p)
             isempty(ores) && return nothing
             return BKOrbit(od.dynamics, variables, MarsdenModel(p, variables),
