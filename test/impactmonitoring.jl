@@ -738,6 +738,13 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test all(c -> nominaltime(c) ≤ tf, closeapproaches(RTr4))
         @test_throws ArgumentError refinereturns(IM, lov, RTs2, params;
                                                  tmax = tf + 1, buffer = CAbuffer)
+        # Holes beyond the search horizon are unresolved and not probed
+        tmax = minimum(nominaltime, closeapproaches(RT2)) - 1
+        RTr5 = only(refinereturns(IM, lov, RTs2, params; tmax))
+        @test closeapproaches(RTr5) == closeapproaches(RT2)
+        @test any(H -> H.status == :unresolved, holes(RTr5))
+        @test all(H -> H.status in (:negligible, :unresolved) && iszero(H.nprobes),
+                  holes(RTr5))
 
         @test semiwidth(VI1) == semiwidth(VI2) > 0
         @test stretching(VI1) == stretching(VI2) > 0

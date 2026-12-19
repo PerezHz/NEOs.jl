@@ -57,7 +57,8 @@ The holes of the refined returns have one of the following status:
 - `:linked`: closed by probes.
 - `:broken`: a probe has no close approach within the time window, or disagrees
     with a converging neighbor.
-- `:unresolved`: the maximum number of probes was reached.
+- `:unresolved`: the maximum number of probes was reached, or the hole lies
+    beyond the search horizon `tmax`.
 
 # Keyword arguments
 
@@ -93,6 +94,7 @@ function refinereturns(
         last(timespan(buffer))
     isnothing(buffer) || tf ≤ last(timespan(buffer)) ||
         throw(ArgumentError("`tmax` exceeds the final time of `buffer`"))
+    capped = [w[2] > tf for w in windows]
     windows = [(w[1], min(w[2], tf)) for w in windows]
     probes = [Set{T}() for _ in RTs]
     outcomes = [Hole{T}[] for _ in RTs]
@@ -137,6 +139,12 @@ function refinereturns(
                     status = :unresolved
                     break
                 end
+                # Holes predicted beyond the search horizon are not probed
+                tpred = _holetime(R, H, sides, σp)
+                if tpred > tf
+                    status = :unresolved
+                    break
+                end
                 VA = VirtualAsteroid(lov, σp, (σp - h, σp + h), N - 1)
                 if isnothing(buffer)
                     buffer = CloseApproachesBuffer(IM, initialcondition(VA),
@@ -149,12 +157,12 @@ function refinereturns(
                 n += 1
                 nprobes += 1
                 # Close approach of the probe within the time window of the return,
-                # closest to the time predicted by the neighbors
-                tpred = _holetime(R, H, sides, σp)
+                # closest to the time predicted by the neighbors; a probe without one
+                # in a window capped at the horizon is not a break
                 idxs = findall(c -> targetplane(c) == tp &&
                     windows[k][1] ≤ nominaltime(c) ≤ windows[k][2], CAs)
                 if isempty(idxs)
-                    status = :broken
+                    status = capped[k] ? :unresolved : :broken
                     break
                 end
                 i = idxs[argmin(map(i -> abs(nominaltime(CAs[i]) - tpred), idxs))]
