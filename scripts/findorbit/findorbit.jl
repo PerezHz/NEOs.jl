@@ -48,7 +48,7 @@ printitle(s::AbstractString, d::AbstractString) = println(d ^ length(s),
 
 isodvalid(od::ODProblem, orbit::LeastSquaresOrbit, params::Parameters) =
         noptical(od) == noptical(orbit) && critical_value(orbit) < params.significance &&
-        all(!isnan, sigmas(orbit))
+        NEOs.isposdefcov(NEOs.covariance(orbit))
 
 # Naive initial conditions for iod
 function initcond(A::AdmissibleRegion)
@@ -204,7 +204,7 @@ function main()
         maxsteps = 20_000, order = 15, abstol = 1E-12, parse_eqs = true,
         coeffstol = Inf, bwdoffset = 0.05, fwdoffset = 0.05,
         gaussorder = 2, safegauss = true, refscale = :log,
-        tsaorder = 2, adamiter = 500, adamQtol = 1E-5,
+        mmovorder = 2, mmoviter = 500, mmovQtol = 1E-5,
         jtlsorder = 2, jtlsmask = false, jtlsiter = 20, lsiter = 10,
         jtlsproject = true, significance = 0.99, verbose = true,
         outrej = true, χ2_rec = 9.21, χ2_rej = 10.0, fudge = 100.0,

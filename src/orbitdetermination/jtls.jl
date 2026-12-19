@@ -241,7 +241,7 @@ function addobservations!(
     while !isempty(radarout)
         extra = findfirst(==(radarout[1]), od.radar)
         isnothing(extra) && break
-        subres = (view(res[1], oidxs), voew(res[2], ridxs ∪ extra))
+        subres = (view(res[1], oidxs), view(res[2], ridxs ∪ extra))
         if lspenalty > 0
             penalty = (lspenalty / notout(subres)) * eccentricitypenalty(e)
         end

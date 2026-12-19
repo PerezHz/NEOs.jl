@@ -80,6 +80,8 @@ function leastsquares!(ls::AbstractLeastSquaresMethod{T}, cache::LeastSquaresCac
     Qs[2:end] .= T(Inf)
     # Main loop
     for i in 1:maxiter
+        # An exact fit needs no further correction. Check its normal matrix below.
+        iszero(Qs[i]) && break
         # Least squares step
         Δx, flag = lsstep(ls, xs[:, i])
         !flag && return fit
@@ -505,7 +507,7 @@ function lsstep(ls::LevenbergMarquardt, x::AbstractVector)
     y = deepcopy(x)
     y[idxs] .+= Δx
     # Update λ
-    if 0 < Q(y) < Q(x)
+    if 0 <= Q(y) < Q(x)
         ls.λ /= 10
     else
         ls.λ *= 10
@@ -573,7 +575,7 @@ function _tryls(best, res, x0, cache, methods::Tuple; penalty, kwargs...)
     update!(method, res, x0, cache.idxs; penalty)
     fit = leastsquares!(method, cache; kwargs...)
     Q = targetfunction(method, fit)
-    if 0 < Q < Inf
+    if 0 <= Q < Inf
         # Prefer a valid covariance, then the smaller target function.
         rank = (!isposdefcov(fit.Γ), Q)
         if rank < best.rank
@@ -585,10 +587,10 @@ end
 
 # Main entry point
 function tryls(res::AbstractResidualSet, x0::AbstractVector,
-               cache::LeastSquaresCache, methods::Tuple; kwargs...)
+               cache::LeastSquaresCache, methods::Tuple; penalty = nothing, kwargs...)
     fit = zero(LeastSquaresFit{eltype(x0)})
     best = (; fit, rank = (true, eltype(x0)(Inf)))
-    return _tryls(best, res, x0, cache, methods; kwargs...)
+    return _tryls(best, res, x0, cache, methods; penalty, kwargs...)
 end
 
 """
