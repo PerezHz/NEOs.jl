@@ -28,6 +28,11 @@ iszero(x::LeastSquaresFit{T}) where {T} = x == zero(LeastSquaresFit{T})
 
 issuccess(x::LeastSquaresFit) = x.success
 
+# Inverting the normal matrix may introduce small differences between
+# the two triangles of the covariance matrix.
+isposdefcov(Γ::Matrix{<:Real}) = all(isfinite, Γ) && isapprox(Γ, Γ') &&
+    isposdef(Symmetric(Γ))
+
 # Print method for LeastSquaresFit
 function show(io::IO, x::LeastSquaresFit)
     success_s = issuccess(x) ? "Succesful" : "Unsuccesful"

@@ -323,6 +323,9 @@ The `mode` optional argument determines how many tracklets are added
 to the fit per iteration, either as much as possible (`true`, default)
 or one (`false`).
 
+If the final covariance matrix is not finite or not positive definite,
+return the orbit with a warning.
+
 # Keyword arguments
 
 - `buffer::Union{Nothing, JTLSBuffer}`: pre-allocated memory (default: `nothing`).
@@ -402,7 +405,7 @@ function jtls(
         end
         # Convergence conditions
         if convergenceconditions(i, Qs, outs, params)
-            any(isnan, sigmas(orbits[i])) && @warn "Final covariance matrix \
+            isposdefcov(covariance(orbits[i])) || @warn "Final covariance matrix \
                 is not positive-definite"
             return orbits[i]
         end
@@ -488,7 +491,7 @@ function jtls(
         end
         # Convergence conditions
         if convergenceconditions(i, Qs, outs, params)
-            any(isnan, sigmas(orbits[i])) && @warn "Final covariance matrix \
+            isposdefcov(covariance(orbits[i])) || @warn "Final covariance matrix \
                 is not positive-definite"
             return orbits[i]
         end

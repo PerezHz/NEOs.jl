@@ -671,6 +671,32 @@ end
         NEOs.update!(ls, vcat(res, res), x0, cache.idxs)
         @test fit.Γ ≈ Diagonal([0.25, 1.0])
     end
+
+    @testset "Choice of least squares fit" begin
+        # Newton gives the same (a = 0) or a smaller (a = 10) mean square
+        # residual, but only differential corrections give a valid covariance.
+        for a in (0, 10)
+            res = [R(0.01 + x + a * x^2, 1 - 2y^2, W, 0.0, 0.0),
+                   R(y, one(x), W, 0.0, 0.0)]
+            fit = tryls(res, x0)
+            @test fit.routine == DifferentialCorrections{Float64}
+            @test isposdef(fit.Γ)
+            methods = (DifferentialCorrections(res, x0), Newton(res, x0))
+            @test tryls(res, x0, LeastSquaresCache(x0), methods; penalty = nothing) == fit
+        end
+
+        # Keep the best correction if none has a positive definite covariance.
+        res = [R(0.01 + x, 1 - 2y^2, W, 0.0, 0.0)]
+        fit = tryls(res, x0)
+        @test fit.success && fit.routine == Newton{Float64}
+        @test !isposdef(fit.Γ)
+
+        # Positive variances alone do not imply a valid covariance matrix.
+        @test !NEOs.isposdefcov([1.0 2.0; 2.0 1.0])
+        @test !NEOs.isposdefcov([1.0 0.0; 0.0 Inf])
+        @test !NEOs.isposdefcov([1.0 0.5; 0.1 1.0])
+        @test NEOs.isposdefcov([1.0 0.5; nextfloat(0.5) 1.0])
+    end
 end
 
 @testset "Orbit Determination" begin
