@@ -73,6 +73,14 @@ function bklinear(od::OpticalODProblem{D, T}, params::Parameters{T}) where {D, T
     length(idxs) >= 2 || return nothing
     obs = optical(od)
     all(i -> hascoord(observatory(obs[i])), idxs) || return nothing
+    # The conversion to TDB already evaluates the ephemeris, starting at TT.
+    # Both the first approximation and the converted dates must be covered.
+    dates = minmaxdates(od)
+    tt0, ttf = dtutc2tt.(dates)
+    MINDAYSTDB * daysec + max(0, ttmtdb(MINDAYSTDB)) <= tt0 || return nothing
+    ttf <= MAXDAYSTDB * daysec + min(0, ttmtdb(MAXDAYSTDB)) || return nothing
+    tmin, tmax = dtutc2days.(dates)
+    firsttime(params.eph_ea) <= tmin && tmax <= lasttime(params.eph_ea) || return nothing
     frame = BKFrame(obs[first(idxs)], params)
     @unpack t0, origin, rotation = frame
     # Two equations per observation for α, β, vα, vβ and γ.
