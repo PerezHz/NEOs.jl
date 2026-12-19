@@ -68,3 +68,67 @@ end
     @test NEOs.anglediff(0.0, 1_296_000 + dx) == -dx
     @test NEOs.anglediff(1_296_000 + dx, 0.0) == dx
 end
+
+@testset "Bernstein-Khushalani recovery predictions" begin
+    params = Parameters(threads = false)
+    # Compare with the PE Pluto barycenter within the installed ephemeris.
+    # The Newtonian model does not include Pluto as a perturber.
+    pluto = NEOs.selecteph(NEOs.sseph, 11)
+    o = first(read_optical_mpc80(joinpath(@__DIR__, "data", "2026JL48.txt")))
+    ts = DateTime(2020, 6, 1) .+ Day.([0, 1, 10, 11, 300, 301, 1000, 1001])
+    synthetic = map(ts) do t
+        α, δ = NEOs.compute_radec(o.observatory, t;
+            xvs = et -> NEOs.auday2kmsec(params.eph_su(et / NEOs.daysec)),
+            xve = et -> NEOs.auday2kmsec(params.eph_ea(et / NEOs.daysec)),
+            xva = et -> NEOs.auday2kmsec(pluto(et / NEOs.daysec)))
+        NEOs.OpticalMPC80("", "", ' ', ' ', 'C', t, deg2rad(α / 3600), deg2rad(δ / 3600),
+            "", o.mag, o.band, o.catalogue, "", o.observatory, "",
+            NEOs.TimeOfDay(o.observatory, t))
+    end
+    # MPC observations of 2025 NE671: 16 at discovery and 10 at recovery.
+    realobs = read_optical_mpc80(joinpath(@__DIR__, "data", "2025NE671.txt"))
+    for (obs, n, regime) in ((synthetic, 2, :slope), (synthetic, 6, :acceleration),
+                              (realobs, 16, :acceleration))
+        od = ODProblem(newtonian!, obs[1:n]; debias = ZeroDebiasing)
+        orbit = bkmethod(od, params)
+        @test orbit.regime == regime
+        @test notout(orbit) == n
+        @test iszero(orbit.abg[6])
+        @test iszero(orbit.Γ[1:5, 6])
+        # The radial variance is one third of the squared velocity
+        # remaining before escape, in scaled coordinates.
+        q = orbit()
+        escape2 = 2 * NEOs.μ_S / norm(q[1:3])
+        @test 3 * orbit.Γ[6, 6] / orbit.abg[3]^2 ≈ escape2 - sum(abs2, q[4:6])
+
+        # Now predict the omitted positions, adding their measurement
+        # covariance to that of the prediction before measuring the offset.
+        allod = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
+        scale = 1E-5
+        dx = [scale * NEOs.TaylorN(i, order = 1) for i in 1:6]
+        _, _, res = propres(allod, q .+ dx, epoch(orbit) + NEOs.JD_J2000,
+                            Parameters(params; coeffstol = 200.0))
+        @test length(res) == length(obs)
+        for i in n+1:length(res)
+            V = collect(residual(res[i]))
+            v = NEOs.cte.(V)
+            Γ = project(V, zeros(6), NEOs.covariance(orbit)) ./ scale^2
+            Γ += covariances(allod)[i]
+            @test isposdef(Symmetric(Γ))
+            @test dot(v, Γ \ v) < 9.21
+        end
+    end
+    for obs in (synthetic, realobs)
+        od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
+        orbit = bkmethod(od, params)
+        @test orbit.regime == :full
+        @test notout(orbit) == length(obs)
+        if obs === synthetic
+            @test nrms(orbit) < 1E-5
+            @test orbit() ≈ pluto(epoch(orbit)) rtol = 1E-7
+        else
+            @test nrms(orbit) < 0.15
+            @test 160 < NEOs.semimajoraxis(keplerian(orbit, params)) < 190
+        end
+    end
+end
