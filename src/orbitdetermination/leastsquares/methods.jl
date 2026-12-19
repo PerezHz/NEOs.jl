@@ -271,8 +271,9 @@ See also [`leastsquares`](@ref).
 
 # Keyword arguments
 
-- `penalty::Union{Nothing, TaylorN{<:Real}}`: penalty term for target
-    function (default: `nothing`).
+- `penalty::Union{Nothing, TaylorN{<:Real}}`: term added to the normalized
+    mean square (default: `nothing`). Its gradient and Hessian are included
+    in the corrections and normal matrix, respectively.
 
 !!! reference
     See sections 5.2 and 5.3 of:
@@ -305,7 +306,7 @@ function DifferentialCorrections(
         Q += penalty
     end
     # D matrix and normal matrix C
-    D, C, _, _ = DCVB(res, idxs)
+    D, C, _, _ = DCVB(res, idxs; penalty)
     # Deprecated term
     # C -> C + ξTH(res, V, B, idxs)
     # Evaluate D and C matrices
@@ -329,7 +330,8 @@ function lsstep(ls::DifferentialCorrections, x::AbstractVector)
     Δx = -invCx * Dx
     # Squared Mahalanobis distance: C * Δx = -Dx.
     M = -dot(Δx, Dx) / npar
-    return Δx, M > 0
+    # A penalty can balance the residuals exactly at a nonzero minimum.
+    return Δx, M > 0 || (iszero(Dx) && isposdefcov(invCx))
 end
 
 function normalmatrix(ls::DifferentialCorrections, x::AbstractVector)
@@ -351,7 +353,7 @@ function update!(
         ls.Q += penalty
     end
     # D matrix and normal matrix C
-    ls.D, ls.C, _, _ = DCVB(res, idxs)
+    ls.D, ls.C, _, _ = DCVB(res, idxs; penalty)
     # Deprecated term
     # C -> C + ξTH(res, V, B, idxs)
     # Evaluate D and C matrices
@@ -364,7 +366,7 @@ end
 # D matrix and normal matrix C
 # See sections 5.2 and 5.3 of https://doi.org/10.1017/CBO9781139175371
 function DCVB(res::AbstractResidualSet{T, TaylorN{T}},
-              idxs::AbstractVector{Int}) where {T <: Real}
+              idxs::AbstractVector{Int}; penalty = nothing) where {T <: Real}
     # Number of observations and degrees of freedom
     nobs, npar = notoutobs(res), length(idxs)
     # Vector of normalized residuals
@@ -387,6 +389,18 @@ function DCVB(res::AbstractResidualSet{T, TaylorN{T}},
     # Normal matrix C
     transpose!(B, BT)
     mul!(C, BT, B)
+
+    # D and C refer to half the sum of squares, while the penalty is
+    # added to the mean square. Include its derivatives in the same units.
+    if !isnothing(penalty)
+        for j in eachindex(idxs)
+            d = (T(nobs) / 2) * TS.differentiate(penalty, idxs[j])
+            D[j] += d
+            for i in eachindex(idxs)
+                C[i, j] += TS.differentiate(d, idxs[i])
+            end
+        end
+    end
 
     return D, C, V, B
 end

@@ -661,6 +661,27 @@ end
         @test accepted
     end
 
+    @testset "Penalized differential corrections" begin
+        # Minimize ((x - 1)^2 + y^2 + (x + y)^2) / 2.
+        res = [R(x - 1, y, W, 0.0, 0.0)]
+        penalty = (x + y)^2 / 2
+        ls = DifferentialCorrections(res, x0; penalty)
+        @test NEOs.normalmatrix(ls, x0) ≈ [2 1; 1 2]
+        @test first(NEOs.lsstep(ls, x0)) ≈ [2/3, -1/3]
+
+        # Fit only x and double the number of observations. The minimum
+        # stays at 1/2, and the variance halves.
+        ls = DifferentialCorrections(res, x0, 1:1)
+        cache = LeastSquaresCache(x0, 1:1, 5)
+        for n in (1, 2)
+            NEOs.update!(ls, repeat(res, n), x0, cache.idxs; penalty)
+            fit = leastsquares!(ls, cache)
+            @test fit.success
+            @test fit.x ≈ [0.5, 0.0]
+            @test fit.Γ[1, 1] ≈ 1 / (2n)
+        end
+    end
+
     @testset "Covariance after reusing differential corrections" begin
         res = [R(1 + 2x, 1 + y, W, 0.0, 0.0)]
         ls = DifferentialCorrections(res, x0)
