@@ -188,6 +188,11 @@ end
     direct = initialorbitdetermination(od, params; methods = (BernsteinKhushalani(),))
     @test direct() ≈ orbit()
     @test NEOs.covariance(direct) ≈ NEOs.covariance(orbit)
+    refined = orbitdetermination(od, orbit, params)
+    @test refined isa LeastSquaresOrbit
+    @test notout(refined) == length(obs)
+    @test nrms(refined) ≈ nrms(orbit) rtol = 1E-5
+    @test 42 < NEOs.semimajoraxis(keplerian(refined, params)) < 43
 
     # A pair without a parallax measurement is not an automatic distance
     # determination. Nearby objects should continue to the next method too.
@@ -197,4 +202,35 @@ end
         result = initialorbitdetermination(problem, params; methods = (BernsteinKhushalani(),))
         @test iszero(result)
     end
+    short = orbitdetermination(pair, bkmethod(pair, params), params)
+    @test short.regime == :slope
+    @test iszero(short.abg[6])
+
+    # Preserve the radial velocity constraint at discovery, but release it
+    # when the second opposition determines all six parameters.
+    realobs = read_optical_mpc80(joinpath(@__DIR__, "data", "2025NE671.txt"))
+    discovery = ODProblem(newtonian!, realobs[1:16]; debias = ZeroDebiasing)
+    initial = initialorbitdetermination(discovery, params; methods = (BernsteinKhushalani(),))
+    constrained = orbitdetermination(discovery, initial, params)
+    @test constrained.regime == :acceleration
+    @test iszero(constrained.abg[6])
+    @test constrained.Γ ≈ initial.Γ
+    @test notout(constrained) == 16
+
+    recovery = ODProblem(newtonian!, realobs; debias = ZeroDebiasing)
+    for seed in (constrained, bkmethod(recovery, params))
+        fitted = orbitdetermination(recovery, seed, params)
+        @test fitted isa LeastSquaresOrbit
+        @test notout(fitted) == length(realobs)
+        @test nrms(fitted) < 0.15
+        @test 160 < NEOs.semimajoraxis(keplerian(fitted, params)) < 190
+        @test isposdef(Symmetric(NEOs.covariance(fitted)))
+    end
+    # A different first observation requires a new frame.
+    later = ODProblem(newtonian!, view(realobs, 7:26); debias = ZeroDebiasing)
+    fitted = orbitdetermination(later, constrained, params)
+    @test notout(fitted) == 20
+    @test nrms(fitted) < 0.15
+    @test params.jtlsmask
+    @test params.coeffstol == 10.0
 end

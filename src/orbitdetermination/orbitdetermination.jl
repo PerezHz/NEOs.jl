@@ -135,6 +135,10 @@ Given an orbit determination problem `od`, refine an a-priori `orbit`
 via the Jet Transport Least Squares method. For a list of parameters,
 see [`Parameters`](@ref).
 
+For a [`BKOrbit`](@ref), first check which velocities are determined by
+the current optical observations. Return a constrained `BKOrbit` if needed.
+Otherwise refine the six-parameter solution by Jet Transport Least Squares.
+
 !!! warning
     This function may change the (global) `TaylorSeries` variables.
 
@@ -142,6 +146,25 @@ see [`Parameters`](@ref).
     See:
     - https://doi.org/10.1007/s10569-025-10246-2
 """
+function orbitdetermination(od::OpticalODProblem{D, T, O}, orbit::BKOrbit,
+                            params::Parameters{T}) where {D, T <: Real,
+                            O <: AbstractOpticalVector{T}}
+    LS = OpticalLeastSquaresOrbit{D, T, T, Vector{opticaltype(od)}}
+    count(!, outliers(od)) >= 2 || return zero(LS)
+    # Reuse the fitted coordinates only if the first observation still
+    # defines the same frame. A recovery may determine the radial velocity.
+    i = findfirst(!, outliers(od))
+    j = findfirst(!isoutlier, orbit.ores)
+    seed = od.optical[i] == orbit.optical[j] ? orbit : bklinear(od, params)
+    fitted = bkmethod(od, params, seed)
+    isnothing(fitted) && return zero(LS)
+    fitted.regime == :full || return fitted
+
+    p = bkparams(od, params, fitted.abg[3])
+    isnothing(p) && return zero(LS)
+    return jtls(od, fitted, p, true)
+end
+
 function orbitdetermination(od::OpticalODProblem{D, T, O}, orbit::AbstractOrbit,
                             params::Parameters{T}) where {D, T <: Real,
                             O <: AbstractOpticalVector{T}}

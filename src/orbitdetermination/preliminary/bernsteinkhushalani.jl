@@ -57,6 +57,20 @@ function bk2bary(frame::BKFrame, abg::AbstractVector)
     return vcat(frame.origin + r ./ γ, v ./ γ)
 end
 
+# Reception times in TDB for both a new fit and refinement of a previous orbit.
+function bktimes(od::OpticalODProblem, params::Parameters)
+    isempty(od.optical) && return nothing
+    # The conversion to TDB already evaluates the ephemeris, starting at TT.
+    # Both the first approximation and the converted dates must be covered.
+    dates = minmaxdates(od)
+    tt0, ttf = dtutc2tt.(dates)
+    MINDAYSTDB * daysec + max(0, ttmtdb(MINDAYSTDB)) <= tt0 || return nothing
+    ttf <= MAXDAYSTDB * daysec + min(0, ttmtdb(MAXDAYSTDB)) || return nothing
+    tmin, tmax = dtutc2days.(dates)
+    firsttime(params.eph_ea) <= tmin && tmax <= lasttime(params.eph_ea) || return nothing
+    return tmin, tmax
+end
+
 """
     bklinear(od, params)
 
@@ -73,14 +87,7 @@ function bklinear(od::OpticalODProblem{D, T}, params::Parameters{T}) where {D, T
     length(idxs) >= 2 || return nothing
     obs = optical(od)
     all(i -> hascoord(observatory(obs[i])), idxs) || return nothing
-    # The conversion to TDB already evaluates the ephemeris, starting at TT.
-    # Both the first approximation and the converted dates must be covered.
-    dates = minmaxdates(od)
-    tt0, ttf = dtutc2tt.(dates)
-    MINDAYSTDB * daysec + max(0, ttmtdb(MINDAYSTDB)) <= tt0 || return nothing
-    ttf <= MAXDAYSTDB * daysec + min(0, ttmtdb(MAXDAYSTDB)) || return nothing
-    tmin, tmax = dtutc2days.(dates)
-    firsttime(params.eph_ea) <= tmin && tmax <= lasttime(params.eph_ea) || return nothing
+    isnothing(bktimes(od, params)) && return nothing
     frame = BKFrame(obs[first(idxs)], params)
     @unpack t0, origin, rotation = frame
     # Two equations per observation for α, β, vα, vβ and γ.
@@ -163,6 +170,16 @@ show(io::IO, x::BKOrbit) = print(io, "Bernstein-Khushalani preliminary orbit wit
     nobs(x), " observations (", x.regime, ")")
 iszero(::BKOrbit) = false
 
+# Allow for the distance and light travel time in both BK and JTLS.
+function bkparams(od::OpticalODProblem, params::Parameters, γ::Real)
+    times = bktimes(od, params)
+    isnothing(times) && return nothing
+    tmin, tmax = times
+    offset = max(params.bwdoffset, 2 / (γ * c_au_per_day))
+    MINDAYSTDB <= tmin - offset && tmax + params.fwdoffset <= MAXDAYSTDB || return nothing
+    return Parameters(params; bwdoffset = offset, coeffstol = max(params.coeffstol, 2 / γ))
+end
+
 """
     bkmethod(od, params; maxiter = 15)
 
@@ -190,17 +207,14 @@ function bkmethod(od::OpticalODProblem{D, T}, params::Parameters{T},
     isnothing(seed) && return nothing
     @unpack frame, abg = seed
     all(isfinite, abg) && abg[3] > 0 || return nothing
+    p = bkparams(od, params, abg[3])
+    isnothing(p) && return nothing
     set_od_order(T, 1)
     variables = collect(1:6)
     # Scale the first-order terms to stay below the distance of the object.
     scale = abg[3] / max(one(T), numberofdays(od.optical))
     dx = [scale * TaylorN(T, i, order = 1) for i in variables]
     jd0 = frame.t0 + JD_J2000
-    # Allow for the light travel time before the first observation.
-    offset = max(params.bwdoffset, 2 / (abg[3] * c_au_per_day))
-    p = Parameters(params; bwdoffset = offset, coeffstol = max(params.coeffstol, 2 / abg[3]))
-    firsttime(sseph) <= dtutc2days(first(od.optical)) - offset || return nothing
-    dtutc2days(last(od.optical)) + p.fwdoffset <= lasttime(sseph) || return nothing
     buffer = PropresBuffer(od, bk2bary(frame, abg .+ dx), jd0, p)
     pair = count(!, outliers(od)) == 2
     for regime in (:full, :acceleration, :slope)

@@ -115,7 +115,7 @@ end
 
 # Decide whether q is suitable for jtls
 function isjtlsfit(od::OpticalODProblem, q::Vector{<:Number},
-                   jd0::Number, params::Parameters)
+                   jd0::Number, params::Parameters; checkregions::Bool = true)
     # Unpack
     @unpack eph_ea = params
     @unpack tracklets = od
@@ -124,19 +124,18 @@ function isjtlsfit(od::OpticalODProblem, q::Vector{<:Number},
     isempty(res) && return false
     # Check that orbit crosses all admissible regions
     eph(t) = bwdfwdeph(t, bwd, fwd, false, false)
-    mask = BitVector(undef, length(tracklets))
-    for i in eachindex(tracklets)
-        A = AdmissibleRegion(tracklets[i], params)
-        At0 = dtutc2days(A.date)
-        q0 = eph(At0)
-        ρ, v_ρ = bary2topo(A, q0)
-        ρmin, ρmax = A.ρ_domain
-        c1 = (isnan(tracklets[i].mag) ? R_EA : ρmin) ≤ ρ ≤ ρmax
-        y_range = rangerates(A, ρ, :outer)
-        c2 = (length(y_range) == 2) && (y_range[1] ≤ v_ρ ≤ y_range[2])
-        mask[i] = c1 && c2
+    if checkregions
+        for trk in tracklets
+            A = AdmissibleRegion(trk, params)
+            At0 = dtutc2days(A.date)
+            q0 = eph(At0)
+            ρ, v_ρ = bary2topo(A, q0)
+            ρmin, ρmax = A.ρ_domain
+            (isnan(trk.mag) ? R_EA : ρmin) ≤ ρ ≤ ρmax || return false
+            y_range = rangerates(A, ρ, :outer)
+            length(y_range) == 2 && y_range[1] ≤ v_ρ ≤ y_range[2] || return false
+        end
     end
-    all(mask) || return false
     # Check that orbit stays out of Earth's radius
     ts = find_zeros(t -> rvelea(eph, params, t), lasttime(bwd) + 0.007,
         lasttime(fwd) - 0.007)
@@ -368,7 +367,10 @@ function jtls(
         TS.constant_term!.(q0, view(q00s, :, i))
         # Decide whether q0 is suitable for jtls
         if jtlsmask
-            isjtlsfit(od, q0, jd0, params) || break
+            # Individual admissible regions can exclude a distant orbit
+            # already determined from the parallax over the entire arc.
+            checkregions = !(orbit isa BKOrbit && orbit.regime == :full)
+            isjtlsfit(od, q0, jd0, params; checkregions) || break
         end
         # Propagation & residuals
         bwd, fwd = propres!(res, od, q0, jd0, params; buffer = prbuffer)

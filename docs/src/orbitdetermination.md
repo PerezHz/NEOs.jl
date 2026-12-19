@@ -58,12 +58,23 @@ are fitted. In the `:acceleration` regime the line-of-sight velocity is set
 to zero, with a variance estimated from the range of bound velocities.
 In the `:slope` regime the fit also favors a nearly circular orbit; a small
 residual alone does not establish the distance. Only the direct fit returns
-a slope-only solution.
+a slope-only solution at the initial orbit determination step. These are
+formal uncertainties. In particular, for short arcs the assumed velocity
+distribution and the linear approximation can affect the accuracy of a
+predicted uncertainty ellipse.
 
 The fit uses the configured planetary ephemeris and jet transport for the
 derivatives, without imposing the admissible region's `a_max`. The initial
 epoch is the first non-outlying observation. The earlier light emission time
 must still lie inside the ephemeris.
+
+Pass a `BKOrbit` to `orbitdetermination(od, orbit, params)` to refine it
+with the current optical observations. The fit tests the velocity constraints
+again, so new observations can remove the need for them. If a constraint
+is still needed, the result is a `BKOrbit`. Otherwise the result is a
+`LeastSquaresOrbit` from jet transport least squares. For this refinement,
+individual tracklets need not admit the distance measured over the whole
+arc. The propagation and Earth radius checks still apply.
 
 Next, to compute a preliminary orbit of 2024 XA1, we use the `initialorbitdetermination` function:
 ```@example 2024XA1
