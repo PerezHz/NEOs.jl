@@ -106,6 +106,7 @@ export variables, marsden, nongravcoeffs, designation, epoch, firsttime, lasttim
        print_mpec
 export topo2bary, bary2topo, attr2bary, tsaiod, mmov
 export gaussmetric, gausstriplets, gaussmethod, gaussiod
+export BKFrame, bary2bk, bk2bary, bklinear
 export jtls, initialorbitdetermination, orbitdetermination, linkage
 # Impact monitoring
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
