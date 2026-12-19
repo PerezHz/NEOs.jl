@@ -672,6 +672,26 @@ end
         @test fit.Γ ≈ Diagonal([0.25, 1.0])
     end
 
+    @testset "Exact least squares fit" begin
+        # The minimum can be the initial guess or the result of a correction.
+        for a in (0, 1)
+            res = [R(x - a, y, W, 0.0, 0.0)]
+            fit = tryls(res, x0)
+            @test fit.success
+            @test fit.x == [a, 0]
+            @test fit.Γ == I
+        end
+
+        # Without damping, this Levenberg-Marquardt step reaches zero exactly.
+        ls = LevenbergMarquardt([R(x - 1, y, W, 0.0, 0.0)], x0)
+        ls.λ = 0.0
+        Δx, accepted = NEOs.lsstep(ls, x0)
+        @test accepted && Δx == [1, 0]
+
+        # An exact fit still needs an invertible normal matrix.
+        @test !tryls([R(x, x, W, 0.0, 0.0)], x0).success
+    end
+
     @testset "Choice of least squares fit" begin
         # Newton gives the same (a = 0) or a smaller (a = 10) mean square
         # residual, but only differential corrections give a valid covariance.
@@ -682,6 +702,7 @@ end
             @test fit.routine == DifferentialCorrections{Float64}
             @test isposdef(fit.Γ)
             methods = (DifferentialCorrections(res, x0), Newton(res, x0))
+            @test tryls(res, x0, LeastSquaresCache(x0), methods) == fit
             @test tryls(res, x0, LeastSquaresCache(x0), methods; penalty = nothing) == fit
         end
 
@@ -1711,6 +1732,15 @@ end
         @test radartype(od1) == RadarJPL{Float64} && hasradar(od1)
         @test dof(od1) == 6
         @test NEOs.optical(od1) == optical && NEOs.radar(od1) == radar
+
+        @testset "Adding radar observations" begin
+            # Start with only part of the radar arc so JTLS adds the remaining observations.
+            partial = ODProblem(newtonian!, optical, radar[1:3])
+            seed = LeastSquaresOrbit(partial, q00, jd0, params)
+            extended = jtls(od1, seed, params)
+            @test extended.radar == radar
+            @test notout(extended.rres) == length(radar)
+        end
 
         @testset "Covariance for outlier rejection" begin
             for od in (od0, od1)
