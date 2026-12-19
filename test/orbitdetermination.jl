@@ -1757,8 +1757,31 @@ end
         # Orbit Determination with only the observations from 2020
         orbit = initialorbitdetermination(od, params)
 
+        @testset "Covariance on the boundary of the admissible region" begin
+            # Move the boundary just inside the fitted semimajor axis. Such a
+            # small correction should hardly change the Cartesian uncertainties.
+            a = semimajoraxis(keplerian(orbit, params))
+            p = Parameters(params; a_max = a - 5E-6, outrej = false)
+            projected = jtls(od, orbit, p)
+            @test semimajoraxis(keplerian(projected, p)) ≈ p.a_max
+            @test all(isapprox.(sigmas(projected), sigmas(orbit); rtol = 0.01))
+        end
+
         # Include the observations from 2010
         NEOs.update!(od, optical)
+        @testset "Original weights after limited linkage" begin
+            Γs = copy(covariances(od))
+            limited = linkage(od, orbit, params; maxiter = 1)
+            @test covariances(od) == Γs
+            @test covariances(limited) == Γs
+            @test notout(limited) == 43
+            @test 0.34 < nrms(limited) < 0.35
+
+            # Restore the weights even if the first scaled fit fails.
+            @test iszero(linkage(od, orbit, Parameters(params; jtlsiter = 1)))
+            @test covariances(od) == Γs
+        end
+
         # Linkage
         orbit = linkage(od, orbit, params)
 
