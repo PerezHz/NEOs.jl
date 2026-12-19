@@ -1,4 +1,5 @@
 using NEOs, Dates, LinearAlgebra, Test
+using Distributions: Chisq, quantile
 using NEOs: ZeroDebiasing
 
 @testset "Bernstein-Khushalani preliminary fit" begin
@@ -87,6 +88,14 @@ end
     end
     # MPC observations of 2025 NE671: 16 at discovery and 10 at recovery.
     realobs = read_optical_mpc80(joinpath(@__DIR__, "data", "2025NE671.txt"))
+    # On this subset the five-parameter fit converges one iteration sooner.
+    # Running out of iterations must not turn it into a radial velocity prior.
+    subset = ODProblem(newtonian!, realobs[7:26]; debias = ZeroDebiasing)
+    @test isnothing(bkmethod(subset, params; maxiter = 3))
+    recovered = bkmethod(subset, params)
+    @test recovered.regime == :full
+    @test nrms(recovered) < 0.15
+
     for (obs, n, regime) in ((synthetic, 2, :slope), (synthetic, 6, :acceleration),
                               (realobs, 16, :acceleration))
         od = ODProblem(newtonian!, obs[1:n]; debias = ZeroDebiasing)
@@ -101,13 +110,32 @@ end
         escape2 = 2 * NEOs.μ_S / norm(q[1:3])
         @test 3 * orbit.Γ[6, 6] / orbit.abg[3]^2 ≈ escape2 - sum(abs2, q[4:6])
 
+        # Check the other five parameters independently of jet transport
+        # and the QR factorization, including the slope constraint.
+        jd0 = epoch(orbit) + NEOs.JD_J2000
+        p = Parameters(params; coeffstol = 200.0)
+        function valuesat(x)
+            _, _, residuals = propres(od, bk2bary(orbit.frame, x), jd0, p)
+            v = NEOs.normalized_residuals(residuals)
+            if regime == :slope
+                push!(v, (sum(abs2, x[4:5]) / (NEOs.μ_S * x[3]^3) - 1) / sqrt(3))
+            end
+            return v
+        end
+        columns = map(1:5) do j
+            h = zeros(6)
+            h[j] = j <= 3 ? 1E-6 : 1E-8
+            (valuesat(orbit.abg + h) - valuesat(orbit.abg - h)) / (2h[j])
+        end
+        B = pinv(reduce(hcat, columns))
+        @test B * B' ≈ orbit.Γ[1:5, 1:5] rtol = 1E-4
+
         # Now predict the omitted positions, adding their measurement
         # covariance to that of the prediction before measuring the offset.
         allod = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
         scale = 1E-5
         dx = [scale * NEOs.TaylorN(i, order = 1) for i in 1:6]
-        _, _, res = propres(allod, q .+ dx, epoch(orbit) + NEOs.JD_J2000,
-                            Parameters(params; coeffstol = 200.0))
+        _, _, res = propres(allod, q .+ dx, jd0, p)
         @test length(res) == length(obs)
         for i in n+1:length(res)
             V = collect(residual(res[i]))
@@ -117,6 +145,12 @@ end
             @test isposdef(Symmetric(Γ))
             @test dot(v, Γ \ v) < 9.21
         end
+        # The predictions share the same orbit. Project all of them together
+        # and add unit measurement variance to the normalized residuals.
+        V = NEOs.normalized_residuals(res[n+1:end])
+        v = NEOs.cte.(V)
+        Γ = project(V, zeros(6), NEOs.covariance(orbit)) ./ scale^2 + I
+        @test dot(v, Γ \ v) < quantile(Chisq(length(v)), 0.99)
     end
     for obs in (synthetic, realobs)
         od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
