@@ -184,15 +184,10 @@ If a fit does not converge within `maxiter` iterations, return `nothing`.
 !!! reference
     See https://doi.org/10.1086/316868, sections 2.4 and 2.5.
 """
-function bkmethod(od::OpticalODProblem, params::Parameters; maxiter::Int = 15)
+function bkmethod(od::OpticalODProblem{D, T}, params::Parameters{T},
+                  seed = bklinear(od, params); maxiter::Int = 15) where {D, T}
     dof(od) == 6 || return nothing
-    seed = bklinear(od, params)
     isnothing(seed) && return nothing
-    return bkmethod(od, params, seed, maxiter)
-end
-
-function bkmethod(od::OpticalODProblem{D, T}, params::Parameters{T}, seed,
-                  maxiter::Int) where {D, T}
     @unpack frame, abg = seed
     all(isfinite, abg) && abg[3] > 0 || return nothing
     set_od_order(T, 1)

@@ -175,3 +175,26 @@ end
         end
     end
 end
+
+@testset "Bernstein-Khushalani as a Gauss fallback" begin
+    params = Parameters(threads = false, verbose = false)
+    obs = read_optical_mpc80(joinpath(@__DIR__, "data", "2026JL48.txt"))
+    od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
+    @test iszero(initialorbitdetermination(od, params; methods = (Gauss(),)))
+    orbit = initialorbitdetermination(od, params)
+    @test orbit isa BKOrbit
+    @test notout(orbit) == length(obs)
+    @test nrms(orbit) < 0.2
+    direct = initialorbitdetermination(od, params; methods = (BernsteinKhushalani(),))
+    @test direct() ≈ orbit()
+    @test NEOs.covariance(direct) ≈ NEOs.covariance(orbit)
+
+    # A pair without a parallax measurement is not an automatic distance
+    # determination. Nearby objects should continue to the next method too.
+    pair = ODProblem(newtonian!, obs[1:2]; debias = ZeroDebiasing)
+    near = read_optical_mpc80(joinpath(@__DIR__, "data", "2024MK.txt"))[10:21]
+    for problem in (pair, ODProblem(newtonian!, near; debias = ZeroDebiasing))
+        result = initialorbitdetermination(problem, params; methods = (BernsteinKhushalani(),))
+        @test iszero(result)
+    end
+end
