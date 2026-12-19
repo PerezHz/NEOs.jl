@@ -1641,6 +1641,18 @@ end
         @test dof(od1) == 6
         @test NEOs.optical(od1) == optical && NEOs.radar(od1) == radar
 
+        @testset "Covariance for outlier rejection" begin
+            for od in (od0, od1)
+                buffer = NEOs.JTLSBuffer(od, orbit0, params)
+                orbit = jtls(od, orbit0, params; buffer)
+                # The cache holds the last optical residual. Express its derivatives
+                # in the same coordinates as the fitted orbit's covariance.
+                cache = buffer.orcache
+                A = cache.A ./ sigmas(orbit0)
+                @test cache.γ_ξ ≈ I - A' * covariance(orbit) * A
+            end
+        end
+
         # Refine orbit (both optical and radar astrometry)
         orbit1 = orbitdetermination(od1, orbit0, params)
 

@@ -380,14 +380,15 @@ function jtls(
         # Incrementally add observations to fit
         oidxs, fit = addoptical!(Val(mode), oidxs, fit, lscache, lsmethods,
                                  trksin, trksout, res, x0, params; e)
-        fit.Γ .= project(q0[variables], fit)
-        # Outlier rejection
+        # The residual derivatives and covariance must refer to the same
+        # jet transport variables during outlier rejection.
         if outrej
             mro = view(outliers(od), oidxs)
             outlier_rejection!(view(res, oidxs), fit.x, fit.Γ, orcache;
                 mro, χ2_rec, χ2_rej, fudge, max_per)
         end
         # Update orbit
+        fit.Γ .= project(q0[variables], fit)
         orbits[i] = updateorbit(LeastSquaresOrbit(
             od.dynamics, variables, marsden, od.optical[oidxs], trksin, nothing,
             CustomWeights(od.weights, oidxs), bwd, fwd, res[oidxs], nothing, fit,
@@ -465,14 +466,15 @@ function jtls(
         # Incrementally add observations to fit
         oidxs, ridxs, fit = addobservations!(od, oidxs, ridxs, fit, lscache, lsmethods,
             trksin, trksout, radarin, radarout, res, x0, params; e)
-        fit.Γ .= project(q0[variables], fit)
-        # Outlier rejection
+        # The residual derivatives and covariance must refer to the same
+        # jet transport variables during outlier rejection.
         if outrej
             mro = view(outliers(od), oidxs)
             outlier_rejection!(view(res[1], oidxs), fit.x, fit.Γ, orcache;
                 mro, χ2_rec, χ2_rej, fudge, max_per)
         end
         # Update orbit
+        fit.Γ .= project(q0[variables], fit)
         orbits[i] = updateorbit(LeastSquaresOrbit(
             od.dynamics, variables, marsden, od.optical[oidxs], trksin, od.radar[ridxs],
             CustomWeights(od.weights, oidxs), bwd, fwd, res[1][oidxs], res[2][ridxs],
@@ -538,7 +540,9 @@ function linkage(
     for (i, trk) in enumerate(tracklets)
         x = maximum(log10chi, view(res, opticalindices(trk)))
         mags[i] = ceil(Int, clamp(x, kmin, kmax))
-        mask[i] = mags[i] > 0
+        # The initial exponent is the smallest selected mags[i] minus one.
+        # Including mags[i] == 1 would disable scaling for all tracklets.
+        mask[i] = mags[i] > 1
         k = mask[i] ? min(k, mags[i]) : k
     end
     k = k == kmax ? 0 : k - 1
