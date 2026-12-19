@@ -297,7 +297,8 @@ list of parameters see the `Propagation` section of  [`Parameters`](@ref).
 - `buffer::Union{Nothing, CloseApproachesBuffer}`: pre-allocated memory
     (default: `nothing`). The number type of `buffer` must be the number type
     `U` of `VA`, e.g. `Taylor1S{N, T}` or `TaylorN{T}`; `VA` is
-    then propagated with `Taylor1{U}` series.
+    then propagated with `Taylor1{U}` series. The propagation must lie within
+    the time span of `buffer`.
 """
 function closeapproaches(
         IM::AbstractIMProblem{D, T}, VA::VirtualAsteroid{T, U},
@@ -313,11 +314,23 @@ function closeapproaches(
                             newtoniter, nrabstol)
 end
 
+# Throw an `ArgumentError` if the propagation of `VA` for `nyears` [years]
+# exceeds the time span of `buffer`
+function _checktimespan(VA::VirtualAsteroid, nyears::Real, buffer::CloseApproachesBuffer)
+    ta, tb = minmax(epoch(VA), epoch(VA) + nyears * yr)
+    t0, tf = minmax(timespan(buffer)...)
+    t0 ≤ ta && tb ≤ tf && return nothing
+    throw(ArgumentError("The propagation timespan $((ta, tb)) exceeds that of the \
+        close approaches buffer $((t0, tf)) [days since J2000 TDB]"))
+end
+
 function _closeapproaches(
         IM::AbstractIMProblem{D, T}, VA::VirtualAsteroid{T, U},
         nyears::T, params::Parameters{T}, buffer::CloseApproachesBuffer{T, U};
         R_TP::T, ctol::T, newtoniter::Int, nrabstol::T
     ) where {D, T <: Real, U <: Number}
+    # Check the time span of the buffer
+    _checktimespan(VA, nyears, buffer)
     # Unpack problem and parameters
     @unpack target = IM
     @unpack abstol, maxsteps, eph_su = params

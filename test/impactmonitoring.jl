@@ -621,6 +621,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         buffer = NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
         @test NEOs.timespan(buffer) == (epoch(IM.orbit), epoch(IM.orbit) + nyears * yr)
         @test closeapproaches(IM, VA, nyears, params; ctol, buffer) == CAs
+        @test_throws ArgumentError closeapproaches(IM, VA, 2nyears, params; ctol, buffer)
         # Nested Taylor1 propagations are not supported
         VAN = VirtualAsteroid(epoch(VA), sigma(VA), VA.domain, t1.(initialcondition(VA)))
         @test_throws AssertionError closeapproaches(IM, VAN, nyears, params; ctol)
@@ -867,6 +868,7 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         buffer = NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
         @test NEOs.timespan(buffer) == (epoch(IM.orbit), epoch(IM.orbit) + nyears * yr)
         @test closeapproaches(IM, VA, nyears, params; ctol, buffer) == CAs
+        @test_throws ArgumentError closeapproaches(IM, VA, 2nyears, params; ctol, buffer)
         @test length(CAs) == 1
         CA = CAs[1]
 
