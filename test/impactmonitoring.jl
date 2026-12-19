@@ -730,6 +730,14 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test closeapproaches(RTr3) == closeapproaches(RT2)
         @test any(H -> H.status == :unresolved, holes(RTr3))
         @test all(H -> iszero(H.nprobes), holes(RTr3))
+        # The time windows are capped at the final time of a given buffer
+        CAbuffer = NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
+        tf = last(NEOs.timespan(CAbuffer))
+        RTr4 = only(refinereturns(IM, lov, RTs2, params; maxprobes = 2,
+                                  maxprobes_total = 3, buffer = CAbuffer))
+        @test all(c -> nominaltime(c) ≤ tf, closeapproaches(RTr4))
+        @test_throws ArgumentError refinereturns(IM, lov, RTs2, params;
+                                                 tmax = tf + 1, buffer = CAbuffer)
 
         @test semiwidth(VI1) == semiwidth(VI2) > 0
         @test stretching(VI1) == stretching(VI2) > 0

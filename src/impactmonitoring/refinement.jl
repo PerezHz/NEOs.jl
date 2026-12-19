@@ -2,6 +2,15 @@
 _timewindow(CAs::AbstractVector{<:CloseApproach}, Δt::Real) =
     (minimum(nominaltime, CAs) - Δt, maximum(nominaltime, CAs) + Δt)
 
+# Largest number of years `n` such that `t0 + n * yr ≤ tf`
+function _nyears(t0::T, tf::T) where {T <: Real}
+    n = (tf - t0) / yr
+    while t0 + n * yr > tf
+        n = prevfloat(n)
+    end
+    return n
+end
+
 # Close approaches at the boundaries of the hole `H` of `x`, each with the direction
 # (±1) of the hole as seen from it
 function _holesides(x::Return{T, U}, H::Hole{T}) where {T <: Real, U <: Number}
@@ -60,6 +69,9 @@ The holes of the refined returns have one of the following status:
 - `maxprobes_total::Int`: maximum total number of probes (default: `typemax(Int)`).
 - `Δt::Real`: time window [days] (default: `45.0`).
 - `R_TP::Real`: target plane radius [au] (default: `0.2`).
+- `tmax::Union{Nothing, Real}`: search horizon [days since J2000 TDB]; the time
+    windows are capped at it (default: the final time of `buffer` if given,
+    otherwise the end of the latest time window).
 - `buffer::Union{Nothing, CloseApproachesBuffer}`: pre-allocated memory
     (default: `nothing`).
 """
@@ -68,6 +80,7 @@ function refinereturns(
         RTs::Shower{T, Taylor1S{N, T}}, params::Parameters{T};
         ipmin::Real = 1E-6, dprobe::Real = 100.0, maxprobes::Int = 3,
         maxprobes_total::Int = typemax(Int), Δt::Real = 45.0, R_TP::Real = 0.2,
+        tmax::Union{Nothing, Real} = nothing,
         buffer::Union{Nothing, CloseApproachesBuffer{T, Taylor1S{N, T}}} = nothing
     ) where {D, T <: Real, N}
     U = Taylor1S{N, T}
@@ -75,6 +88,12 @@ function refinereturns(
     # LOV indices of the probes added to each return
     CAss = [copy(closeapproaches(RT)) for RT in RTs]
     windows = [_timewindow(closeapproaches(RT), Δt) for RT in RTs]
+    # Search horizon [days since J2000 TDB]
+    tf = !isnothing(tmax) ? T(tmax) : isnothing(buffer) ? maximum(last, windows) :
+        last(timespan(buffer))
+    isnothing(buffer) || tf ≤ last(timespan(buffer)) ||
+        throw(ArgumentError("`tmax` exceeds the final time of `buffer`"))
+    windows = [(w[1], min(w[2], tf)) for w in windows]
     probes = [Set{T}() for _ in RTs]
     outcomes = [Hole{T}[] for _ in RTs]
     done = falses(length(RTs))
@@ -119,12 +138,13 @@ function refinereturns(
                     break
                 end
                 VA = VirtualAsteroid(lov, σp, (σp - h, σp + h), N - 1)
-                nyears = (windows[k][2] - epoch(lov)) / yr
                 if isnothing(buffer)
-                    tf = maximum(last, windows)
                     buffer = CloseApproachesBuffer(IM, initialcondition(VA),
                         (tf - epoch(lov)) / yr, params)
                 end
+                # The probe is propagated up to the end of the time window,
+                # within the time span of the buffer
+                nyears = _nyears(epoch(lov), min(windows[k][2], last(timespan(buffer))))
                 CAs = closeapproaches(IM, VA, nyears, params; R_TP = T(R_TP), buffer)
                 n += 1
                 nprobes += 1
