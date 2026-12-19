@@ -110,7 +110,9 @@ end
 
         @test numberofbodies(Val(nongravs!)) == SSEPHNBODIES + 1
         @test numberofbodies(Val(gravityonly!)) == SSEPHNBODIES + 1
-        @test numberofbodies(Val(newtonian!)) == 10
+        @test numberofbodies(Val(newtonian!)) == 11
+        @test NEOs.SSEPHSPKIDS[bodyindices(Val(newtonian!))] ==
+            [10, 199, 299, 399, 301, 4, 5, 6, 7, 8]
         @test numberofbodies(Val(sunearthmoon!)) == 4
 
         @test length(bodyindices((Val(nongravs!)))) == numberofbodies(Val(nongravs!)) - 1
