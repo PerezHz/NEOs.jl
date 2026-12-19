@@ -639,6 +639,40 @@ end
 
 end
 
+@testset "Least squares" begin
+    x, y = NEOs.TaylorSeries.variables!(Float64, "dx"; order = 2, numvars = 2)
+    x0 = zeros(2)
+    W = weightmatrix(radeccovariance(1.0, 1.0))
+    R = NEOs.OpticalResidual{Float64, typeof(x)}
+
+    @testset "Squared Mahalanobis distance" begin
+        # The normal matrix is diag(1, -4). Using its inverse reverses the sign.
+        res = [R(1 + x, 1 - 3y - 6.5y^2, W, 0.0, 0.0)]
+        ls = Newton(res, x0)
+        Δx, accepted = NEOs.lsstep(ls, x0)
+        @test dot(Δx, NEOs.normalmatrix(ls, x0), Δx) ≈ -1.25
+        @test !accepted
+
+        # With a large derivative the distance computed with the inverse underflows.
+        res = [R(1 + 1E100 * x, y, W, 0.0, 0.0)]
+        ls = DifferentialCorrections(res, x0)
+        Δx, accepted = NEOs.lsstep(ls, x0)
+        @test dot(Δx, NEOs.normalmatrix(ls, x0), Δx) ≈ 1
+        @test accepted
+    end
+
+    @testset "Covariance after reusing differential corrections" begin
+        res = [R(1 + 2x, 1 + y, W, 0.0, 0.0)]
+        ls = DifferentialCorrections(res, x0)
+        cache = LeastSquaresCache(x0, eachindex(x0), 1)
+        fit = NEOs.leastsquares!(ls, cache)
+        @test fit.success
+        @test fit.Γ ≈ Diagonal([0.25, 1.0])
+        NEOs.update!(ls, vcat(res, res), x0, cache.idxs)
+        @test fit.Γ ≈ Diagonal([0.25, 1.0])
+    end
+end
+
 @testset "Orbit Determination" begin
 
     @testset "Straight Gauss Method" begin
