@@ -104,7 +104,8 @@ function leastsquares!(ls::AbstractLeastSquaresMethod{T}, cache::LeastSquaresCac
     # TO DO: use pinv for badly conditioned normal matrices
     luC = lu!(C; check = false)
     if issuccess(luC)
-        Γ = inv!(luC)
+        # Keep the covariance when the method reuses C for the next fit.
+        Γ = inv(luC)
         fit = LeastSquaresFit(true, xs[:, i], Γ, typeof(ls))
     end
     return fit
@@ -217,10 +218,8 @@ function lsstep(ls::Newton, x::AbstractVector)
     invd2Q = inv!(lud2Q)
     # Newton update rule
     Δx = -invd2Q * dQ
-    # Normal matrix
-    C = (nobs/2) * d2Q
-    # Squared Mahalanobis distance
-    M = dot(Δx, C, Δx) / npar
+    # Squared Mahalanobis distance: C * Δx = -(nobs / 2) * dQ.
+    M = -(nobs / 2) * dot(Δx, dQ) / npar
     return Δx, M > 0
 end
 
@@ -326,8 +325,8 @@ function lsstep(ls::DifferentialCorrections, x::AbstractVector)
     invCx = inv!(luCx)
     # Differential corrections update rule
     Δx = -invCx * Dx
-    # Squared Mahalanobis distance
-    M = dot(Δx, Cx, Δx) / npar
+    # Squared Mahalanobis distance: C * Δx = -Dx.
+    M = -dot(Δx, Dx) / npar
     return Δx, M > 0
 end
 
