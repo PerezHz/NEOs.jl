@@ -618,8 +618,9 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         Threads.threadpoolsize() == 1 && @warn "Running with a single thread; " *
             "both close approaches computations use serial code"
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
-        @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
-            NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
+        buffer = NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
+        @test NEOs.timespan(buffer) == (epoch(IM.orbit), epoch(IM.orbit) + nyears * yr)
+        @test closeapproaches(IM, VA, nyears, params; ctol, buffer) == CAs
         # Nested Taylor1 propagations are not supported
         VAN = VirtualAsteroid(epoch(VA), sigma(VA), VA.domain, t1.(initialcondition(VA)))
         @test_throws AssertionError closeapproaches(IM, VAN, nyears, params; ctol)
@@ -863,8 +864,9 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         Threads.threadpoolsize() == 1 && @warn "Running with a single thread; " *
             "both close approaches computations use serial code"
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
-        @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
-            NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
+        buffer = NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
+        @test NEOs.timespan(buffer) == (epoch(IM.orbit), epoch(IM.orbit) + nyears * yr)
+        @test closeapproaches(IM, VA, nyears, params; ctol, buffer) == CAs
         @test length(CAs) == 1
         CA = CAs[1]
 
