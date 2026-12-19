@@ -36,7 +36,7 @@ mre(x, y, z) = maximum(@. abs(x - y) / z)
 mahalanobis(x::AbstractVector, μ::AbstractVector, Σ::AbstractMatrix) =
         sqrt((x - μ)' * inv(Diagonal(Σ)) * (x - μ))
 
-function jpl_compatibility_tests(spkid, orbit, params, bounds)
+function jpl_compatibility_tests(spkid, orbit, params, bounds; propagation_bound = bounds[3])
     @testset "Compatibility with JPL" begin
         # Reference epoch
         t0 = epoch(orbit)
@@ -76,7 +76,7 @@ function jpl_compatibility_tests(spkid, orbit, params, bounds)
         @test mre(q1, keplerian2cartesian(kep0, mjd0; μ = μ_S), σ0) < bounds[3]
         @test mre(q1, equinoctial2cartesian(eqn0; μ = μ_S), σ0) < bounds[3]
         @test mre(q2, attributable2cartesian(attr0), σ0) < bounds[3]
-        @test mre(kep(mjd0 + yr), eqn(mjd0 + yr), σ0) < bounds[3]
+        @test mre(kep(mjd0 + yr), eqn(mjd0 + yr), σ0) < propagation_bound
         @test mre(cartesian2keplerian(q1, mjd0; μ = μ_S), kep0, σkep0) < bounds[4]
         @test mre(cartesian2equinoctial(q1; μ = μ_S), eqn0, σeqn0) < bounds[4]
         @test mre(cartesian2attributable(q2), attr0, σattr0) < bounds[4]
@@ -670,6 +670,42 @@ end
         @test fit.Γ ≈ Diagonal([0.25, 1.0])
         NEOs.update!(ls, vcat(res, res), x0, cache.idxs)
         @test fit.Γ ≈ Diagonal([0.25, 1.0])
+    end
+
+    @testset "Choice of least squares fit" begin
+        # Newton gives the same (a = 0) or a smaller (a = 10) mean square
+        # residual, but only differential corrections give a valid covariance.
+        for a in (0, 10)
+            res = [R(0.01 + x + a * x^2, 1 - 2y^2, W, 0.0, 0.0),
+                   R(y, one(x), W, 0.0, 0.0)]
+            fit = tryls(res, x0)
+            @test fit.routine == DifferentialCorrections{Float64}
+            @test isposdef(fit.Γ)
+            methods = (DifferentialCorrections(res, x0), Newton(res, x0))
+            @test tryls(res, x0, LeastSquaresCache(x0), methods; penalty = nothing) == fit
+        end
+
+        # Keep the best correction if none has a positive definite covariance.
+        res = [R(0.01 + x, 1 - 2y^2, W, 0.0, 0.0)]
+        fit = tryls(res, x0)
+        @test fit.success && fit.routine == Newton{Float64}
+        @test !isposdef(fit.Γ)
+
+        # Positive variances alone do not imply a valid covariance matrix.
+        @test !NEOs.isposdefcov([1.0 2.0; 2.0 1.0])
+        @test !NEOs.isposdefcov([1.0 0.0; 0.0 Inf])
+        @test !NEOs.isposdefcov([1.0 0.5; 0.1 1.0])
+        @test NEOs.isposdefcov([1.0 0.5; nextfloat(0.5) 1.0])
+
+        # Near singularity the variance of x - y depends on both triangles
+        # and must be the same for the transpose.
+        for (a, b, valid) in ((0.999999999, 1.000000003, false),
+                              (0.999999997, 1.000000001, true))
+            Γ = [1.0 a; b 1.0]
+            @test (only(project([x - y], x0, Γ)) > 0) == valid
+            @test NEOs.isposdefcov(Γ) == valid
+            @test NEOs.isposdefcov(copy(Γ')) == valid
+        end
     end
 end
 
@@ -1485,8 +1521,9 @@ end
         @test issorted(orbit1.Qs, rev = true)
         @test orbit1.Qs[end] == nrms(orbit1)
         # Compatibility with JPL
+        # Allow for roundoff after one year of two-body propagation.
         jpl_compatibility_tests(50430314, orbit1, params, (2.0E+01, 7.6E-01, 4.1E-07,
-            1.8E-8, 1.4E-09))
+            1.8E-8, 1.4E-09); propagation_bound = 5.0E-07)
         # Absolute magnitude
         H, dH = absolutemagnitude(orbit1, params)
         @test H - dH ≤ 30.4 ≤ H + dH

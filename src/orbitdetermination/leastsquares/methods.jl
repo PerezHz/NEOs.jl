@@ -565,24 +565,30 @@ function _lsmethods(
 end
 
 # Base case: we ran out of methods
-_tryls(fit, res, x0, cache, methods::Tuple{}; kwargs...) = fit
+_tryls(best, res, x0, cache, methods::Tuple{}; kwargs...) = best.fit
 
 # Recursive step
-function _tryls(fit, res, x0, cache, methods::Tuple; penalty, kwargs...)
+function _tryls(best, res, x0, cache, methods::Tuple; penalty, kwargs...)
     method = first(methods)
     update!(method, res, x0, cache.idxs; penalty)
-    newfit = leastsquares!(method, cache; kwargs...)
-    if issuccess(newfit) && 0 < targetfunction(method, newfit) < targetfunction(method, fit)
-        fit = newfit
+    fit = leastsquares!(method, cache; kwargs...)
+    Q = targetfunction(method, fit)
+    if 0 < Q < Inf
+        # Prefer a valid covariance, then the smaller target function.
+        rank = (!isposdefcov(fit.Γ), Q)
+        if rank < best.rank
+            best = (; fit, rank)
+        end
     end
-    return _tryls(fit, res, x0, cache, Base.tail(methods); penalty, kwargs...)
+    return _tryls(best, res, x0, cache, Base.tail(methods); penalty, kwargs...)
 end
 
 # Main entry point
 function tryls(res::AbstractResidualSet, x0::AbstractVector,
                cache::LeastSquaresCache, methods::Tuple; kwargs...)
     fit = zero(LeastSquaresFit{eltype(x0)})
-    return _tryls(fit, res, x0, cache, methods; kwargs...)
+    best = (; fit, rank = (true, eltype(x0)(Inf)))
+    return _tryls(best, res, x0, cache, methods; kwargs...)
 end
 
 """
@@ -592,6 +598,10 @@ Try the least squares minimization of the normalized mean square of a
 set of O-C residuals `res`, starting from initial guess `x0`. If `idxs`
 (default: `eachindex(x0)`) is given, perform the minimization over a
 subset of the parameters.
+
+Prefer the fit with the smallest target function among those with a finite,
+positive definite covariance matrix. If none has such a covariance, keep the
+best successful fit for further refinement.
 
 See also [`LeastSquaresCache`](@ref), [`AbstractLeastSquaresMethod`](@ref),
 [`_lsmethods`](@ref) and [`leastsquares!`](@ref).
