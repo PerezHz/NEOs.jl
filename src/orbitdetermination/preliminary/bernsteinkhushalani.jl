@@ -134,3 +134,135 @@ function bklinear(od::OpticalODProblem{D, T}, params::Parameters{T}) where {D, T
     abg = T[x[1], x[2], γ, x[3], x[4], 0]
     return (; frame, abg, slope)
 end
+
+"""
+    BKOrbit
+
+Preliminary orbit of Bernstein and Khushalani (2000). In addition to the
+Cartesian state and covariance, keep the fitted parameters `abg` in `frame`
+and their covariance `Γ`. The `regime` is `:full`, `:acceleration` (assumed
+radial velocity) or `:slope` (also constrained transverse energy).
+"""
+struct BKOrbit{D, T, O <: AbstractOpticalVector{T}} <: AbstractPreliminaryOrbit{D, T, T}
+    dynamics::D
+    variables::Vector{Int}
+    marsden::MarsdenModel{T}
+    optical::O
+    tracklets::TrackletVector{T}
+    bwd::DensePropagation2{T, T}
+    fwd::DensePropagation2{T, T}
+    ores::Vector{OpticalResidual{T, T}}
+    covariance::Matrix{T}
+    frame::BKFrame{T}
+    abg::Vector{T}
+    Γ::Matrix{T}
+    regime::Symbol
+end
+
+show(io::IO, x::BKOrbit) = print(io, "Bernstein-Khushalani preliminary orbit with ",
+    nobs(x), " observations (", x.regime, ")")
+iszero(::BKOrbit) = false
+
+"""
+    bkmethod(od, params; maxiter = 15)
+
+Fit a preliminary orbit to distant optical observations using the method of
+Bernstein and Khushalani (2000). Start with [`bklinear`](@ref) and compute
+the residuals and their derivatives by jet transport. Return a [`BKOrbit`](@ref)
+or `nothing` if the fit fails. Only gravitational models are supported.
+
+If the data do not determine the radial velocity, set it to zero and
+estimate its variance assuming a bound orbit. If the transverse motion
+is also poorly determined, include the energy constraint of Eq. (21).
+The corresponding uncertainties depend on these assumptions.
+
+!!! warning
+    This function may change the (global) `TaylorSeries` variables.
+
+!!! reference
+    See https://doi.org/10.1086/316868, sections 2.4 and 2.5.
+"""
+function bkmethod(od::OpticalODProblem, params::Parameters; maxiter::Int = 15)
+    dof(od) == 6 || return nothing
+    seed = bklinear(od, params)
+    isnothing(seed) && return nothing
+    return bkmethod(od, params, seed, maxiter)
+end
+
+function bkmethod(od::OpticalODProblem{D, T}, params::Parameters{T}, seed,
+                  maxiter::Int) where {D, T}
+    @unpack frame, abg = seed
+    set_od_order(T, 1)
+    variables = collect(1:6)
+    # Scale the first-order terms to stay below the distance of the object.
+    scale = abg[3] / max(one(T), numberofdays(od.optical))
+    dx = [scale * TaylorN(T, i, order = 1) for i in variables]
+    jd0 = frame.t0 + JD_J2000
+    # Allow for the light travel time before the first observation.
+    offset = max(params.bwdoffset, 2 / (abg[3] * c_au_per_day))
+    p = Parameters(params; bwdoffset = offset, coeffstol = max(params.coeffstol, 2 / abg[3]))
+    firsttime(sseph) <= dtutc2days(first(od.optical)) - offset || return nothing
+    dtutc2days(last(od.optical)) + p.fwdoffset <= lasttime(sseph) || return nothing
+    buffer = PropresBuffer(od, bk2bary(frame, abg .+ dx), jd0, p)
+    pair = count(!, outliers(od)) == 2
+    for regime in (:full, :acceleration, :slope)
+        n = regime == :full ? 6 : 5
+        pair && regime != :slope && continue
+        # A failed propagation empties res. Restart each constrained fit
+        # at the linear solution, with the original outlier flags.
+        res = init_optical_residuals(TaylorN{T}, od)
+        x = copy(abg)
+        for _ in 1:maxiter
+            x[3] > 0 && all(isfinite, x) || break
+            a = x .+ dx
+            q = bk2bary(frame, a)
+            propres!(res, od, q, jd0, p; buffer)
+            isempty(res) && break
+            V = normalized_residuals(res)
+            if regime == :slope
+                # Eq. (21) adds one term to chi-square, not to its mean.
+                fb = (a[4]^2 + a[5]^2) / (μ_S * a[3]^3) - 1
+                push!(V, fb / sqrt(T(3)))
+            end
+            # Solve directly with the whitened design matrix. Forming the
+            # normal matrix squares the condition number on short arcs.
+            J = TS.jacobian(V)[:, 1:n]
+            all(isfinite, J) && size(J, 1) >= n || break
+            F = qr(J)
+            rank(F.R) == n || break
+            Δ = F \ cte.(V)
+            all(isfinite, Δ) || break
+            # Stop when the correction changes the predicted observations
+            # by less than 0.0001 times their uncertainties in quadrature.
+            if norm(J * Δ) > 1E-4
+                x[1:n] .-= scale .* Δ
+                continue
+            end
+            R = inv(UpperTriangular(F.R))
+            Γ = zeros(T, 6, 6)
+            Γ[1:n, 1:n] = scale^2 .* (R * R')
+            # From E < 0 in Eq. (14): the squared escape speed is 2GM/r.
+            r = norm(cte.(q[1:3]))
+            bind = (2μ_S * x[3]^2 / r - x[4]^2 - x[5]^2) / 3
+            bind > 0 || break
+            if regime == :full
+                Γ[6, 6] < bind || break
+            else
+                # Compare the transverse uncertainties with the velocity
+                # scale of a circular orbit (Sect. 2.5.2).
+                if regime == :acceleration && max(Γ[4, 4], Γ[5, 5]) > μ_S * x[3]^3 / 3
+                    break
+                end
+                Γ[6, 6] = bind
+            end
+            # Convert the covariance in physical BK units to Cartesian units.
+            C = project(q, zeros(T, 6), Γ) ./ scale^2
+            isposdefcov(C) || break
+            bwd, fwd, ores = propres(od, cte.(q), jd0, p)
+            isempty(ores) && return nothing
+            return BKOrbit(od.dynamics, variables, MarsdenModel(p, variables),
+                od.optical, od.tracklets, bwd, fwd, ores, C, frame, x, Γ, regime)
+        end
+    end
+    return nothing
+end

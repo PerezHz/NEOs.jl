@@ -193,11 +193,10 @@ end
 function anglediff(x::Number, y::Number)
     # Signed difference
     Δ = x - y
-    # Absolute difference
-    Δ_abs = abs(Δ)
-    # Reflection
-    if Δ_abs > 648_000 # Half circle in arcsec
-        return -sign(cte(Δ)) * (1_296_000 - Δ_abs)
+    # Only the nominal angle determines the wrap. Taking abs of a
+    # Taylor polynomial is undefined at an exact match.
+    if abs(cte(Δ)) > 648_000 # Half circle in arcsec
+        return Δ - sign(cte(Δ)) * 1_296_000
     else
         return Δ
     end
