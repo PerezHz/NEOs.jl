@@ -696,6 +696,16 @@ end
         @test !NEOs.isposdefcov([1.0 0.0; 0.0 Inf])
         @test !NEOs.isposdefcov([1.0 0.5; 0.1 1.0])
         @test NEOs.isposdefcov([1.0 0.5; nextfloat(0.5) 1.0])
+
+        # Near singularity the variance of x - y depends on both triangles
+        # and must be the same for the transpose.
+        for (a, b, valid) in ((0.999999999, 1.000000003, false),
+                              (0.999999997, 1.000000001, true))
+            Γ = [1.0 a; b 1.0]
+            @test (only(project([x - y], x0, Γ)) > 0) == valid
+            @test NEOs.isposdefcov(Γ) == valid
+            @test NEOs.isposdefcov(copy(Γ')) == valid
+        end
     end
 end
 
