@@ -618,8 +618,10 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         Threads.threadpoolsize() == 1 && @warn "Running with a single thread; " *
             "both close approaches computations use serial code"
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
-        @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
-            NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
+        buffer = NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
+        @test NEOs.timespan(buffer) == (epoch(IM.orbit), epoch(IM.orbit) + nyears * yr)
+        @test closeapproaches(IM, VA, nyears, params; ctol, buffer) == CAs
+        @test_throws ArgumentError closeapproaches(IM, VA, 2nyears, params; ctol, buffer)
         # Nested Taylor1 propagations are not supported
         VAN = VirtualAsteroid(epoch(VA), sigma(VA), VA.domain, t1.(initialcondition(VA)))
         @test_throws AssertionError closeapproaches(IM, VAN, nyears, params; ctol)
@@ -728,6 +730,21 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test closeapproaches(RTr3) == closeapproaches(RT2)
         @test any(H -> H.status == :unresolved, holes(RTr3))
         @test all(H -> iszero(H.nprobes), holes(RTr3))
+        # The time windows are capped at the final time of a given buffer
+        CAbuffer = NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
+        tf = last(NEOs.timespan(CAbuffer))
+        RTr4 = only(refinereturns(IM, lov, RTs2, params; maxprobes = 2,
+                                  maxprobes_total = 3, buffer = CAbuffer))
+        @test all(c -> nominaltime(c) ≤ tf, closeapproaches(RTr4))
+        @test_throws ArgumentError refinereturns(IM, lov, RTs2, params;
+                                                 tmax = tf + 1, buffer = CAbuffer)
+        # Holes beyond the search horizon are unresolved and not probed
+        tmax = minimum(nominaltime, closeapproaches(RT2)) - 1
+        RTr5 = only(refinereturns(IM, lov, RTs2, params; tmax))
+        @test closeapproaches(RTr5) == closeapproaches(RT2)
+        @test any(H -> H.status == :unresolved, holes(RTr5))
+        @test all(H -> H.status in (:negligible, :unresolved) && iszero(H.nprobes),
+                  holes(RTr5))
 
         @test semiwidth(VI1) == semiwidth(VI2) > 0
         @test stretching(VI1) == stretching(VI2) > 0
@@ -863,8 +880,10 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         Threads.threadpoolsize() == 1 && @warn "Running with a single thread; " *
             "both close approaches computations use serial code"
         @test closeapproaches(IM, VA, nyears, Parameters(params; threads = false); ctol) == CAs
-        @test closeapproaches(IM, VA, nyears, params; ctol, buffer =
-            NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)) == CAs
+        buffer = NEOs.CloseApproachesBuffer(IM, initialcondition(VA), nyears, params)
+        @test NEOs.timespan(buffer) == (epoch(IM.orbit), epoch(IM.orbit) + nyears * yr)
+        @test closeapproaches(IM, VA, nyears, params; ctol, buffer) == CAs
+        @test_throws ArgumentError closeapproaches(IM, VA, 2nyears, params; ctol, buffer)
         @test length(CAs) == 1
         CA = CAs[1]
 

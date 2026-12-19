@@ -196,13 +196,18 @@ Pre-allocated memory for [`closeapproaches`](@ref).
 
 # Fields
 
+- `tlim::NTuple{2, T}`: initial and final times of the propagation [days since J2000 TDB].
 - `prop::PropagationBuffer{T, U, T, P}`: propagation buffer.
 - `root::RootFindingBuffer{T, U}`: root-finding buffer.
 """
 struct CloseApproachesBuffer{T <: Real, U <: Number, P <: Val} <: AbstractBuffer
+    tlim::NTuple{2, T}
     prop::PropagationBuffer{T, U, T, P}
     root::RootFindingBuffer{T, U}
 end
+
+# Initial and final times [days since J2000 TDB] supported by a close approaches buffer
+timespan(x::CloseApproachesBuffer) = x.tlim
 
 """
     CloseApproachesBuffer(IM, q0, nyears, params)
@@ -254,7 +259,7 @@ function CloseApproachesBuffer(
     root = RootFindingBuffer{T, U}(jd0, rv, teph,  g_dg_val, g_dg, g_constant,
         f_tupl, g_tupl, f_tupl_old, g_tupl_old)
     # Close approaches buffer
-    return CloseApproachesBuffer{T, U, typeof(prop.cache.parse_eqs)}(prop, root)
+    return CloseApproachesBuffer{T, U, typeof(prop.cache.parse_eqs)}(tlim, prop, root)
 end
 
 """
