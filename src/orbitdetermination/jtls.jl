@@ -290,7 +290,9 @@ function updateorbit(orbit::AbstractOrbit{D, T, TaylorN{T}}, lsmethods::Tuple,
         @. fit.x = (q1 - cte(q0)) / scalingfactor(q0)
         for method in lsmethods
             if typeof(method) == fit.routine
-                fit.Γ .= inv(normalmatrix(method, fit.x))
+                # The new normal matrix is in the jet transport variables.
+                C = normalmatrix(method, fit.x)
+                fit.Γ .= project(q0[variables(orbit)], fit.x, inv(C))
             end
         end
     end
@@ -501,12 +503,14 @@ end
 
 Fit an orbit to an orbit determination problem `od` by successively
 scaling the weights of the observations in `od` with large residuals
-with respect to a preliminary `orbit`. For a list of parameters, see
-the `Least Squares` section of [`Parameters`](@ref).
+with respect to a preliminary `orbit`. The final fit uses the original
+weights. For a list of parameters, see the `Least Squares` section of
+[`Parameters`](@ref).
 
 # Keyword arguments
 
-- `maxiter::Int`: maximum number of iterations (default: `10`).
+- `maxiter::Int`: maximum number of iterations with scaled weights before
+    the final fit (default: `10`).
 """
 function linkage(
         od::OpticalODProblem{D, T, O}, porbit::AbstractOrbit, params::Parameters{T};
@@ -517,8 +521,7 @@ function linkage(
     @unpack tracklets = od
     # Pre-allocate orbit
     orbit = zero(OpticalLeastSquaresOrbit{D, T, T, O})
-    # Original covariance matrices
-    Γs = copy(covariances(od.weights))
+    maxiter <= 0 && return orbit
     # Initialize buffer and set of residuals
     Ndof = dof(od)
     jd0 = epoch(porbit) + PE.J2000
@@ -529,7 +532,6 @@ function linkage(
     if isempty(res)
         verbose && @warn("Linkage did not converge within the given parameters \
             or could not fit all the astrometry")
-        covariances(od.weights) .= Γs
         return orbit
     end
     # Select first scaling factor
@@ -547,51 +549,49 @@ function linkage(
     end
     k = k == kmax ? 0 : k - 1
     idxs = opticalindices(view(tracklets, mask))
-    # Main cycle
-    for i in 1:maxiter
-        # Scale down weights (i.e. scale up covariance matrices)
-        # Note: the weight matrices of the residuals are assembled from these
-        # covariance matrices every time the residuals are computed
-        for j in idxs
-            covariances(od.weights)[j] = Γs[j] * exp10(T(2k))
-        end
-        # Jet transport least squares
-        if i == 1
-            orbit = jtls(od, porbit, params)
-        else
-            orbit = jtls(od, orbit, params)
-        end
-        # Break conditions
-        if iszero(k) || nrms(orbit) > 10
-            if nrms(orbit) < 10 && nobs(orbit) == nobs(od)
-                verbose && println(
-                    "* Linkage converged in $i iterations to: \n\n",
-                    summary(orbit)
-                )
-            else
-                verbose && @warn("Linkage did not converge within the \
-                    given parameters or could not fit all the astrometry")
+    # Use the fits with scaled weights only as preliminary orbits.
+    Γs = copy(covariances(od))
+    i = 0
+    try
+        while k > 0 && i < maxiter
+            i += 1
+            for j in idxs
+                covariances(od)[j] = Γs[j] * exp10(T(2k))
             end
-            break
+            porbit = jtls(od, porbit, params)
+            if !(nrms(porbit) <= 10)
+                verbose && @warn("Linkage did not converge within the given parameters \
+                    or could not fit all the astrometry")
+                return orbit
+            end
+            i == maxiter && break
+            # Scale up weights
+            jd0 = epoch(porbit) + PE.J2000
+            q00 = initialcondition(porbit, jd0, Ndof, params)
+            propres!(res, od, q00, jd0, params; buffer)
+            if isempty(res)
+                verbose && @warn("Linkage did not converge within the given parameters \
+                    or could not fit all the astrometry")
+                return orbit
+            end
+            for (j, trk) in enumerate(tracklets)
+                x = maximum(log10chi, view(res, opticalindices(trk)))
+                mags[j] = ceil(Int, clamp(x, kmin, kmax))
+            end
+            k += min(-1, minimum(view(mags, mask)))
         end
-        # Scale up weights
-        jd0 = epoch(orbit) + PE.J2000
-        q00 = initialcondition(orbit, jd0, Ndof, params)
-        propres!(res, od, q00, jd0, params; buffer)
-        if isempty(res)
-            verbose && @warn("Linkage did not converge within the given parameters \
-                or could not fit all the astrometry")
-            break
-        end
-        for (i, trk) in enumerate(tracklets)
-            x = maximum(log10chi, view(res, opticalindices(trk)))
-            mags[i] = ceil(Int, clamp(x, kmin, kmax))
-        end
-        k += min(-1, minimum(view(mags, mask)))
-        k = max(0, k)
+    finally
+        covariances(od) .= Γs
     end
-    # Return covariance matrices to original
-    covariances(od.weights) .= Γs
+
+    # Restoring the weights in od does not change the residuals of a previous fit.
+    orbit = jtls(od, porbit, params)
+    if nrms(orbit) < 10 && nobs(orbit) == nobs(od)
+        verbose && println("* Linkage converged in $(i + 1) iterations to: \n\n", summary(orbit))
+    else
+        verbose && @warn("Linkage did not converge within the given parameters \
+            or could not fit all the astrometry")
+    end
 
     return orbit
 end
