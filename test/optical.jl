@@ -262,57 +262,45 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         # OpticalRWO equality
         @test apophis == apophis
 
-        # Fetch OpticalRWO
-        optical1 = fetch_optical_rwo("433", NEOCC)
+        # The NEODyS sample includes a repeated observation and is not sorted.
+        optical1 = read_optical_rwo(joinpath(TEST_DATA, "433.rwo"))
         filter!(isvalidEros, optical1)
-        @test isa(optical1, Vector{OpticalRWO{Float64}})
-        @test issorted(optical1)
-        @test allunique(optical1)
-
-        optical2 = fetch_optical_rwo("433", NEODyS2)
-        filter!(isvalidEros, optical2)
-        @test isa(optical2, Vector{OpticalRWO{Float64}})
-        @test issorted(optical2)
-        @test allunique(optical2)
+        optical2 = read_optical_rwo(joinpath(TEST_DATA, "433_neodys.rwo"))
+        @test length(optical2) == 3
+        @test optical2 == filter(o -> Date(date(o)) == Date(2004, 6, 16), optical1)
 
         # Read/write OpticalRWO file
-        filename = joinpath(TEST_DATA, "433.rwo")
-        optical3 = read_optical_rwo(filename)
-        filter!(isvalidEros, optical3)
-        @test isa(optical3, Vector{OpticalRWO{Float64}})
-        @test issorted(optical3)
-        @test allunique(optical3)
-
         filename = joinpath(TEST_DATA, "433_.rwo")
-        write_optical_rwo(optical3, filename)
-        optical4 = read_optical_rwo(filename)
+        write_optical_rwo(optical1, filename)
+        optical3 = read_optical_rwo(filename)
         rm(filename)
-        @test isa(optical4, Vector{OpticalRWO{Float64}})
-        @test issorted(optical4)
-        @test allunique(optical4)
+        @test optical1 == optical3
 
-        @test optical1 == #= optical2 == =# optical3 == optical4
+        for obs in (optical1, optical2, optical3)
+            @test isa(obs, Vector{OpticalRWO{Float64}})
+            @test issorted(obs)
+            @test allunique(obs)
 
-        # DataFrames
-        df1 = DataFrame(optical1)
-        df2 = DataFrame(optical2)
-        df3 = DataFrame(optical3)
-        df4 = DataFrame(optical4)
+            df = DataFrame(obs)
+            @test nrow(df) == length(obs)
+            @test all(names(df) .== String.(fieldnames(OpticalRWO{Float64})))
+            @test all(eltype.(eachcol(df)) .== fieldtypes(OpticalRWO{Float64}))
+        end
 
-        @test nrow(df1) == length(optical1)
-        @test nrow(df2) == length(optical2)
-        @test nrow(df3) == length(optical3)
-        @test nrow(df4) == length(optical4)
-
-        @test all(names(df1) .== String.(fieldnames(OpticalRWO{Float64})))
-        @test all(names(df2) .== String.(fieldnames(OpticalRWO{Float64})))
-        @test all(names(df3) .== String.(fieldnames(OpticalRWO{Float64})))
-        @test all(names(df4) .== String.(fieldnames(OpticalRWO{Float64})))
-
-        @test all(eltype.(eachcol(df1)) .== fieldtypes(OpticalRWO{Float64}))
-        @test all(eltype.(eachcol(df2)) .== fieldtypes(OpticalRWO{Float64}))
-        @test all(eltype.(eachcol(df3)) .== fieldtypes(OpticalRWO{Float64}))
-        @test all(eltype.(eachcol(df4)) .== fieldtypes(OpticalRWO{Float64}))
+        # Test the live services only when requested.
+        if get(ENV, "NEOS_TEST_LIVE_RWO", "false") == "true"
+            for source in (NEOCC, NEODyS2)
+                obs = fetch_optical_rwo("433", source)
+                filter!(isvalidEros, obs)
+                @test isa(obs, Vector{OpticalRWO{Float64}})
+                @test !isempty(obs)
+                @test issorted(obs)
+                @test allunique(obs)
+                if source == NEOCC
+                    @test obs == optical1
+                end
+            end
+        end
 
         # Query
         optical5 = optical1 |> @filter(year(date(_)) > 2011 &&

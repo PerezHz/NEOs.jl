@@ -150,54 +150,39 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         # RadarRWO equality
         @test apophis == apophis
 
-        # Fetch RadarRWO
-        radar1 = fetch_radar_rwo("433", NEOCC)
-        @test isa(radar1, Vector{RadarRWO{Float64}})
-        @test issorted(radar1)
-        @test allunique(radar1)
-
-        radar2 = fetch_radar_rwo("433", NEODyS2)
-        @test isa(radar2, Vector{RadarRWO{Float64}})
-        @test issorted(radar2)
-        @test allunique(radar2)
+        # Compare the same radar observations in the two RWO formats.
+        radar1 = read_radar_rwo(joinpath(TEST_DATA, "433.rwo"))
+        radar2 = read_radar_rwo(joinpath(TEST_DATA, "433_neodys.rwo"))
+        @test length(radar2) == 6
 
         # Read/write RadarRWO file
-        filename = joinpath(pkgdir(NEOs), "test", "data", "433.rwo")
+        filename = joinpath(TEST_DATA, "433_.rwo")
+        write_radar_rwo(radar1, filename)
         radar3 = read_radar_rwo(filename)
-        @test isa(radar3, Vector{RadarRWO{Float64}})
-        @test issorted(radar3)
-        @test allunique(radar3)
-
-        filename = joinpath(pkgdir(NEOs), "test", "data", "433_.rwo")
-        write_radar_rwo(radar3, filename)
-        radar4 = read_radar_rwo(filename)
         rm(filename)
-        @test isa(radar4, Vector{RadarRWO{Float64}})
-        @test issorted(radar4)
-        @test allunique(radar4)
+        @test radar1 == radar2 == radar3
 
-        @test radar1 == radar2 == radar3 == radar4
+        for obs in (radar1, radar2, radar3)
+            @test isa(obs, Vector{RadarRWO{Float64}})
+            @test issorted(obs)
+            @test allunique(obs)
 
-        # DataFrames
-        df1 = DataFrame(radar1)
-        df2 = DataFrame(radar2)
-        df3 = DataFrame(radar3)
-        df4 = DataFrame(radar4)
+            df = DataFrame(obs)
+            @test nrow(df) == length(obs)
+            @test all(names(df) .== String.(fieldnames(RadarRWO{Float64})))
+            @test all(eltype.(eachcol(df)) .== fieldtypes(RadarRWO{Float64}))
+        end
 
-        @test nrow(df1) == length(radar1)
-        @test nrow(df2) == length(radar2)
-        @test nrow(df3) == length(radar3)
-        @test nrow(df4) == length(radar4)
-
-        @test all(names(df1) .== String.(fieldnames(RadarRWO{Float64})))
-        @test all(names(df2) .== String.(fieldnames(RadarRWO{Float64})))
-        @test all(names(df3) .== String.(fieldnames(RadarRWO{Float64})))
-        @test all(names(df4) .== String.(fieldnames(RadarRWO{Float64})))
-
-        @test all(eltype.(eachcol(df1)) .== fieldtypes(RadarRWO{Float64}))
-        @test all(eltype.(eachcol(df2)) .== fieldtypes(RadarRWO{Float64}))
-        @test all(eltype.(eachcol(df3)) .== fieldtypes(RadarRWO{Float64}))
-        @test all(eltype.(eachcol(df4)) .== fieldtypes(RadarRWO{Float64}))
+        # Test the live services only when requested.
+        if get(ENV, "NEOS_TEST_LIVE_RWO", "false") == "true"
+            for source in (NEOCC, NEODyS2)
+                obs = fetch_radar_rwo("433", source)
+                @test isa(obs, Vector{RadarRWO{Float64}})
+                @test issorted(obs)
+                @test allunique(obs)
+                @test obs == radar1
+            end
+        end
 
         # Query
         radar5 = radar1 |> @filter(isdelay(_) && year(date(_)) < 2019) |> DataFrame
