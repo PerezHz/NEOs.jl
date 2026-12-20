@@ -811,6 +811,63 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
 
     using NEOs: getid, update!
 
+    @testset "Satellite observing intervals" begin
+        # The first two C51 observations are seconds apart. Keep the three
+        # ground-based observations together, regardless of satellite_gap.
+        obs = read_optical_mpc80(joinpath(TEST_DATA, "2020NB1.txt"))[1:10]
+        trks = reduce_tracklets(obs)
+        @test opticalindices.(trks) == [[1,2], [3], [4], [5], [6], [7], [8,9,10]]
+        @test nobs.(reduce_tracklets(obs; satellite_gap = Minute(0))) == [1,1,1,1,1,1,1,3]
+        @test timeofday(trks[1]).start == date(obs[1])
+        @test timeofday(trks[1]).stop == date(obs[2])
+        @test timeofday(obs[1]).stop == date(obs[1])
+        i = findfirst(x -> date(x) == date(trks[1]), obs[1:2])
+        @test observatory(trks[1]).coords == observatory(obs[i]).coords
+        @test_throws ArgumentError reduce_tracklets(obs; satellite_gap = Minute(-1))
+
+        # Five observations from C51 span midnight, with another satellite
+        # in between. The last C51 observation follows a gap of over 30 min.
+        visits = [("02.980000", "C51"), ("02.990000", "C51"), ("02.995000", "289"),
+                  ("03.000000", "C51"), ("03.010000", "C51"), ("03.020000", "C51"),
+                  ("03.041000", "C51")]
+        text = join(replace(first(obs).source, "02.036730" => day, "C51" => code)
+                    for (day, code) in visits)
+        sat = NEOs.parse_optical_mpc80(text)
+        idxs = [1,2,4,5,6]
+        @test opticalindices.(reduce_tracklets(sat)) == [[3], idxs, [7]]
+        @test NEOs.rexveres17(sat) == [i in idxs ? sqrt(5/4) : 1.0 for i in eachindex(sat)]
+        for W in (Veres17, SourceWeights)
+            od = ODProblem(newtonian!, sat[1:4]; weights = W, debias = ZeroDebiasing,
+                           satellite_gap = Minute(10))
+            update!(od, sat)
+            @test all(isone, nobs.(od.tracklets))
+            @test covariances(od) == covariances(W(sat; satellite_gap = Minute(10)))
+            @test all(==(radeccovariance(1.0, 1.0)), covariances(od)[idxs])
+            @test all(≈(radeccovariance(sqrt(5/4), sqrt(5/4))), covariances(W(sat))[idxs])
+        end
+
+        # An exact 30-minute gap counts. Reported tracklet IDs take precedence
+        # over the gap, but do not affect the relaxation of reported errors.
+        records = map(1:6) do i
+            t = DateTime(2024, 1, 1) + Minute(30i)
+            i == 6 && (t += Second(1))
+            id = i in (5, 6) ? "<trkID>test</trkID>" : ""
+            """
+            <optical>
+                <stn>C51</stn><mode>CCD</mode><sys>ICRF_KM</sys>$id
+                <obsTime>$(t)Z</obsTime><ra>60.00$(i)</ra><dec>15</dec>
+                <rmsRA>0.1</rmsRA><rmsDec>0.3</rmsDec><rmsCorr>-0.4</rmsCorr>
+            </optical>
+            """
+        end
+        ades = NEOs.parse_optical_ades("<ades version=\"2022\">$(join(records))</ades>")
+        @test opticalindices.(reduce_tracklets(ades)) == [[1,2,3,4], [5,6]]
+        @test nobs.(reduce_tracklets(ades; satellite_gap = Minute(0))) == [1,1,1,1,2]
+        Γ = radeccovariance(0.1, 0.3, -0.4)
+        @test covariances(SourceWeights(ades)) ≈ [i <= 5 ? Γ * (5/4) : Γ for i in 1:6]
+        @test all(==(Γ), covariances(SourceWeights(ades; satellite_gap = Minute(0))))
+    end
+
     @testset "AbstractWeightingScheme" begin
 
         # Weighting schemes
@@ -930,7 +987,15 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         setoutlier!(w33, eachindex(ow33), falses(length(ow33)))
         @test all(!, ow31) && all(!, ow32) && all(!, ow33)
 
-        @test Γ13 == Γ23 == Γ33
+        # Some 30-minute C57 gaps in ADES round to 30 min + 58 ms in
+        # MPC80 and RWO. Away from that boundary all three formats agree.
+        @test Γ13 == Γ23
+        @test all(i -> observatorycode(optical1[i]) == "C57", findall(Γ13 .!= Γ33))
+        for gap in (Minute(0), Minute(31))
+            @test covariances(Veres17(optical1; satellite_gap = gap)) ==
+                  covariances(Veres17(optical2; satellite_gap = gap)) ==
+                  covariances(Veres17(optical3; satellite_gap = gap))
+        end
 
         update!(w11, optical1[1:1])
         update!(w12, optical1[1:1])

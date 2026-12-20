@@ -22,6 +22,7 @@ An orbit determination problem.
 - `radar::R`: vector of radar astrometry.
 - `weights::WT`: optical astrometry weighting scheme.
 - `debias::DT`: optical astrometry debiasing scheme.
+- `satellite_gap::Millisecond`: maximum gap between consecutive satellite observations in a group.
 """
 mutable struct ODProblem{D, T,
                          O <: AbstractOpticalVector{T},
@@ -34,6 +35,7 @@ mutable struct ODProblem{D, T,
     radar::R
     weights::WT
     debias::DT
+    satellite_gap::Millisecond
 end
 
 # Abbreviations
@@ -52,23 +54,32 @@ astrometry `radar`.
 
 - `weights`: optical astrometry weighting scheme (default: `Veres17`).
 - `debias`: optical astrometry debiasing scheme (default: `Eggl20`).
+- `satellite_gap`: maximum gap between consecutive observations from the same
+    satellite for tracklet reduction and weight relaxation (default: `Minute(30)`).
+    Use `Minute(0)` to keep distinct observation times separate.
 
-Both keyword arguments accept either a type, which is then constructed from `optical`,
+Both `weights` and `debias` accept either a type, which is then constructed from `optical`,
 or an instance with the same number of observations as `optical` (e.g. a
 [`CustomWeights`](@ref)).
 """
 function ODProblem(
         dynamics::D, optical::O, radar::R = nothing;
         weights::Union{Type{<:AbstractWeightingScheme}, AbstractWeightingScheme} = Veres17,
-        debias::Union{Type{<:AbstractDebiasingScheme}, AbstractDebiasingScheme} = Eggl20
+        debias::Union{Type{<:AbstractDebiasingScheme}, AbstractDebiasingScheme} = Eggl20,
+        satellite_gap::Period = DEFAULT_SATELLITE_GAP
     ) where {D, T <: Real, O <: AbstractOpticalVector{T},
              R <: Union{Nothing, AbstractRadarVector{T}}}
     # Group optical astrometry in tracklets
-    tracklets = reduce_tracklets(optical)
+    tracklets = reduce_tracklets(optical; satellite_gap)
     # Error model
-    wsm, dsm = errormodel(weights, optical), errormodel(debias, optical)
+    wsm = if weights === Veres17 || weights === SourceWeights
+        weights(optical; satellite_gap)
+    else
+        errormodel(weights, optical)
+    end
+    dsm = errormodel(debias, optical)
     return ODProblem{D, T, O, R, typeof(wsm), typeof(dsm)}(dynamics, optical, tracklets,
-                                                           radar, wsm, dsm)
+                                                           radar, wsm, dsm, satellite_gap)
 end
 
 # Note: the first argument of `errormodel` is not annotated as
@@ -159,8 +170,13 @@ function update!(x::AbstractODProblem{D, T},
                  optical::AbstractOpticalVector{T}) where {D, T <: Real}
     # Update ODProblem fields
     x.optical = optical
-    x.tracklets = reduce_tracklets(optical)
-    update!(x.weights, optical)
+    satellite_gap = x isa ODProblem ? x.satellite_gap : DEFAULT_SATELLITE_GAP
+    x.tracklets = reduce_tracklets(optical; satellite_gap)
+    if x.weights isa Union{Veres17, SourceWeights}
+        update!(x.weights, optical; satellite_gap)
+    else
+        update!(x.weights, optical)
+    end
     update!(x.debias, optical)
     return nothing
 end

@@ -1916,9 +1916,9 @@ end
         @test length(optical) == nobs(od) == nobs(orbit) == 44
         @test numberofdays(optical) == numberofdays(orbit) < 3766
         @test minmaxdates(orbit) == (date(optical[1]), date(optical[end]))
-        @test length(od.tracklets) == length(orbit.tracklets) == 18
+        @test length(od.tracklets) == length(orbit.tracklets) == 17
         @test od.tracklets == orbit.tracklets
-        @test orbit.tracklets[1].indices[1] == 1
+        @test orbit.tracklets[1].indices == [1, 2]
         @test orbit.tracklets[end].indices[end] == length(optical)
         @test issorted(orbit.tracklets)
         # Backward (forward) integration

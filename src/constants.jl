@@ -164,6 +164,7 @@ const OBSERVATIONS_NEODyS2_API = "https://newton.spacedys.com/~neodys2/mpcobs/"
 
 # TimeOfDay
 
+const DEFAULT_SATELLITE_GAP = Minute(30)
 const EOPIAU = Union{EopIau1980, EopIau2000A}
 
 const IERS_EOP2000A_URL = "https://datacenter.iers.org/data/csv/finals2000A.all.csv"

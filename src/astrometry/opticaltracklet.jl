@@ -205,11 +205,35 @@ function OpticalTracklet(x::NamedTuple)
                            h, nobs, collect(indices))
 end
 
+# A satellite has no observing night. Use the same interval for tracklet
+# reduction and weight relaxation, without changing the original observations.
+function observingtimes(optical::AbstractOpticalVector, satellite_gap::Period)
+    satellite_gap >= zero(satellite_gap) ||
+        throw(ArgumentError("satellite_gap must be nonnegative"))
+    times = timeofday.(optical)
+    satellites = Dict{String, Vector{Int}}()
+    for (i, x) in pairs(optical)
+        issatellite(observatory(x)) || continue
+        push!(get!(Vector{Int}, satellites, observatorycode(x)), i)
+    end
+    for idxs in values(satellites)
+        sort!(idxs, by = i -> date(optical[i]))
+        for arc in apparitions(optical[idxs], satellite_gap)
+            t0, tf = date(first(arc.optical)), date(last(arc.optical))
+            times[view(idxs, opticalindices(arc))] .= Ref(TimeOfDay(:satellite, t0, tf, 0))
+        end
+    end
+    return times
+end
+
 """
-    reduce_tracklets(::AbstractOpticalVector)
+    reduce_tracklets(::AbstractOpticalVector; satellite_gap = Minute(30), threads = true)
 
 Return a vector of optical tracklets where each element corresponds to a
 batch of observations taken by the same observatory on the same time of day.
+For a satellite, start a new tracklet when the time between consecutive
+observations exceeds `satellite_gap`, even if the sequence crosses UTC midnight.
+Reported ADES tracklet identifiers take precedence.
 The reduction is performed via polynomial regression.
 """
 reduce_tracklets
@@ -217,17 +241,23 @@ reduce_tracklets
 for O in nameof.(subtypes(AbstractOpticalAstrometry))
     @eval begin
         function reduce_tracklets(optical::AbstractVector{$O{T}};
+                                  satellite_gap::Period = DEFAULT_SATELLITE_GAP,
                                   threads::Bool = true) where {T <: Real}
             # Construct DataFrame
             df = DataFrame(
                 date = date.(optical), ra = ra.(optical), dec = dec.(optical),
                 observatory = observatory.(optical), mag = mag.(optical),
-                timeofday = timeofday.(optical), trkid = trackletid.(optical),
+                timeofday = observingtimes(optical, satellite_gap), trkid = trackletid.(optical),
                 indices = eachindex(optical)
             )
-            # Group by ...
-            if hasfield($O, :trkid)
+            # Preserve reported tracklets. For satellites without an ADES
+            # tracklet identifier, use the observatory and observing interval.
+            if hasfield($O, :trkid) && all(!isempty, df.trkid)
                 gdf = groupby(df, [:trkid])
+            elseif hasfield($O, :trkid)
+                df.visit = [isempty(id) && issatellite(o) ? (o.code, t) : nothing
+                            for (id, o, t) in zip(df.trkid, df.observatory, df.timeofday)]
+                gdf = groupby(df, [:trkid, :visit])
             else
                 gdf = groupby(df, [:observatory, :timeofday])
             end
