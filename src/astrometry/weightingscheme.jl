@@ -109,25 +109,28 @@ covsuniform(optical::AbstractOpticalVector{T}) where {T <: Real} =
     [radeccovariance(one(T), one(T)) for _ in eachindex(optical)]
 
 """
-    SourceWeights{T} <: AbstractWeightingScheme{T}
+    SourceWeights(optical; satellite_gap = Minute(30))
 
 Use the reported ADES uncertainties and correlation (zero if omitted).
 Use [`Veres17`](@ref) for MPC80 observations and for individual ADES
 observations without a valid pair of uncertainties and correlation.
 In both cases, apply the same relaxation for more than four observations
-from the same observatory on the same night. RWO observations retain
+from the same observatory on the same night. For satellites, use the
+same `satellite_gap` as in [`Veres17`](@ref). RWO observations retain
 their own uncertainties and selection flags.
 """
 mutable struct SourceWeights{T} <: AbstractWeightingScheme{T}
     covariances::Vector{SMatrix{2, 2, T, 4}}
     outliers::BitVector
+    satellite_gap::Millisecond
 end
 
 # Constructor
-function SourceWeights(optical::AbstractOpticalVector{T}) where {T <: Real}
-    covariances = covssource(optical)
+function SourceWeights(optical::AbstractOpticalVector{T};
+                       satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real}
+    covariances = covssource(optical, satellite_gap)
     outliers = covoutliers(sourceoutlier.(optical), covariances)
-    return SourceWeights{T}(covariances, outliers)
+    return SourceWeights{T}(covariances, outliers, satellite_gap)
 end
 
 # Override getid, covariances and outliers
@@ -136,9 +139,11 @@ covariances(x::SourceWeights) = x.covariances
 outliers(x::SourceWeights) = x.outliers
 
 # Override update!
-function update!(x::SourceWeights{T}, optical::AbstractOpticalVector{T}) where {T <: Real}
-    x.covariances = covssource(optical)
+function update!(x::SourceWeights{T}, optical::AbstractOpticalVector{T};
+                 satellite_gap::Period = x.satellite_gap) where {T <: Real}
+    x.covariances = covssource(optical, satellite_gap)
     x.outliers = covoutliers(sourceoutlier.(optical), x.covariances)
+    x.satellite_gap = satellite_gap
     return nothing
 end
 
@@ -147,11 +152,13 @@ end
 sourceoutlier(x::AbstractOpticalAstrometry) = isoutlier(x)
 sourceoutlier(x::OpticalADES) = isdeprecated(x)
 
-covssource(optical::AbstractOpticalVector{T}) where {T <: Real} =
+covssource(optical::AbstractOpticalVector{T},
+           satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real} =
     [radeccovariance(rms(x)..., corr(x)) for x in optical]
 
-covssource(optical::AbstractVector{<:Union{OpticalADES{T}, OpticalMPC80{T}}}) where {T <: Real} =
-    map(covsource, optical, rexveres17(optical))
+covssource(optical::AbstractVector{<:Union{OpticalADES{T}, OpticalMPC80{T}}},
+           satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real} =
+    map(covsource, optical, rexveres17(optical, satellite_gap))
 
 covsource(x::OpticalMPC80, r) = covveres17(x, r)
 
@@ -173,9 +180,12 @@ function covveres17(x::AbstractOpticalAstrometry, r)
 end
 
 """
-    Veres17{T} <: AbstractWeightingScheme{T}
+    Veres17(optical; satellite_gap = Minute(30))
 
-Veres et al. (2017) optical astrometry weighting scheme.
+Veres et al. (2017) optical astrometry weighting scheme. Relax the weights
+for more than four observations from the same observatory on the same night.
+For satellites, count consecutive observations from the same observatory
+separated by at most `satellite_gap` instead.
 
 !!! reference
     See:
@@ -184,13 +194,15 @@ Veres et al. (2017) optical astrometry weighting scheme.
 mutable struct Veres17{T} <: AbstractWeightingScheme{T}
     covariances::Vector{SMatrix{2, 2, T, 4}}
     outliers::BitVector
+    satellite_gap::Millisecond
 end
 
 # Constructor
-function Veres17(optical::AbstractOpticalVector{T}) where {T <: Real}
-    covariances = covsveres17(optical)
+function Veres17(optical::AbstractOpticalVector{T};
+                 satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real}
+    covariances = covsveres17(optical, satellite_gap)
     outliers = covoutliers(isdeprecated.(optical), covariances)
-    return Veres17{T}(covariances, outliers)
+    return Veres17{T}(covariances, outliers, satellite_gap)
 end
 
 # Override getid, covariances and outliers
@@ -199,9 +211,11 @@ covariances(x::Veres17) = x.covariances
 outliers(x::Veres17) = x.outliers
 
 # Override update!
-function update!(x::Veres17{T}, optical::AbstractOpticalVector{T}) where {T <: Real}
-    x.covariances = covsveres17(optical)
+function update!(x::Veres17{T}, optical::AbstractOpticalVector{T};
+                 satellite_gap::Period = x.satellite_gap) where {T <: Real}
+    x.covariances = covsveres17(optical, satellite_gap)
     x.outliers = covoutliers(isdeprecated.(optical), x.covariances)
+    x.satellite_gap = satellite_gap
     return nothing
 end
 
@@ -281,9 +295,11 @@ end
 # Veres et al. (2017), which mitigates unresolved systematic errors
 # in observations taken on the same night by the same observatory.
 # https://doi.org/10.1016/j.icarus.2017.05.021
-function rexveres17(optical::AbstractOpticalVector{T}) where {T <: Real}
+function rexveres17(optical::AbstractOpticalVector{T},
+                    satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real}
     # Construct DataFrame
-    df = DataFrame(observatory = observatory.(optical), timeofday = timeofday.(optical))
+    df = DataFrame(observatory = observatory.(optical),
+                   timeofday = observingtimes(optical, satellite_gap))
     # Group by observatory and timeofday
     gdf = groupby(df, [:observatory, :timeofday])
     # Number of observations per tracklet
@@ -297,9 +313,10 @@ end
 # Return the covariance matrix [arcsec²] of each element of `optical`
 # according to Veres et al. (2017)
 # https://doi.org/10.1016/j.icarus.2017.05.021
-function covsveres17(optical::AbstractOpticalVector{T}) where {T <: Real}
+function covsveres17(optical::AbstractOpticalVector{T},
+                     satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real}
     σs = σsveres17.(optical)
-    rex = rexveres17(optical)
+    rex = rexveres17(optical, satellite_gap)
     return [radeccovariance(r * σ, r * σ) for (r, σ) in zip(rex, σs)]
 end
 

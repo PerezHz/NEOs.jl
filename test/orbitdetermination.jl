@@ -36,7 +36,8 @@ mre(x, y, z) = maximum(@. abs(x - y) / z)
 mahalanobis(x::AbstractVector, μ::AbstractVector, Σ::AbstractMatrix) =
         sqrt((x - μ)' * inv(Diagonal(Σ)) * (x - μ))
 
-function jpl_compatibility_tests(spkid, orbit, params, bounds; propagation_bound = bounds[3])
+function jpl_compatibility_tests(spkid, orbit, params, bounds; propagation_bound = bounds[3],
+                                 eqn2kep_bound = bounds[5])
     @testset "Compatibility with JPL" begin
         # Reference epoch
         t0 = epoch(orbit)
@@ -81,7 +82,7 @@ function jpl_compatibility_tests(spkid, orbit, params, bounds; propagation_bound
         @test mre(cartesian2equinoctial(q1; μ = μ_S), eqn0, σeqn0) < bounds[4]
         @test mre(cartesian2attributable(q2), attr0, σattr0) < bounds[4]
         @test mre(keplerian2equinoctial(kep0, mjd0; μ = μ_S), eqn0, σeqn0) < bounds[5]
-        @test mre(equinoctial2keplerian(eqn0, mjd0; μ = μ_S), kep0, σkep0) < bounds[5]
+        @test mre(equinoctial2keplerian(eqn0, mjd0; μ = μ_S), kep0, σkep0) < eqn2kep_bound
         _kep_ = keplerian(orbit, params, t0 - 30)
         _eqn_ = equinoctial(orbit, params, t0 - 30)
         _attr_ = attributable(orbit, params, t0 - 30)
@@ -1563,9 +1564,10 @@ end
         @test issorted(orbit1.Qs, rev = true)
         @test orbit1.Qs[end] == nrms(orbit1)
         # Compatibility with JPL
-        # Allow for roundoff after one year of two-body propagation.
+        # Allow for roundoff in the conversion to Keplerian elements and
+        # after one year of two-body propagation.
         jpl_compatibility_tests(50430314, orbit1, params, (2.0E+01, 7.6E-01, 4.1E-07,
-            1.8E-8, 1.4E-09); propagation_bound = 5.0E-07)
+            1.8E-8, 1.4E-09); propagation_bound = 5.0E-07, eqn2kep_bound = 3.0E-09)
         # Absolute magnitude
         H, dH = absolutemagnitude(orbit1, params)
         @test H - dH ≤ 30.4 ≤ H + dH
@@ -1916,9 +1918,9 @@ end
         @test length(optical) == nobs(od) == nobs(orbit) == 44
         @test numberofdays(optical) == numberofdays(orbit) < 3766
         @test minmaxdates(orbit) == (date(optical[1]), date(optical[end]))
-        @test length(od.tracklets) == length(orbit.tracklets) == 18
+        @test length(od.tracklets) == length(orbit.tracklets) == 17
         @test od.tracklets == orbit.tracklets
-        @test orbit.tracklets[1].indices[1] == 1
+        @test orbit.tracklets[1].indices == [1, 2]
         @test orbit.tracklets[end].indices[end] == length(optical)
         @test issorted(orbit.tracklets)
         # Backward (forward) integration
