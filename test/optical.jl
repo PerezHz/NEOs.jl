@@ -868,6 +868,26 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         @test all(==(Γ), covariances(SourceWeights(ades; satellite_gap = Minute(0))))
     end
 
+    @testset "Satellite tracklet identifiers (2026 WK10)" begin
+        # MPC ADES observations of RmW02v4 (MPEC 2026-Y47). The two reported
+        # tracklets must neither split at short gaps nor merge at long ones.
+        obs = read_optical_ades(joinpath(TEST_DATA, "K26W10K.xml"))
+        @test all(x -> x.trksub == "RmW02v4" && observatorycode(x) == "289", obs)
+        @test unique(trackletid.(obs)) == ["000000IutYD1", "000000IutYD2"]
+        od = ODProblem(newtonian!, obs; weights = SourceWeights, debias = ZeroDebiasing)
+        @test opticalindices.(od.tracklets) == [1:34, 35:38]
+        for gap in (Minute(0), Day(2))
+            @test opticalindices.(reduce_tracklets(obs; satellite_gap = gap)) == [1:34, 35:38]
+        end
+
+        # Only observations 25:32 form a sequence of more than four exposures
+        # at the default gap. Relax their reported covariances by 8/4.
+        Γ = [radeccovariance(rms(x)..., corr(x)) for x in obs]
+        @test covariances(SourceWeights(obs; satellite_gap = Minute(0))) ≈ Γ
+        Γ[25:32] .*= 8/4
+        @test covariances(od) ≈ Γ
+    end
+
     @testset "AbstractWeightingScheme" begin
 
         # Weighting schemes

@@ -1,0 +1,1022 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ades version="2022">
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA010000001</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>724830.709</pos1>
+    <pos2>822184.794</pos2>
+    <pos3>511795.637</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-28T20:05:48.593Z</obsTime>
+    <ra>268.2304895</ra>
+    <dec>64.9261653</dec>
+    <rmsRA>0.046</rmsRA>
+    <rmsDec>0.046</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.81</mag>
+    <rmsMag>0.24</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <disc>*</disc>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.40 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA010000002</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>723482.907</pos1>
+    <pos2>822817.557</pos2>
+    <pos3>512202.040</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-28T20:50:37.787Z</obsTime>
+    <ra>268.2272415</ra>
+    <dec>64.9273716</dec>
+    <rmsRA>0.039</rmsRA>
+    <rmsDec>0.039</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.68</mag>
+    <rmsMag>0.19</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.27 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA010000003</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>723429.086</pos1>
+    <pos2>822842.797</pos2>
+    <pos3>512218.249</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-28T20:52:25.138Z</obsTime>
+    <ra>268.2270539</ra>
+    <dec>64.9274126</dec>
+    <rmsRA>0.044</rmsRA>
+    <rmsDec>0.044</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.71</mag>
+    <rmsMag>0.23</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.31 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA010000004</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>723319.875</pos1>
+    <pos2>822894.007</pos2>
+    <pos3>512251.134</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-28T20:56:02.960Z</obsTime>
+    <ra>268.2268476</ra>
+    <dec>64.9275154</dec>
+    <rmsRA>0.051</rmsRA>
+    <rmsDec>0.051</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.86</mag>
+    <rmsMag>0.27</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.46 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA010000005</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>723041.344</pos1>
+    <pos2>823024.574</pos2>
+    <pos3>512334.975</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-28T21:05:18.445Z</obsTime>
+    <ra>268.2262643</ra>
+    <dec>64.9277658</dec>
+    <rmsRA>0.035</rmsRA>
+    <rmsDec>0.035</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.24</mag>
+    <rmsMag>0.16</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=23.84 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA010000006</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>721880.639</pos1>
+    <pos2>823568.072</pos2>
+    <pos3>512683.920</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-28T21:43:52.514Z</obsTime>
+    <ra>268.2234046</ra>
+    <dec>64.9288164</dec>
+    <rmsRA>0.038</rmsRA>
+    <rmsDec>0.038</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.57</mag>
+    <rmsMag>0.18</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.16 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA010000007</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>721542.964</pos1>
+    <pos2>823726.005</pos2>
+    <pos3>512785.302</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-28T21:55:05.496Z</obsTime>
+    <ra>268.2226607</ra>
+    <dec>64.9291189</dec>
+    <rmsRA>0.042</rmsRA>
+    <rmsDec>0.042</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.72</mag>
+    <rmsMag>0.21</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.31 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA010000008</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>718073.727</pos1>
+    <pos2>825343.832</pos2>
+    <pos3>513823.407</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-28T23:50:13.597Z</obsTime>
+    <ra>268.2144619</ra>
+    <dec>64.9322727</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.15</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.57 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA010000009</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>717747.953</pos1>
+    <pos2>825495.307</pos2>
+    <pos3>513920.563</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T00:01:01.732Z</obsTime>
+    <ra>268.2136859</ra>
+    <dec>64.9325741</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.29</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.70 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000A</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>717422.131</pos1>
+    <pos2>825646.729</pos2>
+    <pos3>514017.679</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T00:11:49.867Z</obsTime>
+    <ra>268.2129476</ra>
+    <dec>64.9328682</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.15</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.57 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000B</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>715753.406</pos1>
+    <pos2>826421.057</pos2>
+    <pos3>514514.191</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T01:07:07.838Z</obsTime>
+    <ra>268.2090204</ra>
+    <dec>64.9344177</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.15</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.57 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000C</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>715422.577</pos1>
+    <pos2>826574.334</pos2>
+    <pos3>514612.453</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T01:18:05.339Z</obsTime>
+    <ra>268.2082676</ra>
+    <dec>64.9347168</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.24</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.66 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000D</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>715096.411</pos1>
+    <pos2>826725.373</pos2>
+    <pos3>514709.273</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T01:28:53.474Z</obsTime>
+    <ra>268.2074963</ra>
+    <dec>64.9350249</dec>
+    <rmsRA>0.022</rmsRA>
+    <rmsDec>0.022</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.27</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.69 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000E</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>709655.783</pos1>
+    <pos2>829233.638</pos2>
+    <pos3>516316.129</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T04:28:50.817Z</obsTime>
+    <ra>268.1949511</ra>
+    <dec>64.9401494</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.18</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.59 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000F</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>709325.628</pos1>
+    <pos2>829385.173</pos2>
+    <pos3>516413.144</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T04:39:45.196Z</obsTime>
+    <ra>268.1941750</ra>
+    <dec>64.9404725</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.18</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.60 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000G</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>708997.000</pos1>
+    <pos2>829535.930</pos2>
+    <pos3>516509.654</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T04:50:36.453Z</obsTime>
+    <ra>268.1934370</ra>
+    <dec>64.9407823</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.15</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.57 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000H</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>706476.784</pos1>
+    <pos2>830689.551</pos2>
+    <pos3>517247.931</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T06:13:47.769Z</obsTime>
+    <ra>268.1876904</ra>
+    <dec>64.9432098</dec>
+    <rmsRA>0.022</rmsRA>
+    <rmsDec>0.022</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.14</mag>
+    <rmsMag>0.04</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.55 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000I</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>705818.662</pos1>
+    <pos2>830990.069</pos2>
+    <pos3>517440.184</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T06:35:30.282Z</obsTime>
+    <ra>268.1861866</ra>
+    <dec>64.9438528</dec>
+    <rmsRA>0.022</rmsRA>
+    <rmsDec>0.022</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.29</mag>
+    <rmsMag>0.05</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.71 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000J</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>703051.459</pos1>
+    <pos2>832250.340</pos2>
+    <pos3>518246.116</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T08:06:42.885Z</obsTime>
+    <ra>268.1799424</ra>
+    <dec>64.9465608</dec>
+    <rmsRA>0.038</rmsRA>
+    <rmsDec>0.038</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.62</mag>
+    <rmsMag>0.19</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.22 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000K</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>702642.439</pos1>
+    <pos2>832436.168</pos2>
+    <pos3>518364.908</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T08:20:11.236Z</obsTime>
+    <ra>268.1790230</ra>
+    <dec>64.9469490</dec>
+    <rmsRA>0.046</rmsRA>
+    <rmsDec>0.046</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.84</mag>
+    <rmsMag>0.24</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.43 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000L</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>702588.115</pos1>
+    <pos2>832460.839</pos2>
+    <pos3>518380.679</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T08:21:58.585Z</obsTime>
+    <ra>268.1789315</ra>
+    <dec>64.9470047</dec>
+    <rmsRA>0.045</rmsRA>
+    <rmsDec>0.045</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.79</mag>
+    <rmsMag>0.24</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.39 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000M</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>702530.353</pos1>
+    <pos2>832487.070</pos2>
+    <pos3>518397.446</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T08:23:52.727Z</obsTime>
+    <ra>268.1788125</ra>
+    <dec>64.9470602</dec>
+    <rmsRA>0.049</rmsRA>
+    <rmsDec>0.049</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.87</mag>
+    <rmsMag>0.25</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.47 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000N</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>701536.096</pos1>
+    <pos2>832938.221</pos2>
+    <pos3>518685.797</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T08:56:37.002Z</obsTime>
+    <ra>268.1765605</ra>
+    <dec>64.9480324</dec>
+    <rmsRA>0.043</rmsRA>
+    <rmsDec>0.043</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.81</mag>
+    <rmsMag>0.22</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.41 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000O</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>701304.225</pos1>
+    <pos2>833043.335</pos2>
+    <pos3>518752.970</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T09:04:14.971Z</obsTime>
+    <ra>268.1760664</ra>
+    <dec>64.9482864</dec>
+    <rmsRA>0.046</rmsRA>
+    <rmsDec>0.046</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.69</mag>
+    <rmsMag>0.24</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.29 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000P</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>699706.230</pos1>
+    <pos2>833766.739</pos2>
+    <pos3>519215.169</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T09:56:49.938Z</obsTime>
+    <ra>268.1724842</ra>
+    <dec>64.9498604</dec>
+    <rmsRA>0.040</rmsRA>
+    <rmsDec>0.040</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.63</mag>
+    <rmsMag>0.20</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.23 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000Q</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>699536.642</pos1>
+    <pos2>833843.407</pos2>
+    <pos3>519264.144</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T10:02:24.634Z</obsTime>
+    <ra>268.1721047</ra>
+    <dec>64.9500195</dec>
+    <rmsRA>0.039</rmsRA>
+    <rmsDec>0.039</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.49</mag>
+    <rmsMag>0.19</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.09 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000R</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>698757.415</pos1>
+    <pos2>834195.425</pos2>
+    <pos3>519488.987</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T10:28:02.196Z</obsTime>
+    <ra>268.1703671</ra>
+    <dec>64.9508014</dec>
+    <rmsRA>0.045</rmsRA>
+    <rmsDec>0.045</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.73</mag>
+    <rmsMag>0.23</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.33 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000S</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>698478.487</pos1>
+    <pos2>834321.330</pos2>
+    <pos3>519569.396</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T10:37:12.450Z</obsTime>
+    <ra>268.1697686</ra>
+    <dec>64.9510995</dec>
+    <rmsRA>0.052</rmsRA>
+    <rmsDec>0.052</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.91</mag>
+    <rmsMag>0.27</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.51 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000T</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>698255.811</pos1>
+    <pos2>834421.804</pos2>
+    <pos3>519633.560</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T10:44:31.686Z</obsTime>
+    <ra>268.1692255</ra>
+    <dec>64.9513088</dec>
+    <rmsRA>0.038</rmsRA>
+    <rmsDec>0.038</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.60</mag>
+    <rmsMag>0.18</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.19 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000U</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>698087.781</pos1>
+    <pos2>834497.599</pos2>
+    <pos3>519681.961</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T10:50:03.104Z</obsTime>
+    <ra>268.1689309</ra>
+    <dec>64.9514993</dec>
+    <rmsRA>0.048</rmsRA>
+    <rmsDec>0.048</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.99</mag>
+    <rmsMag>0.25</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.59 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000V</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>697866.889</pos1>
+    <pos2>834597.210</pos2>
+    <pos3>519745.567</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T10:57:18.750Z</obsTime>
+    <ra>268.1683594</ra>
+    <dec>64.9516948</dec>
+    <rmsRA>0.036</rmsRA>
+    <rmsDec>0.036</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.48</mag>
+    <rmsMag>0.17</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.08 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000W</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>697810.832</pos1>
+    <pos2>834622.483</pos2>
+    <pos3>519761.705</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T10:59:09.301Z</obsTime>
+    <ra>268.1682603</ra>
+    <dec>64.9517643</dec>
+    <rmsRA>0.036</rmsRA>
+    <rmsDec>0.036</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.52</mag>
+    <rmsMag>0.17</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.11 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000X</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>696025.287</pos1>
+    <pos2>835426.361</pos2>
+    <pos3>520274.900</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T11:57:49.199Z</obsTime>
+    <ra>268.1642666</ra>
+    <dec>64.9535751</dec>
+    <rmsRA>0.041</rmsRA>
+    <rmsDec>0.041</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.70</mag>
+    <rmsMag>0.20</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.30 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000Y</obsID>
+    <trkID>000000IutYD1</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>695967.166</pos1>
+    <pos2>835452.491</pos2>
+    <pos3>520291.578</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-29T11:59:43.729Z</obsTime>
+    <ra>268.1642206</ra>
+    <dec>64.9536289</dec>
+    <rmsRA>0.038</rmsRA>
+    <rmsDec>0.038</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>23.67</mag>
+    <rmsMag>0.19</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F184 m=24.26 ZP=-0.596 (reused); PSF fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000Z</obsID>
+    <trkID>000000IutYD2</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>630475.368</pos1>
+    <pos2>863476.770</pos2>
+    <pos3>538037.653</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-30T23:23:27.324Z</obsTime>
+    <ra>268.0326306</ra>
+    <dec>65.0290887</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.31</mag>
+    <rmsMag>0.07</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.73 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000a</obsID>
+    <trkID>000000IutYD2</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>630294.753</pos1>
+    <pos2>863550.276</pos2>
+    <pos3>538083.795</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-30T23:29:14.594Z</obsTime>
+    <ra>268.0323113</ra>
+    <dec>65.0293225</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <mag>24.31</mag>
+    <rmsMag>0.08</rmsMag>
+    <band>G</band>
+    <photCat>Gaia3</photCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F146 m=24.73 ZP=-0.417 (reused); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000b</obsID>
+    <trkID>000000IutYD2</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>629445.860</pos1>
+    <pos2>863895.489</pos2>
+    <pos3>538300.469</pos3>
+    <prog>01</prog>
+    <obsTime>2026-11-30T23:56:26.493Z</obsTime>
+    <ra>268.0307584</ra>
+    <dec>65.0304208</dec>
+    <rmsRA>0.022</rmsRA>
+    <rmsDec>0.022</rmsDec>
+    <astCat>Gaia3</astCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F062; no G conversion for this filter yet (AB 24.74); trail fit</remarks>
+  </optical>
+  <optical>
+    <provID>2026 WK10</provID>
+    <trkSub>RmW02v4</trkSub>
+    <obsID>LxlDoqDa0000CQJA01000000c</obsID>
+    <trkID>000000IutYD2</trkID>
+    <mode>CMO</mode>
+    <stn>289</stn>
+    <sys>ICRF_KM</sys>
+    <ctr>399</ctr>
+    <pos1>629253.812</pos1>
+    <pos2>863973.527</pos2>
+    <pos3>538349.442</pos3>
+    <prog>01</prog>
+    <obsTime>2026-12-01T00:02:35.619Z</obsTime>
+    <ra>268.0304045</ra>
+    <dec>65.0306711</dec>
+    <rmsRA>0.021</rmsRA>
+    <rmsDec>0.021</rmsDec>
+    <astCat>Gaia3</astCat>
+    <ref>MPEC 2026-Y47</ref>
+    <subFmt>A22</subFmt>
+    <remarks>F062; no G conversion for this filter yet (AB 24.52); trail fit</remarks>
+  </optical>
+</ades>
