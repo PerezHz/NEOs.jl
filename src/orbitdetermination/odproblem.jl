@@ -57,6 +57,8 @@ astrometry `radar`.
 - `satellite_gap`: maximum gap between consecutive observations from the same
     satellite for tracklet reduction and weight relaxation (default: `Minute(30)`).
     Use `Minute(0)` to keep distinct observation times separate.
+    If `weights` is a `Veres17` or `SourceWeights` instance, its gap is used
+    and any explicit value must agree with it.
 
 Both `weights` and `debias` accept either a type, which is then constructed from `optical`,
 or an instance with the same number of observations as `optical` (e.g. a
@@ -66,9 +68,13 @@ function ODProblem(
         dynamics::D, optical::O, radar::R = nothing;
         weights::Union{Type{<:AbstractWeightingScheme}, AbstractWeightingScheme} = Veres17,
         debias::Union{Type{<:AbstractDebiasingScheme}, AbstractDebiasingScheme} = Eggl20,
-        satellite_gap::Period = DEFAULT_SATELLITE_GAP
+        satellite_gap::Period = weights isa Union{Veres17, SourceWeights} ?
+            weights.satellite_gap : DEFAULT_SATELLITE_GAP
     ) where {D, T <: Real, O <: AbstractOpticalVector{T},
              R <: Union{Nothing, AbstractRadarVector{T}}}
+    if weights isa Union{Veres17, SourceWeights} && weights.satellite_gap != satellite_gap
+        throw(ArgumentError("satellite_gap must match the gap used to compute the weights"))
+    end
     # Group optical astrometry in tracklets
     tracklets = reduce_tracklets(optical; satellite_gap)
     # Error model

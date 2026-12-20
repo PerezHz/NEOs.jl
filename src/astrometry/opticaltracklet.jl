@@ -205,16 +205,18 @@ function OpticalTracklet(x::NamedTuple)
                            h, nobs, collect(indices))
 end
 
-# A satellite has no observing night. Use the same interval for tracklet
-# reduction and weight relaxation, without changing the original observations.
-function observingtimes(optical::AbstractOpticalVector, satellite_gap::Period)
+# A satellite has no observing night. For tracklet reduction, keep reported
+# tracklets from bridging gaps between observations without an identifier.
+# For weight relaxation, count all observations from the same satellite.
+function observingtimes(optical::AbstractOpticalVector, satellite_gap::Period, trkids = nothing)
     satellite_gap >= zero(satellite_gap) ||
         throw(ArgumentError("satellite_gap must be nonnegative"))
     times = timeofday.(optical)
-    satellites = Dict{String, Vector{Int}}()
+    satellites = Dict{Tuple{String, String}, Vector{Int}}()
     for (i, x) in pairs(optical)
         issatellite(observatory(x)) || continue
-        push!(get!(Vector{Int}, satellites, observatorycode(x)), i)
+        id = isnothing(trkids) ? "" : trkids[i]
+        push!(get!(Vector{Int}, satellites, (observatorycode(x), id)), i)
     end
     for idxs in values(satellites)
         sort!(idxs, by = i -> date(optical[i]))
@@ -233,7 +235,8 @@ Return a vector of optical tracklets where each element corresponds to a
 batch of observations taken by the same observatory on the same time of day.
 For a satellite, start a new tracklet when the time between consecutive
 observations exceeds `satellite_gap`, even if the sequence crosses UTC midnight.
-Reported ADES tracklet identifiers take precedence.
+Reported ADES tracklet identifiers take precedence. Apply the gap separately
+to observations without an identifier.
 The reduction is performed via polynomial regression.
 """
 reduce_tracklets
@@ -244,10 +247,11 @@ for O in nameof.(subtypes(AbstractOpticalAstrometry))
                                   satellite_gap::Period = DEFAULT_SATELLITE_GAP,
                                   threads::Bool = true) where {T <: Real}
             # Construct DataFrame
+            trkids = trackletid.(optical)
             df = DataFrame(
                 date = date.(optical), ra = ra.(optical), dec = dec.(optical),
                 observatory = observatory.(optical), mag = mag.(optical),
-                timeofday = observingtimes(optical, satellite_gap), trkid = trackletid.(optical),
+                timeofday = observingtimes(optical, satellite_gap, trkids), trkid = trkids,
                 indices = eachindex(optical)
             )
             # Preserve reported tracklets. For satellites without an ADES

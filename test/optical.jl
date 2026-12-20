@@ -844,6 +844,18 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
             @test covariances(od) == covariances(W(sat; satellite_gap = Minute(10)))
             @test all(==(radeccovariance(1.0, 1.0)), covariances(od)[idxs])
             @test all(≈(radeccovariance(sqrt(5/4), sqrt(5/4))), covariances(W(sat))[idxs])
+
+            # Updating the same observations must preserve the chosen gap,
+            # including when the weights were computed before forming the problem.
+            w = W(sat; satellite_gap = Minute(10))
+            update!(w, sat)
+            @test covariances(w) == covariances(od)
+            problem = ODProblem(newtonian!, sat; weights = w, debias = ZeroDebiasing)
+            @test problem.tracklets == od.tracklets
+            update!(problem, sat)
+            @test covariances(problem) == covariances(od)
+            @test_throws ArgumentError ODProblem(newtonian!, sat; weights = w,
+                                                 satellite_gap = Minute(30))
         end
 
         # An exact 30-minute gap counts. Reported tracklet IDs take precedence
@@ -866,6 +878,13 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         Γ = radeccovariance(0.1, 0.3, -0.4)
         @test covariances(SourceWeights(ades)) ≈ [i <= 5 ? Γ * (5/4) : Γ for i in 1:6]
         @test all(==(Γ), covariances(SourceWeights(ades; satellite_gap = Minute(0))))
+
+        # A reported tracklet between two unassigned observations cannot
+        # bridge their one-hour gap, but still counts for weight relaxation.
+        records[2] = replace(records[2], "<obsTime>" => "<trkID>other</trkID><obsTime>")
+        mixed = NEOs.parse_optical_ades("<ades version=\"2022\">$(join(records))</ades>")
+        @test opticalindices.(reduce_tracklets(mixed)) == [[1], [2], [3,4], [5,6]]
+        @test covariances(SourceWeights(mixed)) == covariances(SourceWeights(ades))
     end
 
     @testset "Satellite tracklet identifiers (2026 WK10)" begin

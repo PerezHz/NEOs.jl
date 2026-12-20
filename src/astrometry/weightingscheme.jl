@@ -122,6 +122,7 @@ their own uncertainties and selection flags.
 mutable struct SourceWeights{T} <: AbstractWeightingScheme{T}
     covariances::Vector{SMatrix{2, 2, T, 4}}
     outliers::BitVector
+    satellite_gap::Millisecond
 end
 
 # Constructor
@@ -129,7 +130,7 @@ function SourceWeights(optical::AbstractOpticalVector{T};
                        satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real}
     covariances = covssource(optical, satellite_gap)
     outliers = covoutliers(sourceoutlier.(optical), covariances)
-    return SourceWeights{T}(covariances, outliers)
+    return SourceWeights{T}(covariances, outliers, satellite_gap)
 end
 
 # Override getid, covariances and outliers
@@ -139,9 +140,10 @@ outliers(x::SourceWeights) = x.outliers
 
 # Override update!
 function update!(x::SourceWeights{T}, optical::AbstractOpticalVector{T};
-                 satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real}
+                 satellite_gap::Period = x.satellite_gap) where {T <: Real}
     x.covariances = covssource(optical, satellite_gap)
     x.outliers = covoutliers(sourceoutlier.(optical), x.covariances)
+    x.satellite_gap = satellite_gap
     return nothing
 end
 
@@ -192,6 +194,7 @@ separated by at most `satellite_gap` instead.
 mutable struct Veres17{T} <: AbstractWeightingScheme{T}
     covariances::Vector{SMatrix{2, 2, T, 4}}
     outliers::BitVector
+    satellite_gap::Millisecond
 end
 
 # Constructor
@@ -199,7 +202,7 @@ function Veres17(optical::AbstractOpticalVector{T};
                  satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real}
     covariances = covsveres17(optical, satellite_gap)
     outliers = covoutliers(isdeprecated.(optical), covariances)
-    return Veres17{T}(covariances, outliers)
+    return Veres17{T}(covariances, outliers, satellite_gap)
 end
 
 # Override getid, covariances and outliers
@@ -209,9 +212,10 @@ outliers(x::Veres17) = x.outliers
 
 # Override update!
 function update!(x::Veres17{T}, optical::AbstractOpticalVector{T};
-                 satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real}
+                 satellite_gap::Period = x.satellite_gap) where {T <: Real}
     x.covariances = covsveres17(optical, satellite_gap)
     x.outliers = covoutliers(isdeprecated.(optical), x.covariances)
+    x.satellite_gap = satellite_gap
     return nothing
 end
 
