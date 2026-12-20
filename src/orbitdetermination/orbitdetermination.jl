@@ -116,7 +116,7 @@ function initialorbitdetermination(od::OpticalODProblem{D, T, O}, params::Parame
                                        (Gauss(), BernsteinKhushalani(), TooShortArc()),
                                    initcond::I = iodinitcond) where {D, I, T <: Real,
                                    O <: AbstractOpticalVector{T}}
-    orbit = zero(LeastSquaresOrbit{D, T, T, O, Nothing, Nothing})
+    orbit = zerolsorbit(od)
     isempty(od.optical) && return orbit
     all(x -> hascoord(observatory(x)), od.optical) || return orbit
     for method in methods
@@ -149,19 +149,18 @@ Otherwise refine the six-parameter solution by Jet Transport Least Squares.
 function orbitdetermination(od::OpticalODProblem{D, T, O}, orbit::BKOrbit,
                             params::Parameters{T}) where {D, T <: Real,
                             O <: AbstractOpticalVector{T}}
-    LS = OpticalLeastSquaresOrbit{D, T, T, Vector{opticaltype(od)}}
-    count(!, outliers(od)) >= 2 || return zero(LS)
+    count(!, outliers(od)) >= 2 || return zerolsorbit(od)
     # Reuse the fitted coordinates only if the first observation still
     # defines the same frame. A recovery may determine the radial velocity.
     i = findfirst(!, outliers(od))
     j = findfirst(!isoutlier, orbit.ores)
     seed = od.optical[i] == orbit.optical[j] ? orbit : bklinear(od, params)
     fitted = bkmethod(od, params, seed)
-    isnothing(fitted) && return zero(LS)
+    isnothing(fitted) && return zerolsorbit(od)
     fitted.regime == :full || return fitted
 
     p = bkparams(od, params, fitted.abg[3])
-    isnothing(p) && return zero(LS)
+    isnothing(p) && return zerolsorbit(od)
     return jtls(od, fitted, p, true)
 end
 

@@ -997,7 +997,7 @@ end
         # Load observations
         optical = read_optical_mpc80(joinpath(TEST_DATA, "2024MK.txt"))
         # Subset of optical for IOD
-        suboptical = optical[10:21]
+        suboptical = view(optical, 10:21)
 
         # Parameters
         params = Parameters(
@@ -1097,7 +1097,7 @@ end
            significance = 0.99, outrej = false
         )
         # Orbit determination problem
-        od = ODProblem(newtonian!, optical)
+        od = ODProblem(newtonian!, view(optical, :))
 
         @test isa(string(od), String)
         @test scalartype(od) == Float64

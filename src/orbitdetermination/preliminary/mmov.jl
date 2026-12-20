@@ -37,7 +37,6 @@ function mmov(
     # Pre-allocate memory
     aes = Matrix{T}(undef, 6, mmoviter+1)
     Qs = fill(T(Inf), mmoviter+1)
-    orbits = [zero(MMOVOrbit{D, T, T, O}) for _ in 1:mmoviter]
     # Initial attributable elements
     aes[:, 1] .= ra(A), dec(A), vra(A), vdec(A), ρ, v_ρ
     # Scaling factors
@@ -56,6 +55,7 @@ function mmov(
     tracklets = mmovmode ? od.tracklets : od.tracklets[i:i]
     idxs = opticalindices(tracklets)
     optical = od.optical[idxs]
+    orbits = [zero(MMOVOrbit{D, T, T, typeof(optical)}) for _ in 1:mmoviter]
     # Initialize buffer and set of residuals
     buffer = PropresBuffer(od, AE, _jd0_, idxs, params)
     res = init_optical_residuals(TaylorN{T}, od, idxs)
@@ -212,7 +212,7 @@ function tsaiod(od::OpticalODProblem{D, T, O}, params::Parameters{T};
         more than 6 degrees of freedom"
     set_od_order(params, Npar)
     # Pre-allocate orbit
-    orbit = zero(LeastSquaresOrbit{D, T, T, O, Nothing, Nothing})
+    orbit = zerolsorbit(od)
     # Iterate tracklets
     for i in eachindex(tracklets)
         # Minimization over the MOV requires a minimum of 2 observations

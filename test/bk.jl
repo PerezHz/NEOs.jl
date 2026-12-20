@@ -58,8 +58,8 @@ end
     # chi-square. A half step recovers the original six-parameter fit.
     seed = bklinear(od, params)
     seed.abg[6] = 0.01
-    @test isnothing(bkmethod(od, params, seed, 2))
-    retried = bkmethod(od, params, seed, 15)
+    @test isnothing(bkmethod(od, params, seed; maxiter = 2))
+    retried = bkmethod(od, params, seed)
     @test retried.regime == :full
     @test retried() ≈ orbit()
 
@@ -188,6 +188,14 @@ end
     direct = initialorbitdetermination(od, params; methods = (BernsteinKhushalani(),))
     @test direct() ≈ orbit()
     @test NEOs.covariance(direct) ≈ NEOs.covariance(orbit)
+
+    # A view must work both when Gauss fails and when BK is tried directly.
+    subset = ODProblem(newtonian!, view(obs, :); debias = ZeroDebiasing)
+    @test iszero(initialorbitdetermination(subset, params; methods = (Gauss(),)))
+    fallback = initialorbitdetermination(subset, params)
+    direct = initialorbitdetermination(subset, params; methods = (BernsteinKhushalani(),))
+    @test fallback() ≈ direct() ≈ orbit()
+
     refined = orbitdetermination(od, orbit, params)
     @test refined isa LeastSquaresOrbit
     @test notout(refined) == length(obs)
