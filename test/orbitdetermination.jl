@@ -1028,7 +1028,7 @@ end
         @test orbit.fit.success
         @test maximum(sigmas(orbit)) < 1.6E-03
         @test minimum(snr(orbit)) > 17.3
-        @test chi2(orbit) < 2.45
+        @test chi2(orbit) < 2.46
         @test nrms(orbit) < 0.32
         # Covariance matrix
         Γ = covariance(orbit)
@@ -1876,7 +1876,7 @@ end
             @test covariances(od) == Γs
             @test covariances(limited) == Γs
             @test notout(limited) == 43
-            @test 0.34 < nrms(limited) < 0.35
+            @test 0.33 < nrms(limited) < 0.34
 
             # Restore the weights even if the first scaled fit fails.
             @test iszero(linkage(od, orbit, Parameters(params; jtlsiter = 1)))

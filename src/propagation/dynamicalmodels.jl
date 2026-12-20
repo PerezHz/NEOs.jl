@@ -1062,9 +1062,9 @@ Asteroid dynamical model specially suited for short-term integrations and initia
 orbit determination.
 
 The model considers the asteroid of interest as a test particle with null mass.
-Perturbing bodies included in the model are the first nine bodies of the solar system
+Perturbing bodies included in the model are the first ten bodies of the solar system
 ephemeris (see [`set_sseph_source`](@ref)): the Sun, Mercury, Venus, the Earth, the Moon,
-Mars, Jupiter, Saturn and Uranus.
+Mars, Jupiter, Saturn, Uranus and Neptune.
 
 Dynamical effects considered are:
 
@@ -1321,13 +1321,13 @@ numvars(::Val{nongravs!}, params::Parameters) = 6 + count(!iszero, params.marsde
 
 # Number of bodies for each dynamical model (perturbers + asteroid)
 numberofbodies(::Val{sunearthmoon!}) = 4
-numberofbodies(::Val{newtonian!}) = 10
+numberofbodies(::Val{newtonian!}) = 11
 numberofbodies(::Val{gravityonly!}) = SSEPHNBODIES + 1
 numberofbodies(::Val{nongravs!}) = SSEPHNBODIES + 1
 
 # Indices of the bodies used by each dynamical model
 bodyindices(::Val{sunearthmoon!}) = [su, ea, mo]
-bodyindices(::Val{newtonian!}) = 1:9
+bodyindices(::Val{newtonian!}) = 1:10
 bodyindices(::Val{gravityonly!}) = 1:SSEPHNBODIES
 bodyindices(::Val{nongravs!}) = 1:SSEPHNBODIES
 
