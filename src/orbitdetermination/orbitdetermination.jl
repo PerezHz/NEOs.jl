@@ -52,17 +52,56 @@ arc, i.e. no two consecutive observations are more than `arc` days apart.
 issinglearc(x::AbstractOpticalVector, arc::Day = Day(30)) = all(diff(date.(x)) .< arc)
 =#
 
-"""
-    initialorbitdetermination(od, params; kwargs...)
+"""An initial orbit determination method, used by [`initialorbitdetermination`](@ref)."""
+abstract type AbstractIODMethod end
 
-Given an initial orbit determination problem `od`, return a `LeastSquaresOrbit`.
-For a list of parameters, see [`Parameters`](@ref).
+"""Initial orbit determination by [`gaussiod`](@ref)."""
+struct Gauss <: AbstractIODMethod end
+
+"""Initial orbit determination by [`bkmethod`](@ref) for distant objects."""
+struct BernsteinKhushalani <: AbstractIODMethod end
+
+"""Initial orbit determination by [`tsaiod`](@ref)."""
+struct TooShortArc <: AbstractIODMethod end
+
+initialorbitdetermination(od::OpticalODProblem, params::Parameters, ::Gauss;
+                          initcond = iodinitcond) = gaussiod(od, params)
+
+initialorbitdetermination(od::OpticalODProblem, params::Parameters, ::TooShortArc;
+                          initcond = iodinitcond) = tsaiod(od, params; initcond)
+
+function initialorbitdetermination(od::OpticalODProblem, params::Parameters,
+                                   ::BernsteinKhushalani; initcond = iodinitcond)
+    dof(od) == 6 || return nothing
+    seed = bklinear(od, params)
+    # The reflex motion alone does not distinguish a distant object from a
+    # nearby object at its stationary point. Require measured parallax.
+    γmax = 1 / 10  # Inverse distance at 10 au
+    (isnothing(seed) || seed.slope || seed.abg[3] > γmax) && return nothing
+    orbit = bkmethod(od, params, seed)
+    (isnothing(orbit) || orbit.regime == :slope || orbit.abg[3] > γmax) && return nothing
+    critical_value(orbit) < params.significance || return nothing
+    params.verbose && println("* Bernstein-Khushalani fit (", orbit.regime, "):\n\n", summary(orbit))
+    return orbit
+end
+
+"""
+    initialorbitdetermination(od, params; methods, initcond)
+
+Try each initial orbit determination method in order. Stop at the first
+satisfactory fit. Return a [`LeastSquaresOrbit`](@ref) for Gauss and the too
+short arc method, or a [`BKOrbit`](@ref) for Bernstein and Khushalani. If no
+method returns an orbit, return a zero least squares orbit.
 
 # Keyword arguments
 
-- `initcond::I`: naive initial conditions function; takes as input an
-    `AdmissibleRegion{T}` and outputs a `Vector{Tuple{T, T, Symbol}}`,
-    where each element has the form `(ρ, v_ρ, scale)` (default: `iodinitcond`).
+- `methods`: tuple of initial orbit determination methods (default:
+    `(Gauss(), BernsteinKhushalani(), TooShortArc())`). The Bernstein-Khushalani
+    fallback requires a measured distance of at least 10 au. To fit an arc
+    with only a measurement of the apparent motion, use [`bkmethod`](@ref).
+- `initcond`: initial conditions function for [`tsaiod`](@ref). It takes an
+    `AdmissibleRegion` and returns a vector of tuples `(ρ, v_ρ, scale)`
+    (default: `iodinitcond`).
 
 !!! warning
     This function may change the (global) `TaylorSeries` variables.
@@ -70,32 +109,22 @@ For a list of parameters, see [`Parameters`](@ref).
 !!! reference
     See:
     - https://doi.org/10.1007/s10569-025-10246-2
+    - https://doi.org/10.1086/316868
 """
 function initialorbitdetermination(od::OpticalODProblem{D, T, O}, params::Parameters{T};
+                                   methods::Tuple{Vararg{AbstractIODMethod}} =
+                                       (Gauss(), BernsteinKhushalani(), TooShortArc()),
                                    initcond::I = iodinitcond) where {D, I, T <: Real,
                                    O <: AbstractOpticalVector{T}}
-    # Allocate memory for orbit
-    orbit = zero(LeastSquaresOrbit{D, T, T, O, Nothing, Nothing})
-    # Unpack
-    @unpack significance = params
-    @unpack optical = od
-    # Cannot handle observatories without coordinates
-    all(x -> hascoord(observatory(x)), optical) || return orbit
-    # Cannot handle zero observations or multiple arcs
-    # (isempty(optical) || !issinglearc(optical)) && return orbit
-    # Set jet transport variables
-    set_od_order(params)
-    # Gauss method
-    _orbit_ = gaussiod(od, params)
-    # Update orbit
-    orbit = updateorbit(orbit, _orbit_, optical)
-    # Termination condition
-    critical_value(orbit) < significance && return orbit
-    # Too short arc
-    _orbit_ = tsaiod(od, params; initcond)
-    # Update orbit
-    orbit = updateorbit(orbit, _orbit_, optical)
-
+    orbit = zerolsorbit(od)
+    isempty(od.optical) && return orbit
+    all(x -> hascoord(observatory(x)), od.optical) || return orbit
+    for method in methods
+        candidate = initialorbitdetermination(od, params, method; initcond)
+        isnothing(candidate) && continue
+        orbit = updateorbit(orbit, candidate, od.optical)
+        critical_value(orbit) < params.significance && break
+    end
     return orbit
 end
 
@@ -106,6 +135,10 @@ Given an orbit determination problem `od`, refine an a-priori `orbit`
 via the Jet Transport Least Squares method. For a list of parameters,
 see [`Parameters`](@ref).
 
+For a [`BKOrbit`](@ref), first check which velocities are determined by
+the current optical observations. Return a constrained `BKOrbit` if needed.
+Otherwise refine the six-parameter solution by Jet Transport Least Squares.
+
 !!! warning
     This function may change the (global) `TaylorSeries` variables.
 
@@ -113,6 +146,24 @@ see [`Parameters`](@ref).
     See:
     - https://doi.org/10.1007/s10569-025-10246-2
 """
+function orbitdetermination(od::OpticalODProblem{D, T, O}, orbit::BKOrbit,
+                            params::Parameters{T}) where {D, T <: Real,
+                            O <: AbstractOpticalVector{T}}
+    count(!, outliers(od)) >= 2 || return zerolsorbit(od)
+    # Reuse the fitted coordinates only if the first observation still
+    # defines the same frame. A recovery may determine the radial velocity.
+    i = findfirst(!, outliers(od))
+    j = findfirst(!isoutlier, orbit.ores)
+    seed = od.optical[i] == orbit.optical[j] ? orbit : bklinear(od, params)
+    fitted = bkmethod(od, params, seed)
+    isnothing(fitted) && return zerolsorbit(od)
+    fitted.regime == :full || return fitted
+
+    p = bkparams(od, params, fitted.abg[3])
+    isnothing(p) && return zerolsorbit(od)
+    return jtls(od, fitted, p, true)
+end
+
 function orbitdetermination(od::OpticalODProblem{D, T, O}, orbit::AbstractOrbit,
                             params::Parameters{T}) where {D, T <: Real,
                             O <: AbstractOpticalVector{T}}

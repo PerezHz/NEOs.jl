@@ -144,7 +144,8 @@ function zero(::Type{GaussOrbit{D, T, U, O}}) where {D, T, U, O}
         r_vec, ρ)
 end
 
-iszero(x::GaussOrbit) = x == zero(typeof(x))
+# Gauss solutions are kept only if propagation returned residuals.
+iszero(x::GaussOrbit) = isempty(x.ores)
 
 # Check topocentric slant ranges are positive
 isphysical(x::GaussOrbit) = iszero(x) ? false : all(x.ρ .> 0)

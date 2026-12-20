@@ -38,6 +38,44 @@ od = ODProblem(newtonian!, optical[2:5];
 
 ## Initial orbit determination
 
+By default, `initialorbitdetermination` tries Gauss first. If the fit is
+unsatisfactory and the observed parallax indicates a distance of at least
+10 au, it tries the method of [Bernstein and Khushalani (2000)](https://doi.org/10.1086/316868)
+before the too short arc method. A successful fallback returns a `BKOrbit`
+instead of a `LeastSquaresOrbit`. To use only the previous two methods, set
+`methods = (Gauss(), TooShortArc())`.
+
+For a distant object one can also fit the observations directly:
+
+```julia
+od = ODProblem(newtonian!, optical)
+orbit = bkmethod(od, Parameters())
+```
+
+The result is a `BKOrbit` or `nothing` if the fit fails. Check `orbit.regime`
+before interpreting the uncertainties. In the `:full` regime all six parameters
+are fitted. In the `:acceleration` regime the line-of-sight velocity is set
+to zero, with a variance estimated from the range of bound velocities.
+In the `:slope` regime the fit also favors a nearly circular orbit; a small
+residual alone does not establish the distance. Only the direct fit returns
+a slope-only solution at the initial orbit determination step. These are
+formal uncertainties. In particular, for short arcs the assumed velocity
+distribution and the linear approximation can affect the accuracy of a
+predicted uncertainty ellipse.
+
+The fit uses the configured planetary ephemeris and jet transport for the
+derivatives, without imposing the admissible region's `a_max`. The initial
+epoch is the first non-outlying observation. The earlier light emission time
+must still lie inside the ephemeris.
+
+Pass a `BKOrbit` to `orbitdetermination(od, orbit, params)` to refine it
+with the current optical observations. The fit tests the velocity constraints
+again, so new observations can remove the need for them. If a constraint
+is still needed, the result is a `BKOrbit`. Otherwise the result is a
+`LeastSquaresOrbit` from jet transport least squares. For this refinement,
+individual tracklets need not admit the distance measured over the whole
+arc. The propagation and Earth radius checks still apply.
+
 Next, to compute a preliminary orbit of 2024 XA1, we use the `initialorbitdetermination` function:
 ```@example 2024XA1
 params = Parameters(

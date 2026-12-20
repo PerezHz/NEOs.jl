@@ -262,6 +262,12 @@ end
 
 iszero(x::LeastSquaresOrbit) = x == zero(typeof(x))
 
+# Like JTLS, use a vector for the result even when the observations are a
+# view. A view cannot be constructed without its parent array.
+function zerolsorbit(od::OpticalODProblem{D, T}) where {D, T}
+    return zero(OpticalLeastSquaresOrbit{D, T, T, Vector{opticaltype(od)}})
+end
+
 # Evaluate integrations and residuals in fit deltas
 function evalfit(orbit::OpticalLeastSquaresOrbit{D, T, TaylorN{T}, O}) where {D, T, O}
     # Fit δs

@@ -58,8 +58,8 @@ end
     # chi-square. A half step recovers the original six-parameter fit.
     seed = bklinear(od, params)
     seed.abg[6] = 0.01
-    @test isnothing(bkmethod(od, params, seed, 2))
-    retried = bkmethod(od, params, seed, 15)
+    @test isnothing(bkmethod(od, params, seed; maxiter = 2))
+    retried = bkmethod(od, params, seed)
     @test retried.regime == :full
     @test retried() ≈ orbit()
 
@@ -174,4 +174,71 @@ end
             @test 160 < NEOs.semimajoraxis(keplerian(orbit, params)) < 190
         end
     end
+end
+
+@testset "Bernstein-Khushalani as a Gauss fallback" begin
+    params = Parameters(threads = false, verbose = false)
+    obs = read_optical_mpc80(joinpath(@__DIR__, "data", "2026JL48.txt"))
+    od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
+    @test iszero(initialorbitdetermination(od, params; methods = (Gauss(),)))
+    orbit = initialorbitdetermination(od, params)
+    @test orbit isa BKOrbit
+    @test notout(orbit) == length(obs)
+    @test nrms(orbit) < 0.2
+    direct = initialorbitdetermination(od, params; methods = (BernsteinKhushalani(),))
+    @test direct() ≈ orbit()
+    @test NEOs.covariance(direct) ≈ NEOs.covariance(orbit)
+
+    # A view must work both when Gauss fails and when BK is tried directly.
+    subset = ODProblem(newtonian!, view(obs, :); debias = ZeroDebiasing)
+    @test iszero(initialorbitdetermination(subset, params; methods = (Gauss(),)))
+    fallback = initialorbitdetermination(subset, params)
+    direct = initialorbitdetermination(subset, params; methods = (BernsteinKhushalani(),))
+    @test fallback() ≈ direct() ≈ orbit()
+
+    refined = orbitdetermination(od, orbit, params)
+    @test refined isa LeastSquaresOrbit
+    @test notout(refined) == length(obs)
+    @test nrms(refined) ≈ nrms(orbit) rtol = 1E-5
+    @test 42 < NEOs.semimajoraxis(keplerian(refined, params)) < 43
+
+    # A pair without a parallax measurement is not an automatic distance
+    # determination. Nearby objects should continue to the next method too.
+    pair = ODProblem(newtonian!, obs[1:2]; debias = ZeroDebiasing)
+    near = read_optical_mpc80(joinpath(@__DIR__, "data", "2024MK.txt"))[10:21]
+    for problem in (pair, ODProblem(newtonian!, near; debias = ZeroDebiasing))
+        result = initialorbitdetermination(problem, params; methods = (BernsteinKhushalani(),))
+        @test iszero(result)
+    end
+    short = orbitdetermination(pair, bkmethod(pair, params), params)
+    @test short.regime == :slope
+    @test iszero(short.abg[6])
+
+    # Preserve the radial velocity constraint at discovery, but release it
+    # when the second opposition determines all six parameters.
+    realobs = read_optical_mpc80(joinpath(@__DIR__, "data", "2025NE671.txt"))
+    discovery = ODProblem(newtonian!, realobs[1:16]; debias = ZeroDebiasing)
+    initial = initialorbitdetermination(discovery, params; methods = (BernsteinKhushalani(),))
+    constrained = orbitdetermination(discovery, initial, params)
+    @test constrained.regime == :acceleration
+    @test iszero(constrained.abg[6])
+    @test constrained.Γ ≈ initial.Γ
+    @test notout(constrained) == 16
+
+    recovery = ODProblem(newtonian!, realobs; debias = ZeroDebiasing)
+    for seed in (constrained, bkmethod(recovery, params))
+        fitted = orbitdetermination(recovery, seed, params)
+        @test fitted isa LeastSquaresOrbit
+        @test notout(fitted) == length(realobs)
+        @test nrms(fitted) < 0.15
+        @test 160 < NEOs.semimajoraxis(keplerian(fitted, params)) < 190
+        @test isposdef(Symmetric(NEOs.covariance(fitted)))
+    end
+    # A different first observation requires a new frame.
+    later = ODProblem(newtonian!, view(realobs, 7:26); debias = ZeroDebiasing)
+    fitted = orbitdetermination(later, constrained, params)
+    @test notout(fitted) == 20
+    @test nrms(fitted) < 0.15
+    @test params.jtlsmask
+    @test params.coeffstol == 10.0
 end

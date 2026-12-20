@@ -332,7 +332,7 @@ function gaussiod(od::OpticalODProblem{D, T, O}, params::Parameters{T}) where {D
         more than 6 degrees of freedom"
     set_od_order(params, Npar)
     # Pre-allocate orbit
-    orbit = zero(LeastSquaresOrbit{D, T, T, O, Nothing, Nothing})
+    orbit = zerolsorbit(od)
     # This function requires at least 3 observations
     length(optical) < 3 && return orbit
     # Preliminary orbits
