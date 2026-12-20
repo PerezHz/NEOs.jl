@@ -54,6 +54,15 @@ end
     @test 42 < NEOs.semimajoraxis(keplerian(orbit, params)) < 43
     @test isnothing(bkmethod(od, params; maxiter = 1))
 
+    # With this initial radial velocity the first correction increases
+    # chi-square. A half step recovers the original six-parameter fit.
+    seed = bklinear(od, params)
+    seed.abg[6] = 0.01
+    @test isnothing(bkmethod(od, params, seed, 2))
+    retried = bkmethod(od, params, seed, 15)
+    @test retried.regime == :full
+    @test retried() ≈ orbit()
+
     pair = ODProblem(newtonian!, obs[1:2]; debias = ZeroDebiasing)
     short = bkmethod(pair, params)
     @test short.regime == :slope

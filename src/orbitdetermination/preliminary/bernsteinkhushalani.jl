@@ -229,11 +229,20 @@ function bkmethod(od::OpticalODProblem{D, T}, params::Parameters{T}, seed,
                 fb = (a[4]^2 + a[5]^2) / (μ_S * a[3]^3) - 1
                 push!(V, fb / sqrt(T(3)))
             end
+            # Halve a correction that increased the sum of squares before
+            # testing convergence or deciding which velocities to constrain.
+            v = cte.(V)
+            cost = sum(abs2, v)
+            isfinite(cost) || return nothing
+            if cost > best
+                iter == maxiter && return nothing
+                @. x = (previous + x) / 2
+                continue
+            end
             # Solve directly with the whitened design matrix. Forming the
             # normal matrix squares the condition number on short arcs.
             J = TS.jacobian(V)[:, 1:n]
-            v = cte.(V)
-            all(isfinite, J) && all(isfinite, v) || return nothing
+            all(isfinite, J) || return nothing
             size(J, 1) >= n || break
             F = qr(J)
             rank(F.R) == n || break
@@ -243,16 +252,9 @@ function bkmethod(od::OpticalODProblem{D, T}, params::Parameters{T}, seed,
             # by less than 0.0001 times their uncertainties in quadrature.
             if norm(J * Δ) > 1E-4
                 iter == maxiter && return nothing
-                # Halve a correction that increased the sum of squares.
-                # A poor step is not evidence of an undetermined velocity.
-                cost = sum(abs2, v)
-                if cost > best
-                    @. x = (previous + x) / 2
-                else
-                    best = cost
-                    copyto!(previous, x)
-                    x[1:n] .-= scale .* Δ
-                end
+                best = cost
+                copyto!(previous, x)
+                x[1:n] .-= scale .* Δ
                 continue
             end
             R = inv(UpperTriangular(F.R))
