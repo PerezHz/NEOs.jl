@@ -19,6 +19,7 @@ include("abstractorbit/preliminaryorbit.jl")
 include("abstractorbit/leastsquaresorbit.jl")
 include("preliminary/mmov.jl")
 include("preliminary/gauss.jl")
+include("preliminary/bernsteinkhushalani.jl")
 include("jtls.jl")
 
 # Default naive initial conditions for iod

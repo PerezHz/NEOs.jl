@@ -7,6 +7,7 @@ testfiles = (
     "radar.jl",
     "propagation.jl",
     "orbitdetermination.jl",
+    "bk.jl",
     "impactmonitoring.jl",
     "recipes.jl",
     "aqua.jl",
