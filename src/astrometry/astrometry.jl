@@ -107,7 +107,7 @@ end
 
 function _detect_optical_astrometry_format(io::IO)
     for line in eachline(io)
-        s = strip(chopprefix(line, '\ufeff'))
+        s = strip(chopprefix(line, "\ufeff"))
         isempty(s) && continue
         startswith(s, '<') && return ADESXMLFormat()
         if startswith(s, '#') || startswith(s, '!') || occursin('|', s)

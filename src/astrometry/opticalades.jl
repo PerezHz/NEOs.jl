@@ -266,7 +266,7 @@ end
 function parse_optical_ades(fmt::AbstractADESFormat, text::AbstractString;
                             eop::EOPIAU = EOP_IAU2000A)
     optical = OpticalADES{Float64}[]
-    _parse_optical_ades!(optical, fmt, chopprefix(text, '\ufeff'), eop)
+    _parse_optical_ades!(optical, fmt, chopprefix(text, "\ufeff"), eop)
     # Eliminate repeated entries across all observation blocks and sort by date.
     return sort!(unique!(optical))
 end
@@ -284,14 +284,22 @@ function _parse_optical_ades!(optical, fmt::ADESXMLFormat, parent::LazyNode, eop
             _parse_optical_ades!(optical, fmt, line, eop)
         elseif tag(line) in ("optical", "occultation")
             # XML.jl 0.4 preserves whitespace between elements as text nodes.
-            fields = ((lowercase(tag(c)), XML.value(first(children(c)))) for c in children(line)
-                      if XML.nodetype(c) == XML.Element && !isempty(children(c)))
+            fields = ((lowercase(tag(c)), XML.value(v)) for c in children(line)
+                      if XML.nodetype(c) == XML.Element for v in Iterators.take(children(c), 1))
             push!(optical, _ades_observation(fields, XML.write(line), eop))
         end
     end
 end
 
-function _parse_optical_ades!(optical, ::ADESPSVFormat, text, eop)
+# The version is declared once per file, even when it contains several blocks.
+const ADES_PSV_VERSION = r"^#\h*version\h*=\h*(\S+)\h*(?:\n|$)"
+
+function _psv_version(source)
+    m = match(ADES_PSV_VERSION, source)
+    return isnothing(m) ? "" : m[1]
+end
+
+function _parse_optical_ades!(optical, ::ADESPSVFormat, text::AbstractString, eop)
     version = ""
     context = String[]
     columns = String[]
@@ -306,7 +314,7 @@ function _parse_optical_ades!(optical, ::ADESPSVFormat, text, eop)
                 empty!(columns)
                 empty!(context)
             end
-            if occursin(r"^#\s*version\s*=", s)
+            if !isempty(_psv_version(s))
                 version = string(s, '\n')
             else
                 push!(context, line)
@@ -329,9 +337,11 @@ function _parse_optical_ades!(optical, ::ADESPSVFormat, text, eop)
             continue
         end
         isempty(columns) && throw(ArgumentError("Missing ADES PSV header before line $i"))
-        length(values) == length(columns) || throw(ArgumentError(
-            "Expected $(length(columns)) ADES PSV fields on line $i, got $(length(values))"))
-        any(j -> isempty(strip(values[j])), required) &&
+        # Trailing optional fields can be omitted. zip leaves them at their
+        # defaults, just as for empty fields between separators.
+        length(values) <= length(columns) || throw(ArgumentError(
+            "Expected at most $(length(columns)) ADES PSV fields on line $i, got $(length(values))"))
+        any(j -> j > length(values) || isempty(strip(values[j])), required) &&
             throw(ArgumentError("Missing ADES PSV station or observation time on line $i"))
         try
             obs = _ades_observation(zip(columns, values), string(header, '\n', line), eop)
@@ -411,11 +421,16 @@ between XML and PSV.
 function write_optical_ades(obs::AbstractVector{OpticalADES{T}},
                            filename::AbstractString) where {T <: Real}
     ext = lowercase(splitext(filename)[2])
-    xml = isempty(obs) ? ext != ".psv" : startswith(first(obs).source, '<')
+    xml = isempty(obs) || startswith(first(obs).source, '<')
     all(x -> startswith(x.source, '<') == xml, obs) ||
         throw(ArgumentError("Cannot write XML and PSV observations to the same file"))
     if (xml && ext == ".psv") || (!xml && ext == ".xml")
         throw(ArgumentError("Output filename does not match the original ADES format"))
+    end
+    if !xml
+        version = _psv_version(first(obs).source)
+        all(x -> _psv_version(x.source) == version, obs) ||
+            throw(ArgumentError("Cannot combine observations from different ADES PSV versions"))
     end
     fmt = xml ? ADESXMLFormat() : ADESPSVFormat()
     open(filename, "w") do file
@@ -441,7 +456,7 @@ function _write_optical_ades(file, ::ADESPSVFormat, obs)
         # Sorting can interleave observations from different blocks. Repeat
         # the context and column names when they change, but not the version.
         if header != previous
-            block = isempty(previous) ? header : replace(header, r"^#\s*version\s*=.*\n" => "")
+            block = isempty(previous) ? header : replace(header, ADES_PSV_VERSION => "")
             println(file, block)
             previous = header
         end

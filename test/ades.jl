@@ -29,6 +29,7 @@ using NEOs: OpticalADES, parse_optical_ades
           <optical>
             <trkSub>TEST</trkSub><mode>CCD</mode><stn>691</stn><trkID>id1</trkID>
             <obsTime>2024-01-01T06:00:00Z</obsTime><ra>12</ra><dec>-5</dec>
+            <rmsRA/><rmsDec> </rmsDec>
           </optical>
           <optical>
             <trkSub>TEST</trkSub><mode>CCD</mode><stn>691</stn><trkID>id1</trkID>
@@ -68,8 +69,11 @@ using NEOs: OpticalADES, parse_optical_ades
             @test read_optical_ades(file; format) == b
         end
         @test_throws ArgumentError fetch_optical_astrometry("433"; format = :psv)
+        other = parse_optical_ades(replace(psv, "version=2022" => "version=2017"))
+        before = read(file)
+        @test_throws ArgumentError write_optical_ades([b[1], other[2]], file)
         @test_throws ArgumentError write_optical_ades([a[1], b[2]], file)
-        @test read_optical_astrometry(file) == b
+        @test read(file) == before
         @test_throws ArgumentError write_optical_ades(b, joinpath(dir, "out.xml"))
         out = joinpath(dir, "out.psv")
         write_optical_ades(b, out)
@@ -87,6 +91,12 @@ using NEOs: OpticalADES, parse_optical_ades
     rows = parse_optical_ades("$header\n$firstrow\n$occ")
     @test length(rows) == 2
     @test ra(last(rows)) ≈ deg2rad(12) + arcsec2rad(1.0)
+    shortrow = "TEST | CCD | 691 | 2024-01-01T06:00:00Z | 12 | -5"
+    shortobs = only(parse_optical_ades("$header\n$shortrow"))
+    @test measure(shortobs) == measure(first(b))
+    @test isnan(shortobs.rmsra) && isempty(trackletid(shortobs))
+    @test_throws ArgumentError parse_optical_ades("$header\nTEST|CCD|691")
+    @test_throws ArgumentError parse_optical_ades("$header\n" * replace(shortrow, " | -5" => ""))
     @test_throws ArgumentError parse_optical_ades(firstrow)
     @test_throws ArgumentError parse_optical_ades("$header\n$firstrow|unexpected")
     @test_throws ArgumentError parse_optical_ades("$header|ra\n$firstrow|13")
