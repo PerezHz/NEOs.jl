@@ -299,6 +299,12 @@ function _psv_version(source)
     return isnothing(m) ? "" : m[1]
 end
 
+# A separator alone is not enough: '|' can also be an MPC80 program code.
+function _is_psv_header(values)
+    return any(x -> strip(x) == "obsTime", values) &&
+           all(x -> !isempty(strip(x)) && isletter(first(strip(x))), values)
+end
+
 function _parse_optical_ades!(optical, ::ADESPSVFormat, text::AbstractString, eop)
     version = ""
     context = String[]
@@ -310,10 +316,7 @@ function _parse_optical_ades!(optical, ::ADESPSVFormat, text::AbstractString, eo
         isempty(s) && continue
         if startswith(s, '#') || startswith(s, '!')
             # A new observation block can have different columns and context.
-            if !isempty(columns)
-                empty!(columns)
-                empty!(context)
-            end
+            empty!(columns)
             if !isempty(_psv_version(s))
                 version = string(s, '\n')
             else
@@ -323,8 +326,7 @@ function _parse_optical_ades!(optical, ::ADESPSVFormat, text::AbstractString, eo
         end
 
         values = split(line, '|'; keepempty = true)
-        if any(x -> strip(x) == "obsTime", values) && all(x -> !isempty(strip(x)) &&
-                isletter(first(strip(x))), values)
+        if _is_psv_header(values)
             columns = lowercase.(strip.(values))
             if !allunique(columns) || !("stn" in columns) ||
                !(("ra" in columns && "dec" in columns) ||
@@ -334,6 +336,8 @@ function _parse_optical_ades!(optical, ::ADESPSVFormat, text::AbstractString, eo
             required = findall(in(("stn", "obstime")), columns)
             # Keep enough of the original block to write sorted or selected rows.
             header = string(version, join(context, '\n'), isempty(context) ? "" : "\n", line)
+            # The context belongs only to this header, not to a later standalone header.
+            empty!(context)
             continue
         end
         isempty(columns) && throw(ArgumentError("Missing ADES PSV header before line $i"))

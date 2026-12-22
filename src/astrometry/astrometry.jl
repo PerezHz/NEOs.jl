@@ -110,7 +110,7 @@ function _detect_optical_astrometry_format(io::IO)
         s = strip(chopprefix(line, "\ufeff"))
         isempty(s) && continue
         startswith(s, '<') && return ADESXMLFormat()
-        if startswith(s, '#') || startswith(s, '!') || occursin('|', s)
+        if startswith(s, '#') || startswith(s, '!') || _is_psv_header(eachsplit(s, '|'))
             return ADESPSVFormat()
         end
         return MPC80Format()

@@ -81,8 +81,21 @@ using NEOs: OpticalADES, parse_optical_ades
         @test getfield.(read_optical_ades(out), :source) == getfield.(b, :source)
         write_optical_ades(b[2:2], out)
         @test only(read_optical_ades(out)).source == b[2].source
+
+        # A standalone header ends the preceding observatory's block.
+        g96 = replace(lastrow, "691" => "G96")
+        rows = parse_optical_ades("# version=2022\n# observatory\n! mpcCode 691\n" *
+                                  "$header\n$firstrow\n$header\n$g96")
+        @test occursin("! mpcCode 691", first(rows).source)
+        write_optical_ades(rows[2:2], out)
+        @test read(out, String) == "# version=2022\n$header\n$g96\n"
+
         write_optical_ades(a, file)
         @test read_optical_astrometry(file; format = ADESXMLFormat()) == b
+
+        # A vertical bar in column 14 is an MPC80 program code, not a PSV separator.
+        write(file, "     K11D10V*|C2011 02 26.30148 10 35 36.34 +06 07 35.5          21.1 Vr~0TBhG96\n")
+        @test only(read_optical_astrometry(file)) == only(read_optical_mpc80(file))
     end
 
     # Unblocked observations, with a new header for an occultation.
