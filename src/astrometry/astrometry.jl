@@ -23,19 +23,19 @@ include("opticalresidual.jl")
 """
     read_optical_astrometry(filename; format = :auto)
 
-Read optical astrometry from `filename`, optionally detecting the file format.
-Supported formats are `:auto`, `:ades`, `:mpc80`, and `:obs80`.
+Read optical astrometry from `filename`. By default, detect the format from the
+contents of the file. Use `:ades` for either ADES representation, or specify
+`:xml`, `:psv` or `:mpc80` (also `:obs80`). The corresponding format objects
+`ADESXMLFormat()`, `ADESPSVFormat()` and `MPC80Format()` are also accepted.
 """
 function read_optical_astrometry(filename::AbstractString; format = :auto)
-    fmt = _normalize_optical_astrometry_format(format)
-    fmt = fmt === :auto ? _detect_optical_astrometry_format(filename) : fmt
-    return _read_optical_astrometry(Val(fmt), filename)
+    return _read_optical_astrometry(_optical_format(format, filename), filename)
 end
 
-_read_optical_astrometry(::Val{:ades}, filename::AbstractString) =
-    read_optical_ades(filename)
+_read_optical_astrometry(fmt::AbstractADESFormat, filename::AbstractString) =
+    read_optical_ades(filename; format = fmt)
 
-_read_optical_astrometry(::Val{:mpc80}, filename::AbstractString) =
+_read_optical_astrometry(::MPC80Format, filename::AbstractString) =
     read_optical_mpc80(filename)
 
 """
@@ -45,15 +45,16 @@ Fetch optical astrometry for small-body `input` in the specified format.
 Supported formats are `:auto`, `:ades`, `:mpc80`, and `:obs80`.
 """
 function fetch_optical_astrometry(input::AbstractString; format = :auto)
-    fmt = _normalize_optical_astrometry_format(format)
-    fmt = fmt === :auto ? :ades : fmt
-    return _fetch_optical_astrometry(Val(fmt), input)
+    return _fetch_optical_astrometry(_optical_format(format), input)
 end
 
-_fetch_optical_astrometry(::Val{:ades}, input::AbstractString) =
+_fetch_optical_astrometry(::ADESXMLFormat, input::AbstractString) =
     fetch_optical_ades(input, MPC)
 
-_fetch_optical_astrometry(::Val{:mpc80}, input::AbstractString) =
+_fetch_optical_astrometry(::ADESPSVFormat, input::AbstractString) =
+    throw(ArgumentError("PSV is supported for local files only. Use :ades to fetch observations."))
+
+_fetch_optical_astrometry(::MPC80Format, input::AbstractString) =
     fetch_optical_mpc80(input, MPC)
 
 """
@@ -61,7 +62,8 @@ _fetch_optical_astrometry(::Val{:mpc80}, input::AbstractString) =
 
 Load optical astrometry from `input` in the specified format.
 Argument `input` can be either a file or a designation.
-Supported formats are `:auto`, `:ades`, `:mpc80`, and `:obs80`.
+See [`read_optical_astrometry`](@ref) and [`fetch_optical_astrometry`](@ref).
+Both ADES representations return the format name `"ades"`.
 """
 function load_optical_astrometry(input::AbstractString; format = :auto)
     if isfile(input)
@@ -77,24 +79,43 @@ astrometry_format(::AbstractVector{<:OpticalMPC80}) = "mpc80"
 
 function _normalize_optical_astrometry_format(format)
     fmt = lowercase(strip(String(format)))
-    if fmt in ("auto", "ades", "xml")
-        return fmt == "xml" ? :ades : Symbol(fmt)
+    if fmt in ("auto", "ades", "xml", "psv")
+        return Symbol(fmt)
     elseif fmt in ("mpc80", "obs80")
         return :mpc80
     else
         throw(ArgumentError(
-            "Unknown input format: $format. Use auto, ades, mpc80, or obs80."
+            "Unknown input format: $format. Use auto, ades, xml, psv, mpc80, or obs80."
         ))
     end
 end
 
-function _detect_optical_astrometry_format(filename::AbstractString)
-    for line in eachline(filename)
-        stripped = strip(line)
-        isempty(stripped) && continue
-        return startswith(stripped, '<') ? :ades : :mpc80
+# For designations the MPC provides ADES as XML. For local files, inspect the
+# first non-empty line rather than relying on a particular filename extension.
+function _optical_format(format, filename = nothing)
+    format isa AbstractAstrometryFormat && return format
+    fmt = _normalize_optical_astrometry_format(format)
+    fmt === :mpc80 && return MPC80Format()
+    fmt === :psv && return ADESPSVFormat()
+    (fmt === :xml || isnothing(filename)) && return ADESXMLFormat()
+    detected = open(_detect_optical_astrometry_format, filename)
+    if fmt === :ades && !(detected isa AbstractADESFormat)
+        throw(ArgumentError("Expected ADES XML or PSV in $filename"))
     end
-    throw(ArgumentError("Cannot detect astrometry format from empty file: $filename"))
+    return detected
+end
+
+function _detect_optical_astrometry_format(io::IO)
+    for line in eachline(io)
+        s = strip(chopprefix(line, '\ufeff'))
+        isempty(s) && continue
+        startswith(s, '<') && return ADESXMLFormat()
+        if startswith(s, '#') || startswith(s, '!') || occursin('|', s)
+            return ADESPSVFormat()
+        end
+        return MPC80Format()
+    end
+    throw(ArgumentError("Cannot detect astrometry format from empty input"))
 end
 
 # Radar astrometry

@@ -4,6 +4,7 @@ testfiles = (
     "common.jl",
     "astrometry.jl",
     "optical.jl",
+    "ades.jl",
     "radar.jl",
     "propagation.jl",
     "orbitdetermination.jl",

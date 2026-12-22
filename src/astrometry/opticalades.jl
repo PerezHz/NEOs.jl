@@ -48,7 +48,7 @@ An optical astrometric observation in the Minor Planet Center ADES format.
     circumstances.
 - `remarks::String`: a comment provided by the observer.
 - `deprecated::String`: deprecation flag.
-- `source::String`: original record.
+- `source::String`: original XML record or PSV row with its block header.
 
 !!! reference
     The Minor Planet Center ADES format is described at:
@@ -207,80 +207,142 @@ function adesparse(name, ::Type{T}, x) where {T <: Real}
     end
 end
 
-@eval begin
-    function parse_optical_ades(text::String; eop::EOPIAU = EOP_IAU2000A)
-        # Parse XML
-        node = parse(LazyNode, text)
-        # Locate the root <ades> element and its observation elements by node type:
-        # XML.jl >= 0.4 preserves inter-element whitespace as Text nodes, so positional
-        # indexing (node[2]) and unfiltered children iteration would hit Text nodes.
-        root = only(filter(n -> XML.nodetype(n) == XML.Element, children(node)))
-        obs = filter(n -> XML.nodetype(n) == XML.Element, children(root))
-        isempty(obs) && return OpticalADES{Float64}[]
-        # Main parse loop
-        optical = Vector{OpticalADES{Float64}}(undef, length(obs))
-        for (i, line) in enumerate(obs)
-            $([:(
-                $(name) = astrometrydefault($(fieldtype(OpticalADES{Float64}, name)))
-            ) for name in fieldnames(OpticalADES{Float64}) if name ∉ (:timeofday, :source)
-            ]...)
-            for child in children(line)
-                XML.nodetype(child) == XML.Element || continue
-                name = lowercase(tag(child))
-                # first(child) relied on LazyNode iteration, removed in XML.jl 0.4;
-                # go through children (works on both 0.3 and 0.4)
-                grandchildren = children(child)
-                isempty(grandchildren) && continue
-                v = XML.value(first(grandchildren))
-                isnothing(v) && continue
-                x = strip(v)
-                $(
-                    let
-                        fields = [n for n in fieldnames(OpticalADES{Float64}) if n ∉ (:timeofday, :source)]
-                        expr = :(nothing)
-                        for name in reverse(fields)
-                            T = fieldtype(OpticalADES{Float64}, name)
-                            sname = string(name)
-                            qname = QuoteNode(name)
-                            expr = :(
-                                if name == $sname
-                                    $(name) = adesparse($qname, $T, x)
-                                else
-                                    $expr
-                                end
-                            )
+# Both representations supply pairs of field names and values. Use the same
+# defaults, units and observing circumstances for each optical observation.
+@eval function _ades_observation(fields, source, eop)
+    $([:(
+        $(name) = astrometrydefault($(fieldtype(OpticalADES{Float64}, name)))
+    ) for name in fieldnames(OpticalADES{Float64}) if name ∉ (:timeofday, :source)
+    ]...)
+    for (name, value) in fields
+        isnothing(value) && continue
+        x = strip(value)
+        isempty(x) && continue
+        $(
+            let
+                fields = [n for n in fieldnames(OpticalADES{Float64}) if n ∉ (:timeofday, :source)]
+                expr = :(nothing)
+                for name in reverse(fields)
+                    T = fieldtype(OpticalADES{Float64}, name)
+                    sname = string(name)
+                    qname = QuoteNode(name)
+                    expr = :(
+                        if name == $sname
+                            $(name) = adesparse($qname, $T, x)
+                        else
+                            $expr
                         end
-                        expr
-                    end
-                )
+                    )
+                end
+                expr
             end
-            # Satellite observatories
-            if istwoliner(stn)
-                frame = isempty(sys) ? stn.frame : sys
-                coords = SVector{3, Float64}(pos1, pos2, pos3)
-                stn = ObservatoryMPC(stn; frame, coords)
-            end
-            # Occultation observations
-            if mode == "OCC"
-                dec = decstar + deltadec
-                ra = rastar + deltara / cos(dec)
-            end
-            # Source string
-            source = XML.write(line)
-            # Time of day
-            timeofday = TimeOfDay(stn, obstime; eop)
-            # Assemble observation
-            optical[i] = OpticalADES{Float64}($(
-                [name for name in fieldnames(OpticalADES{Float64})]...
-            ))
-        end
-        # Eliminate repeated entries
-        unique!(optical)
-        # Sort by date
-        sort!(optical)
-
-        return optical
+        )
     end
+    # Satellite observatories
+    if istwoliner(stn)
+        frame = isempty(sys) ? stn.frame : sys
+        coords = SVector{3, Float64}(pos1, pos2, pos3)
+        stn = ObservatoryMPC(stn; frame, coords)
+    end
+    # Occultation observations
+    if mode == "OCC"
+        dec = decstar + deltadec
+        ra = rastar + deltara / cos(dec)
+    end
+    # Time of day
+    timeofday = TimeOfDay(stn, obstime; eop)
+    # Assemble observation
+    return OpticalADES{Float64}($(
+        [name for name in fieldnames(OpticalADES{Float64})]...
+    ))
+end
+
+function parse_optical_ades(text::AbstractString; eop::EOPIAU = EOP_IAU2000A)
+    fmt = _detect_optical_astrometry_format(IOBuffer(text))
+    fmt isa AbstractADESFormat || throw(ArgumentError("Expected ADES XML or PSV"))
+    return parse_optical_ades(fmt, text; eop)
+end
+
+function parse_optical_ades(fmt::AbstractADESFormat, text::AbstractString;
+                            eop::EOPIAU = EOP_IAU2000A)
+    optical = OpticalADES{Float64}[]
+    _parse_optical_ades!(optical, fmt, chopprefix(text, '\ufeff'), eop)
+    # Eliminate repeated entries across all observation blocks and sort by date.
+    return sort!(unique!(optical))
+end
+
+function _parse_optical_ades!(optical, fmt::ADESXMLFormat, text::AbstractString, eop)
+    node = parse(LazyNode, text)
+    root = only(filter(n -> XML.nodetype(n) == XML.Element, children(node)))
+    _parse_optical_ades!(optical, fmt, root, eop)
+end
+
+function _parse_optical_ades!(optical, fmt::ADESXMLFormat, parent::LazyNode, eop)
+    for line in children(parent)
+        XML.nodetype(line) == XML.Element || continue
+        if tag(line) in ("obsBlock", "obsData")
+            _parse_optical_ades!(optical, fmt, line, eop)
+        elseif tag(line) in ("optical", "occultation")
+            # XML.jl 0.4 preserves whitespace between elements as text nodes.
+            fields = ((lowercase(tag(c)), XML.value(first(children(c)))) for c in children(line)
+                      if XML.nodetype(c) == XML.Element && !isempty(children(c)))
+            push!(optical, _ades_observation(fields, XML.write(line), eop))
+        end
+    end
+end
+
+function _parse_optical_ades!(optical, ::ADESPSVFormat, text, eop)
+    version = ""
+    context = String[]
+    columns = String[]
+    required = Int[]
+    header = ""
+    for (i, line) in enumerate(eachline(IOBuffer(text)))
+        s = strip(line)
+        isempty(s) && continue
+        if startswith(s, '#') || startswith(s, '!')
+            # A new observation block can have different columns and context.
+            if !isempty(columns)
+                empty!(columns)
+                empty!(context)
+            end
+            if occursin(r"^#\s*version\s*=", s)
+                version = string(s, '\n')
+            else
+                push!(context, line)
+            end
+            continue
+        end
+
+        values = split(line, '|'; keepempty = true)
+        if any(x -> strip(x) == "obsTime", values) && all(x -> !isempty(strip(x)) &&
+                isletter(first(strip(x))), values)
+            columns = lowercase.(strip.(values))
+            if !allunique(columns) || !("stn" in columns) ||
+               !(("ra" in columns && "dec" in columns) ||
+                 all(in(columns), ("rastar", "decstar", "deltara", "deltadec")))
+                throw(ArgumentError("Invalid optical ADES PSV header on line $i"))
+            end
+            required = findall(in(("stn", "obstime")), columns)
+            # Keep enough of the original block to write sorted or selected rows.
+            header = string(version, join(context, '\n'), isempty(context) ? "" : "\n", line)
+            continue
+        end
+        isempty(columns) && throw(ArgumentError("Missing ADES PSV header before line $i"))
+        length(values) == length(columns) || throw(ArgumentError(
+            "Expected $(length(columns)) ADES PSV fields on line $i, got $(length(values))"))
+        any(j -> isempty(strip(values[j])), required) &&
+            throw(ArgumentError("Missing ADES PSV station or observation time on line $i"))
+        try
+            obs = _ades_observation(zip(columns, values), string(header, '\n', line), eop)
+            isfinite(obs.ra) && isfinite(obs.dec) || throw(ArgumentError("Missing optical position"))
+            push!(optical, obs)
+        catch err
+            err isa Union{ArgumentError, BoundsError, InexactError} || rethrow()
+            throw(ArgumentError("Invalid ADES PSV observation on line $i: $(sprint(showerror, err))"))
+        end
+    end
+    isempty(header) && throw(ArgumentError("Missing optical ADES PSV header"))
 end
 
 """
@@ -323,40 +385,66 @@ function fetch_optical_ades(id::AbstractString, ::Type{NEOCP};
 end
 
 """
-    read_optical_ades(filename; kwargs...)
+    read_optical_ades(filename; format = :auto, eop = EOP_IAU2000A)
 
-Read from `filename` a vector of optical astrometry in the Minor Planet
-Center ADES format.
+Read optical observations in ADES XML or PSV format from `filename`.
+Both representations return a vector of `OpticalADES` observations.
 
 # Keyword arguments
 
+- `format`: detect the format from the file (default), or specify `:xml` or `:psv`.
 - `eop::EOPIAU`: Earth Orientation Parameters (default: `EOP_IAU2000A`).
 """
-function read_optical_ades(filename::AbstractString; eop::EOPIAU = EOP_IAU2000A)
-    # Read file
-    text = read(filename, String)
-    # Parse observations
-    optical = parse_optical_ades(text; eop)
-
-    return optical
+function read_optical_ades(filename::AbstractString; format = :auto, eop::EOPIAU = EOP_IAU2000A)
+    fmt = _optical_format(format, filename)
+    fmt isa AbstractADESFormat || throw(ArgumentError("Expected ADES XML or PSV in $filename"))
+    return parse_optical_ades(fmt, read(filename, String); eop)
 end
 
 """
     write_optical_ades(obs, filename)
 
-Write `obs` to `filename` in the Minor Planet Center ADES format.
+Write `obs` to `filename` in their original ADES representation (XML or PSV).
+All observations must have the same representation. This does not convert
+between XML and PSV.
 """
 function write_optical_ades(obs::AbstractVector{OpticalADES{T}},
                            filename::AbstractString) where {T <: Real}
+    ext = lowercase(splitext(filename)[2])
+    xml = isempty(obs) ? ext != ".psv" : startswith(first(obs).source, '<')
+    all(x -> startswith(x.source, '<') == xml, obs) ||
+        throw(ArgumentError("Cannot write XML and PSV observations to the same file"))
+    if (xml && ext == ".psv") || (!xml && ext == ".xml")
+        throw(ArgumentError("Output filename does not match the original ADES format"))
+    end
+    fmt = xml ? ADESXMLFormat() : ADESPSVFormat()
     open(filename, "w") do file
-        write(file, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        write(file, "<ades version=\"2017\">\n")
-        # Optical observations
-        for i in eachindex(obs)
-            for s in eachsplit(obs[i].source, '\n')
-                write(file, "  ", s, "\n")
-            end
+        _write_optical_ades(file, fmt, obs)
+    end
+end
+
+function _write_optical_ades(file, ::ADESXMLFormat, obs)
+    write(file, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    write(file, "<ades version=\"2017\">\n")
+    for x in obs
+        for s in eachsplit(x.source, '\n')
+            write(file, "  ", s, "\n")
         end
-        write(file, "</ades>")
+    end
+    write(file, "</ades>")
+end
+
+function _write_optical_ades(file, ::ADESPSVFormat, obs)
+    previous = ""
+    for x in obs
+        header, row = rsplit(x.source, '\n'; limit = 2)
+        # Sorting can interleave observations from different blocks. Repeat
+        # the context and column names when they change, but not the version.
+        if header != previous
+            block = isempty(previous) ? header : replace(header, r"^#\s*version\s*=.*\n" => "")
+            println(file, block)
+            previous = header
+        end
+        println(file, row)
     end
 end
