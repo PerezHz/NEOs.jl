@@ -12,7 +12,8 @@ parse optical astrometry in three different formats:
 - The Minor Planet Center's [80-column](https://docs.minorplanetcenter.net/mpc-ops-docs/observations/mpc1992-format/) format,
     represented internally as `OpticalMPC80`.
 - The Minor Planet Center's [ADES](https://github.com/IAU-ADES/ADES-Master/blob/master/ADES_Description.pdf) format,
-    represented internally as `OpticalADES`.
+    in XML or pipe-separated value (PSV) files, both represented internally as
+    `OpticalADES`.
 - The OrbFit's [RWO](https://neo.ssa.esa.int/objects/help#obs) format,
     represented internally as `OpticalRWO`.
 
@@ -36,15 +37,31 @@ which leverage the Minor Planet Center's [Observations API](https://docs.minorpl
 
 Also, we can read and write observations from a file in a similar fashion:
 ```julia
-# Read
+# Read and write observations in their original format
 optical = read_optical_mpc80("2024YR4.txt")
+write_optical_mpc80(optical, "observations.txt")
 optical = read_optical_ades("2024YR4.xml")
+write_optical_ades(optical, "observations.xml")
 optical = read_optical_rwo("2024YR4.rwo")
-# Write
-write_optical_mpc80(optical, "2024YR4.txt")
-write_optical_ades(optical, "2024YR4.xml")
-write_optical_rwo(optical, "2024YR4.rwo")
+write_optical_rwo(optical, "observations.rwo")
 ```
+
+For MPC80 and ADES files, `read_optical_astrometry` detects the format from the
+contents of the file. We can also specify the format:
+
+```julia
+optical = read_optical_astrometry("observations.psv")
+optical = read_optical_astrometry("observations.psv"; format = ADESPSVFormat())
+optical = read_optical_ades("observations.psv"; format = :psv)
+write_optical_ades(optical[1:3], "subset.psv")
+```
+
+The ADES reader uses the column names in each PSV observation block. As with
+XML, it sorts the observations by date and removes duplicates. The reported
+uncertainties are available to `SourceWeights` in both cases. The writer keeps
+the original records, including the PSV headers needed to read a subset of the
+observations. It does not convert between XML and PSV. Observations fetched
+from the MPC in ADES format are still read as XML.
 
 Regardless of the format, we can access the most important information in an optical observation
 using the same functions:

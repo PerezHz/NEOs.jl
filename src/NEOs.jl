@@ -60,6 +60,7 @@ export julian2etsecs, etsecs2julian, dtutc2tt, tt2dtutc, dtutc2et, et2dtutc,
 export loadjpleph, sunposvel, earthposvel, moonposvel, apophisposvel197, apophisposvel199,
        tt_tdb, dtt_tdb
 # Minor bodies astrometry interface
+export AbstractAstrometryFormat, AbstractADESFormat, ADESXMLFormat, ADESPSVFormat, MPC80Format
 export MPC, NEOCP, NEOCC, NEODyS2, JPL
 export UniformWeights, SourceWeights, Veres17, CustomWeights, radeccovariance,
        weightmatrix

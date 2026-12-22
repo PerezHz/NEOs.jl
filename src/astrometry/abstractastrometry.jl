@@ -40,6 +40,21 @@ Supertye for the astrometry sources interface.
 """
 abstract type AbstractAstrometrySource <: AbstractAstrometry end
 
+"""Supertype for the formats used to read and write astrometry."""
+abstract type AbstractAstrometryFormat <: AbstractAstrometry end
+
+"""Supertype for the representations of the Astrometry Data Exchange Standard (ADES)."""
+abstract type AbstractADESFormat <: AbstractAstrometryFormat end
+
+"""ADES observations in XML format."""
+struct ADESXMLFormat <: AbstractADESFormat end
+
+"""ADES observations in pipe-separated value (PSV) format."""
+struct ADESPSVFormat <: AbstractADESFormat end
+
+"""Observations in the Minor Planet Center 80-column format."""
+struct MPC80Format <: AbstractAstrometryFormat end
+
 """
     AbstractAstrometryObservation{T <: Real} <: AbstractAstrometry
 
