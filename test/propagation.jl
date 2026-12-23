@@ -754,6 +754,14 @@ end
         taylorizeddelaytests(observatory.(radar_Apophis), date.(radar_Apophis),
             q0, sol_bwd, sol_fwd, params)
 
+        # Reusing the optical buffer must also reproduce the derivatives.
+        let x = first(optical_Apophis)
+            buffer = NEOs.OpticalBuffer(q0[1], x)
+            eph = (xvs = params.eph_su, xve = params.eph_ea, xva = (sol_bwd, sol_fwd))
+            angles = deepcopy(compute_radec(x, buffer; eph...))
+            @test compute_radec(x, buffer; eph...) == angles
+        end
+
         # Compute mean radar (time-delay and Doppler-shift) residuals
         res_del = residual.(res_radar[mask_del])
         res_dop = residual.(res_radar[mask_dop])

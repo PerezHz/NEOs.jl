@@ -149,6 +149,8 @@ function deflected_radec!(buffer::OpticalBuffer{T, U}, E_H_vec, E_H,
         end
         dot3D!(q_dot_e, q_vec, e_vec, aux1, ord)
         TS.add!(g2, 1, q_dot_e, ord)
+        # Division of a scalar by a TaylorN accumulates into this coefficient.
+        TS.zero!(g1_div_g2, ord)
         TS.div!(g1_div_g2, g1, g2, ord)
         dot3D!(u_dot_q, u_vec, q_vec, aux1, ord)
         dot3D!(e_dot_u, e_vec, u_vec, aux1, ord)
