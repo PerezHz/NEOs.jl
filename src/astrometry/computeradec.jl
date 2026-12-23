@@ -163,6 +163,27 @@ function optical_astrometry(
     return α[0], δ[0], α[1], δ[1]
 end
 
+# Project the RA rate at the predicted declination, not the observed one.
+function projectedrates(prediction::NTuple{4, Real})
+    _, δ, vα, vδ = prediction
+    return vα * cos(arcsec2rad(δ)), vδ
+end
+
+"""
+    skymotion(prediction)
+
+Given the four values returned by [`optical_astrometry`](@ref), return the
+eastward and northward components of the motion and the angular speed
+[arcsec/sec], and the position angle [deg] east of north. The position
+angle is undefined (`NaN`) for a stationary object.
+"""
+function skymotion(prediction::NTuple{4, Real})
+    east, north = projectedrates(prediction)
+    rate = hypot(east, north)
+    pa = isfinite(rate) && !iszero(rate) ? mod(rad2deg(atan(east, north)), 360) : NaN
+    return (; east, north, rate, pa)
+end
+
 # Gravitational deflection of light (Explanatory Supplement to the
 # Astronomical Almanac, 2014, section 7.4.1.4) and angles in arcsec.
 function deflected_radec!(buffer, E_H_vec, E_H, geometry)

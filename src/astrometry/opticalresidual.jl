@@ -77,6 +77,29 @@ ddec(x::OpticalResidual) = x.ddec
 setoutlier(x::OpticalResidual{T, U}, y::Bool) where {T, U} = OpticalResidual{T, U}(
     ra(x), dec(x), weight(x), dra(x), ddec(x), y)
 
+"""
+    track_residuals(res, prediction)
+    track_residuals(res, east, north)
+
+Resolve an optical residual into along-track and cross-track components
+[arcsec] and the equivalent time offset [sec]. Use a prediction from
+[`optical_astrometry`](@ref) or the computed sky motion [arcsec/sec].
+A positive offset means the observed position is ahead of the prediction.
+Return `NaN` for each component if the motion is unknown or zero.
+"""
+track_residuals(res::OpticalResidual, prediction::NTuple{4, Real}) =
+    track_residuals(res, projectedrates(prediction)...)
+
+function track_residuals(res::OpticalResidual, east::Real, north::Real)
+    rate = hypot(east, north)
+    isfinite(rate) && !iszero(rate) || return (atct = (NaN, NaN), dt = NaN)
+    # The RA residual already includes the cosine of the observed declination.
+    α, δ = residual(res)
+    u, v = east / rate, north / rate
+    at, ct = α * u + δ * v, -α * v + δ * u
+    return (atct = (at, ct), dt = at / rate)
+end
+
 # Definition of zero OpticalResidual
 zero(::Type{OpticalResidual{T, U}}) where {T, U} = OpticalResidual{T, U}(
     zero(U), zero(U), SMatrix{2, 2, T, 4}(zero(T), zero(T), zero(T), zero(T)),
