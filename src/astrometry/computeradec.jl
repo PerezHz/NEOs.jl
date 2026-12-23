@@ -263,7 +263,10 @@ function deflected_radec!(buffer::OpticalBuffer{T, U}, E_H_vec, E_H,
         TS.mul!(δ_as, onerad, δ_rad, ord)
         TS.mul!(δ_as, 3_600, δ_as, ord)
     end
-    # Restore the quadrant without changing the expansion coefficients.
-    α_as[0] = rad2arcsec(rightascension(cte(x), cte(y)))
+    # Restore only the nominal angle. For rates the constant term in time
+    # may itself carry derivatives with respect to the asteroid state.
+    α = cte(α_as) isa AbstractSeries ? cte(α_as) : α_as
+    α0 = rad2arcsec(rightascension(cte(cte(x)), cte(cte(y))))
+    TS.constant_term!(α, convert(typeof(cte(α)), α0))
     return α_as, δ_as
 end
