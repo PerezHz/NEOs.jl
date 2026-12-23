@@ -1295,6 +1295,22 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         @test maximum(map((x, y) -> hypot(x[1] - y[1], x[2] - y[2]), debias(d14), debias(d34))) < 0.95
         @test maximum(map((x, y) -> hypot(x[1] - y[1], x[2] - y[2]), debias(d24), debias(d34))) < 0.95
 
+        @testset "UCAC-5 and Gaia DR3" begin
+            optical = NEOs.parse_optical_ades("""
+            # version=2022
+            trkSub|mode|stn|obsTime|ra|dec|astCat
+            TEST|CCD|500|2000-01-01T11:58:55.816Z|12|-5|UCAC5
+            TEST|CCD|500|2000-01-01T11:59:55.816Z|12|-5|Gaia3
+            """)
+            @test cataloguecode.(optical) == ['Y', 'W']
+            # At J2000.0 the UCAC-5 correction is the position bias alone.
+            # Gaia DR3 is not in the table, even at the same sky position.
+            scheme = Eggl20(optical)
+            @test debias(scheme, 1) == (0.018, 0.005)
+            @test debias(scheme, 2) == (0.0, 0.0)
+            @test all(==((0.0, 0.0)), debias(Farnocchia15(optical)))
+        end
+
         @testset "Debiasing table reuse" begin
             # Schemes share the table, but never the observation corrections.
             @test d13.table === d23.table === d33.table
