@@ -135,13 +135,14 @@ See also [`RadarResidual`](@ref) and [`radar_astrometry`](@ref).
 
 # Keyword arguments
 
-- `tc::Real`: time offset wrt echo reception time, to compute Doppler
-    shifts by range differences [sec]. Offsets will be rounded to the
-    nearest millisecond (default: `1.0`).
+- `tc::Real`: time interval [sec] for computing Doppler shifts by differencing
+    delays (default: `1.0`). Half the interval, rounded to the nearest
+    millisecond, must be positive.
 - `autodiff::Bool`: whether to compute Doppler shift via automatic diff
     of [`compute_delay`](@ref) or not (default: `true`).
 - `tord::Int`: order of Taylor expansions (default: `10`).
-- `niter::Int`: number of light-time solution iterations (default: `10`).
+- `niter`: light-time criterion or fixed number of corrections per leg
+    (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `xve`: Earth ephemeris.
 - `xvs`: Sun ephemeris.
 - `xva`: asteroid ephemeris.
@@ -193,7 +194,7 @@ function radar_residual(r::RadarResidual{T, U}, x::AbstractRadarAstrometry{T},
     # Observed time-delay or Doppler shift
     observed = measure(x)
     # Computed time-delay and Doppler shift
-    delay, doppler = radar_astrometry(x, buffer; kwargs...)
+    delay, doppler = observables(x, buffer; kwargs...)
     computed = isdelay(x) ? delay : doppler
     # Observed minus computed residual
     return RadarResidual{T, U}(

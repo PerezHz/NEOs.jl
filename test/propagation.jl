@@ -60,23 +60,133 @@ function taylorizedradectests(observatories, dates, q0, bwd, fwd, params)
     return nothing
 end
 
+# Compare reception-time derivatives with differences of positions. In the
+# spacecraft case the position of the observer must also change with time.
+function opticalmotiontests(x, q0, bwd, fwd, params)
+    eph = (xva = (bwd, fwd), xvs = params.eph_su, xve = params.eph_ea)
+    callbacks = nontaylorizedephs(bwd, fwd, params)
+    t = date(x)
+    buffer = NEOs.OpticalBuffer(Taylor1([zero(q0[1]), one(q0[1])], 1), x)
+    prediction = deepcopy(optical_astrometry(x, buffer; eph...))
+    @test optical_astrometry(x, buffer; eph...) == prediction
+    @test optical_astrometry(x; eph...) == prediction
+    fixed = optical_astrometry(x, buffer; niter = 5, eph...)
+    @test all(isapprox.(prediction, fixed; rtol = TAYLORIZED_RTOL))
+    @test isapproxtuple(prediction, compute_radec(x; callbacks...); atol = 1e-7)
+    before = compute_radec(observatory(x), t - Second(5); callbacks...)
+    after = compute_radec(observatory(x), t + Second(5); callbacks...)
+    @test isapproxtuple(prediction[3:4], (after .- before) ./ 10; atol = 1e-7)
+
+    site = observatory(first(read_optical_ades(joinpath(TEST_DATA, "satellite.xml"))))
+    unknown = optical_astrometry(site, t; eph...)
+    @test isapproxtuple(unknown, compute_radec(site, t; callbacks...); atol = 1e-7)
+    @test all(isnan, NEOs.cte.(unknown[3:4]))
+
+    velocity = typeof(site.coords)(0.1, 7.5, -0.2)
+    moving = NEOs.ObservatoryMPC(site; velocity)
+    prediction = optical_astrometry(moving, t; eph...)
+    @test isapproxtuple(prediction, unknown; atol = 1e-7)
+    before = compute_radec(NEOs.ObservatoryMPC(site; coords = site.coords - 5velocity),
+        t - Second(5); callbacks...)
+    after = compute_radec(NEOs.ObservatoryMPC(site; coords = site.coords + 5velocity),
+        t + Second(5); callbacks...)
+    @test isapproxtuple(prediction[3:4], (after .- before) ./ 10; atol = 1e-7)
+end
+
 # Check that the taylorized and non-taylorized methods of compute_delay agree
 # at the given observatories and dates
 function taylorizeddelaytests(observatories, dates, q0, bwd, fwd, params;
                               tord::Int = 10, niter::Int = 10)
     ephs = nontaylorizedephs(bwd, fwd, params)
+    eph = (xvs = params.eph_su, xve = params.eph_ea, xva = (bwd, fwd))
     for (obs, dt) in zip(observatories, dates)
         buffer = NEOs.RadarBuffer(q0[1], obs, dt, tord)
         τ1 = compute_delay(obs, dt; tord, niter, ephs...)
-        τ2 = compute_delay(obs, dt, buffer; niter, xvs = params.eph_su,
-            xve = params.eph_ea, xva = (bwd, fwd))
-        # Time-delay [us] and its time derivative (used for Doppler shifts)
+        τ2 = deepcopy(compute_delay(obs, dt, buffer; niter, eph...))
         @test isapprox(τ1, τ2; rtol = TAYLORIZED_RTOL)
+        # Use the same ephemerides for both iteration rules and compare
+        # the delay and its time derivative (used for Doppler shifts).
+        adaptive = compute_delay(obs, dt, buffer; eph...)
+        @test isapprox(τ2[0], adaptive[0]; rtol = TAYLORIZED_RTOL)
+        @test isapprox(τ2[1], adaptive[1]; rtol = TAYLORIZED_RTOL)
     end
     return nothing
 end
 
 @testset "Propagation" begin
+
+    @testset "Light-time convergence" begin
+        c = LightTimeTolerance()
+        @test Parameters().opticaliter == Parameters().radariter == c
+        @test (c.atol, c.miniter, c.maxiter) == (1e-10, 2, 5)
+        @test_throws AssertionError LightTimeTolerance(atol = Inf)
+        @test_throws AssertionError LightTimeTolerance(atol = 0.0)
+        @test_throws AssertionError LightTimeTolerance(miniter = 0)
+        @test_throws AssertionError LightTimeTolerance(miniter = 3, maxiter = 2)
+        @test !NEOs.delayconverged(c, 1, 0.0, 100.0)
+        @test !NEOs.delayconverged(c, 2, -2c.atol, 100.0)
+        @test NEOs.delayconverged(c, 2, -c.atol, 100.0)
+        # For a distant object a correction can exceed the requested
+        # tolerance but be too small to change the nominal light time.
+        τ = 21900.0
+        tight = LightTimeTolerance(atol = 1e-12)
+        @test NEOs.delayconverged(tight, 2, eps(τ)/2, τ)
+        @test !NEOs.delayconverged(tight, 2, 2eps(τ), τ)
+
+        # A fast target with both radial and transverse motion needs a
+        # second correction of about 2 ns. Only the tighter tolerance
+        # should require a third correction.
+        receiver = [NEOs.au, 0.0, 0.0]
+        calls = Ref(0)
+        xva = t -> begin
+            calls[] += 1
+            [NEOs.au + 500t, NEOs.au + 500t, 0.0, 500.0, 500.0, 0.0]
+        end
+        xvs = t -> zeros(3)
+        ref = NEOs.downleg!(nothing, 0.0, receiver, NEOs.au, xva, xvs, 5)
+        for (criterion, count) in ((LightTimeTolerance(atol = 1e-8), 2), (c, 3))
+            calls[] = 0
+            leg = NEOs.downleg!(nothing, 0.0, receiver, NEOs.au, xva, xvs, criterion)
+            @test calls[] == count + 2 # Initial and final asteroid positions
+            @test leg.τ ≈ ref.τ atol = criterion.atol
+        end
+    end
+
+    @testset "Right ascension at 90 and 270 degrees" begin
+        dx = TaylorN(1; order = 2)
+        obs = search_observatory_code("500")
+        for t in (Taylor1(Float64, 3), Taylor1([dx, one(dx)], 1))
+            buffer = NEOs.OpticalBuffer(t, obs, DateTime(2005, 1, 1))
+            # Parallel heliocentric directions give zero light deflection.
+            e = 1e8 * one(t)
+            r = [zero(t), e, zero(t)]
+            for s in (1, -1), b in (nothing, buffer)
+                u = [t, s * one(t), zero(t)]
+                geometry = (u, NEOs.euclid3D(u), r, e)
+                α, δ = NEOs.deflected_radec!(b, r, e, geometry)
+                α0 = s == 1 ? π/2 : 3π/2
+                @test α ≈ rad2arcsec(α0 - s * atan(t))
+                @test iszero(δ)
+            end
+        end
+    end
+
+    @testset "One light-time correction at constant radial velocity" begin
+        # Without gravitational delay the equation is linear, so one step
+        # must be exact. The moving endpoint is evaluated at time -τ.
+        x = Taylor1(Float64, 1)
+        for b in (nothing, NEOs.LightTimeBuffer(() -> zero(x))), uplink in (false, true)
+            D = isnothing(b) ? 1e8 : 1e8 + x
+            v = 30.0 * one(D)
+            w = uplink ? v : -v
+            τ0 = D / NEOs.clightkms
+            ρ = D + w * τ0
+            z = zero(D)
+            τ, t = NEOs.correctdelay!(b, τ0, -τ0, z, [ρ, z, z], ρ, [v, z, z], z; uplink)
+            @test τ ≈ D / (NEOs.clightkms - w) rtol = 1e-14
+            @test t == -τ
+        end
+    end
 
     @testset "Integration methods" begin
 
@@ -526,6 +636,87 @@ end
         taylorizeddelaytests(observatory.(radar_Apophis), date.(radar_Apophis),
             q0, sol_bwd, sol_fwd, params)
 
+        opticalmotiontests(first(optical_Apophis), q0, sol_bwd, sol_fwd, params)
+        @testset "Light time and reuse of astrometry buffers" begin
+            optical = first(optical_Apophis)
+            radar = first(radar_Apophis)
+            ob = NEOs.OpticalBuffer(q0[1], optical)
+            rb = NEOs.RadarBuffer(q0[1], radar, 10)
+            eph = (xva = (sol_bwd, sol_fwd), xvs = params.eph_su, xve = params.eph_ea)
+            x = nontaylorizedephs(sol_bwd, sol_fwd, params)
+
+            # Each correction evaluates the asteroid once on the down-leg
+            # and the Earth once on the up-leg, in addition to the initial
+            # and final evaluations outside the loops.
+            for (criterion, count) in ((LightTimeTolerance(), 2),
+                                       (LightTimeTolerance(atol = 1.0, miniter = 3), 3),
+                                       (LightTimeTolerance(miniter = 1, maxiter = 1), 1),
+                                       (4, 4))
+                na, ne = Ref(0), Ref(0)
+                xva = t -> (na[] += 1; x.xva(t))
+                xve = t -> (ne[] += 1; x.xve(t))
+                compute_delay(observatory(radar), date(radar); niter = criterion,
+                              xva, xve, xvs = x.xvs)
+                @test na[] == count + 3
+                @test ne[] == count + 1
+            end
+
+            # For these observations one correction already recovers the
+            # converged values to the precision tested here.
+            for niter in (0, 1, 5)
+                angles, echo = if iszero(niter)
+                    (526045.09008520, 47930.57255528), (188252021.807837, -100899.62817936)
+                else
+                    (526045.08939155, 47930.57269834), (188248038.414928, -100849.11426395)
+                end
+                @test isapproxtuple(compute_radec(optical, ob; niter, eph...), angles; atol = 1e-6)
+                @test isapproxtuple(radar_astrometry(radar, rb; niter, eph...), echo; rtol = 1e-10)
+                @test isapproxtuple(compute_radec(optical; niter, x...), angles; atol = 1e-6)
+                τ = compute_delay(observatory(radar), date(radar); niter, x...)
+                @test isapproxtuple((τ[0], -NEOs.frequency(radar) * τ[1]), echo; rtol = 1e-10)
+            end
+
+            # Independently solve for the emission time by successive substitution.
+            tr = dtutc2et(date(optical))
+            receiver = x.xve(tr)[1:3] + ob.observer[1:3]
+            e = norm(receiver - x.xvs(tr)[1:3])
+            tb = tr
+            for _ in 1:8
+                asteroid = x.xva(tb)[1:3]
+                ρ = norm(asteroid - receiver)
+                p = norm(asteroid - x.xvs(tb)[1:3])
+                tb = tr - (ρ / NEOs.clightkms + NEOs.shapiro_delay(e, p, ρ))
+            end
+            @test NEOs.losvector(ob) ≈ x.xva(tb)[1:3] - receiver atol = 1e-6
+            angles = compute_radec(optical, ob; eph...)
+            @test NEOs.observables(optical, ob; eph...) == angles
+
+            # Differencing delays temporarily shifts the cached reception time.
+            delay, doppler = radar_astrometry(radar, rb; eph...)
+            τ, ν = radar_astrometry(radar, rb; autodiff = false, tc = 10.0, eph...)
+            @test τ ≈ delay
+            @test ν ≈ doppler atol = 0.005
+            @test NEOs.observables(radar, rb; eph...) == (delay, doppler)
+
+            # An incompatible order makes the first shifted delay fail.
+            @test_throws AssertionError radar_astrometry(radar, rb; autodiff = false,
+                                                       tord = 8, eph...)
+            @test radar_astrometry(radar, rb; eph...) == (delay, doppler)
+
+            # Both intervals sample the same dates, 500 ms on either side.
+            one_second = radar_astrometry(radar, rb; autodiff = false, eph...)
+            @test radar_astrometry(radar, rb; autodiff = false, tc = 1.001, eph...) == one_second
+            # A 1001 ms offset is not exactly representable in seconds.
+            station, t, freq = observatory(radar), date(radar), NEOs.frequency(radar)
+            τs, _ = radar_astrometry(station, t - Millisecond(1001), freq; eph...)
+            τe, _ = radar_astrometry(station, t + Millisecond(1001), freq; eph...)
+            _, ν = radar_astrometry(radar, rb; autodiff = false, tc = 2.002, eph...)
+            @test ν ≈ -freq * (τe - τs) / 2.002
+            for tc in (0.0, 0.0005, -1.0, Inf, NaN)
+                @test_throws ArgumentError radar_astrometry(radar, rb; autodiff = false, tc, eph...)
+            end
+        end
+
         res_del = NEOs.normalized_residual.(res_radar[isdelay.(radar_Apophis)])
         res_dop = NEOs.normalized_residual.(res_radar[isdoppler.(radar_Apophis)])
 
@@ -714,6 +905,16 @@ end
             q0, sol_bwd, sol_fwd, params)
         taylorizeddelaytests(observatory.(radar_Apophis), date.(radar_Apophis),
             q0, sol_bwd, sol_fwd, params)
+
+        opticalmotiontests(first(optical_Apophis), q0, sol_bwd, sol_fwd, params)
+
+        # Reusing the optical buffer must also reproduce the derivatives.
+        let x = first(optical_Apophis)
+            buffer = NEOs.OpticalBuffer(q0[1], x)
+            eph = (xvs = params.eph_su, xve = params.eph_ea, xva = (sol_bwd, sol_fwd))
+            angles = deepcopy(compute_radec(x, buffer; eph...))
+            @test compute_radec(x, buffer; eph...) == angles
+        end
 
         # Compute mean radar (time-delay and Doppler-shift) residuals
         res_del = residual.(res_radar[mask_del])

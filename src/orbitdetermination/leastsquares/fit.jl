@@ -47,7 +47,8 @@ targetfunction(x::AbstractLeastSquaresMethod{T}, fit::LeastSquaresFit{T}) where 
 #    fill(T(NaN), size(Γ))
 
 function project(y::AbstractVector{TaylorN{T}}, Γ::AbstractMatrix) where {T <: Real}
-    J = Matrix{TaylorN{T}}(undef, get_numvars(), length(y))
+    # The default Taylor variables may have changed since the fit.
+    J = Matrix{TaylorN{T}}(undef, size(Γ, 1), length(y))
     for i in eachindex(y)
         J[:, i] = TS.gradient(y[i])
     end
@@ -56,7 +57,7 @@ end
 
 function project(y::AbstractVector{TaylorN{T}}, x::AbstractVector{T},
                  Γ::AbstractMatrix{T}) where {T <: Real}
-    J = Matrix{T}(undef, get_numvars(), length(y))
+    J = Matrix{T}(undef, size(Γ, 1), length(y))
     for i in eachindex(y)
         J[:, i] = TS.gradient(y[i])(x)
     end
@@ -70,6 +71,28 @@ Project the covariance matrix of a least squares `fit` into a vector `y`.
 """
 project(y::Vector{TaylorN{T}}, fit::LeastSquaresFit{T}) where {T <: Real} =
     project(y, fit.x, fit.Γ)
+
+"""
+    skyplanecovariance(prediction, x, Γ)
+    skyplanecovariance(prediction, fit)
+
+Project the covariance matrix `Γ` at `x` into east and north position
+offsets [arcsec] and rates [arcsec/sec], in that order. The four Taylor
+series in `prediction` are those returned by [`optical_astrometry`](@ref)
+for a jet transport propagation in the same variables as `Γ`.
+"""
+function skyplanecovariance(prediction::NTuple{4, TaylorN{T}}, x::AbstractVector{T},
+                            Γ::AbstractMatrix{T}) where {T <: Real}
+    α, δ, vα, vδ = prediction
+    s, c = sincos(arcsec2rad(δ(x)))
+    # Project position offsets at the nominal declination. For the eastward
+    # rate, the change in cos(δ) also contributes to the differential.
+    east = c * vα - (arcsec2rad(vα(x)) * s) * δ
+    return project([c * α, δ, east, vδ], x, Γ)
+end
+
+skyplanecovariance(prediction::NTuple{4, TaylorN{T}}, fit::LeastSquaresFit{T}) where {T} =
+    skyplanecovariance(prediction, fit.x, fit.Γ)
 
 # Target functions
 chi2(res::AbstractResidualVector, fit::LeastSquaresFit) = chi2(res(fit.x))

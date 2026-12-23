@@ -51,7 +51,7 @@ using TaylorIntegration: VectorCache, RetAlloc, init_cache, taylorinteg!, update
 using TaylorSeries: NumberNotSeries
 
 # Common
-export Parameters
+export Parameters, LightTimeTolerance
 export daymillisec, d_EM_km, d_EM_au, MJD2000
 export julian2etsecs, etsecs2julian, dtutc2tt, tt2dtutc, dtutc2et, et2dtutc,
        dtutc2jdtdb, jdtdb2dtutc, et_to_200X, days_to_200X, dtutc_to_200X,
@@ -81,7 +81,8 @@ export fetch_optical_rwo, read_optical_rwo, write_optical_rwo
 export fetch_optical_ades, read_optical_ades, write_optical_ades
 export read_optical_astrometry, fetch_optical_astrometry, load_optical_astrometry
 export nobs, datediff, reduce_tracklets
-export dra, ddec, compute_radec, residuals
+export dra, ddec, compute_radec, optical_astrometry, skymotion, track_residuals,
+       skyplanecovariance, residuals
 export fetch_radar_jpl, read_radar_jpl, write_radar_jpl
 export fetch_radar_rwo, read_radar_rwo, write_radar_rwo
 export compute_delay, radar_astrometry

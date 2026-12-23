@@ -1,10 +1,11 @@
 """
     OpticalBuffer{T <: Real, U <: Number} <: AbstractBuffer
 
-Pre-allocated memory for [`compute_radec`](@ref).
+Pre-allocated memory for [`compute_radec`](@ref) or [`optical_astrometry`](@ref).
 
 # Fields
 
+- `lighttime::LightTimeBuffer{U}`: buffer for the down-leg solution.
 - `v0::Vector{U}`: array of scalar variables.
 - `v1::Vector{Vector{U}}`: array of vector variables.
 - `observer::Vector{T}`: geocentric state vector [km, km/sec] of the observer in
@@ -15,7 +16,9 @@ Pre-allocated memory for [`compute_radec`](@ref).
     OpticalBuffer(x::U, optical::AbstractOpticalAstrometry)
     OpticalBuffer(x::U, observatory::ObservatoryMPC, date::DateTime)
 
-where `x` fixes the type of the stored variables.
+where `x` fixes the type of the stored variables. For `optical_astrometry`
+use a first-order `Taylor1` in time with the type of the asteroid state as
+the type of its coefficients.
 
 !!! note
     The observer's state vector depends only on the observatory and the date, so it
@@ -24,6 +27,7 @@ where `x` fixes the type of the stored variables.
     the observation (or observatory and date) it was constructed with.
 """
 struct OpticalBuffer{T <: Real, U <: Number} <: AbstractBuffer
+    lighttime::LightTimeBuffer{U}
     v0::Vector{U}
     v1::Vector{Vector{U}}
     observer::Vector{T}
@@ -34,19 +38,17 @@ OpticalBuffer(x::Number, optical::AbstractOpticalAstrometry) =
 
 function OpticalBuffer(x::U, observatory::ObservatoryMPC{T},
                        date::DateTime) where {T <: Real, U <: Number}
-    v0 = [zero(x) for _ in 1:32]
-    # Number of components of each vector variable; only the asteroid's state
-    # vector at bounce time (third vector) needs the velocity
-    nv1 = (3, 3, 6, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3)
-    v1 = [[zero(x) for _ in 1:n] for n in nv1]
+    lighttime = LightTimeBuffer(() -> zero(x))
+    v0 = [zero(x) for _ in 1:14]
+    v1 = [[zero(x) for _ in 1:3] for _ in 1:8]
     # Geocentric state vector of the observer in inertial frame [km, km/sec]
     observer = Vector{T}(obsposvelECI(observatory, datetime2julian(date)))
-    return OpticalBuffer{T, U}(v0, v1, observer)
+    return OpticalBuffer{T, U}(lighttime, v0, v1, observer)
 end
 
 # Observer to asteroid (light-time corrected) position vector [km] computed by the
 # last call to `compute_radec` with `buffer`
-losvector(buffer::OpticalBuffer) = buffer.v1[2]
+losvector(buffer::OpticalBuffer) = buffer.lighttime.ρ_vec
 
 """
     compute_radec(::AbstractOpticalAstrometry [, ::OpticalBuffer]; kwargs...)
@@ -60,13 +62,17 @@ are considered.
 
 # Keyword arguments
 
-- `niter::Int`: number of light-time solution iterations (default: `5`).
+- `niter`: light-time criterion or fixed number of corrections
+    (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `xve`: Earth ephemeris (default: `earthposvel`).
 - `xvs`: Sun ephemeris (default: `sunposvel`).
 - `xva`: asteroid ephemeris.
 
-All ephemeris must take [et seconds since J2000] and return [barycentric position
-in km and velocity in km/sec].
+Without a buffer, the ephemerides take TDB seconds since J2000 and return
+barycentric states in km and km/sec. With a buffer, `xvs` and `xve` must be
+`DensePropagation2` ephemerides [au, au/day] taking TDB days since J2000, and
+`xva` must be the backward and forward propagations of the asteroid. Taylor
+series returned by this method are overwritten when the buffer is reused.
 """
 compute_radec(x::AbstractOpticalAstrometry; kwargs...) =
     compute_radec(observatory(x), date(x); kwargs...)
@@ -75,120 +81,125 @@ compute_radec(x::AbstractOpticalAstrometry, buffer::OpticalBuffer; kwargs...) =
     compute_radec(observatory(x), date(x), buffer; kwargs...)
 
 function compute_radec(
-        observatory::ObservatoryMPC{T}, t_r_utc::DateTime; niter::Int = 5,
+        observatory::ObservatoryMPC{T}, t_r_utc::DateTime;
+        niter::LightTimeCriterion = LightTimeTolerance(),
         xvs::SunEph = sunposvel, xve::EarthEph = earthposvel, xva::AstEph
     ) where {T <: Real, SunEph, EarthEph, AstEph}
-    # Transform receiving time from UTC to TDB seconds since J2000
-    et_r_secs = dtutc2et(t_r_utc)
-    # Sun barycentric position and velocity at receive time
-    rv_s_t_r = xvs(et_r_secs)
-    r_s_t_r = rv_s_t_r[1:3]
-    # Earth's barycentric position and velocity at receive time
-    rv_e_t_r = xve(et_r_secs)
-    r_e_t_r = rv_e_t_r[1:3]
-    # Asteroid barycentric position and velocity at receive time
-    rv_a_t_r = xva(et_r_secs)
-    r_a_t_r = rv_a_t_r[1:3]
-    # Compute geocentric position/velocity of receiving antenna in inertial frame [km, km/s]
-    RV_r = obsposvelECI(observatory, datetime2julian(t_r_utc))
-    R_r = RV_r[1:3]
-    # Receiver barycentric position and velocity at receive time
-    r_r_t_r = r_e_t_r + R_r
+    t_r = dtutc2et(t_r_utc)
+    observer = obsposvelECI(observatory, datetime2julian(t_r_utc))
+    return optical_model!(nothing, t_r, xve(t_r), xvs(t_r), observer, xva, xvs, niter)
+end
 
-    # Down-leg iteration
-    # τ_D first approximation
-    # See equation (1) of https://doi.org/10.1086/116062
-    ρ_vec_r = r_a_t_r - r_r_t_r
-    ρ_r = euclid3D(ρ_vec_r)
-    # -R_b/c, but delay is wrt asteroid Center (Brozovic et al., 2018)
-    τ_D = ρ_r/clightkms # (seconds)
-    # Bounce time, new estimate
-    # See equation (2) of https://doi.org/10.1086/116062
-    et_b_secs = et_r_secs - τ_D
+function compute_radec(
+        observatory::ObservatoryMPC{T}, t_r_utc::DateTime, buffer::OpticalBuffer{T, U};
+        niter::LightTimeCriterion = LightTimeTolerance(),
+        xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
+        xva::NTuple{2, DensePropagation2{T, U}}
+    ) where {T <: Real, U <: Number}
+    t_r = dtutc2et(t_r_utc)
+    earth = auday2kmsec(xve(t_r / daysec))
+    sun = auday2kmsec(xvs(t_r / daysec))
+    return optical_model!(buffer, t_r, earth, sun, buffer.observer, xva, xvs, niter)
+end
 
-    # Allocate memory for time-delays
-    Δτ_D = zero(τ_D)               # Total time delay
-    Δτ_rel_D = zero(τ_D)           # Shapiro delay
-    # Δτ_corona_D = zero(τ_D)      # Delay due to Solar corona
-    # Δτ_tropo_D = zero(τ_D)       # Delay due to Earth's troposphere
+function optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter)
+    r_r, E_H_vec, E_H = receiverposition(earth, sun, observer)
+    b = isnothing(buffer) ? nothing : buffer.lighttime
+    leg = downleg!(b, t_r, r_r, E_H, xva, xvs, niter)
+    # Use the final emission time, not the last trial, for the line of sight.
+    geometry = downleg_geometry!(b, leg.rv_a, r_r, leg.r_s)
+    return deflected_radec!(buffer, E_H_vec, E_H, geometry)
+end
 
-    for _ in 1:niter
-        # Asteroid barycentric position (in km) and velocity (in km/s) at bounce time (TDB)
-        rv_a_t_b = xva(et_b_secs)
-        r_a_t_b = rv_a_t_b[1:3]
-        v_a_t_b = rv_a_t_b[4:6]
-        # Estimated position of the asteroid's center of mass relative to the recieve point
-        # See equation (3) of https://doi.org/10.1086/116062
-        ρ_vec_r = r_a_t_b - r_r_t_r
-        # Magnitude of ρ_vec_r
-        # See equation (4) of https://doi.org/10.1086/116062
-        ρ_r = euclid3D(ρ_vec_r)
+"""
+    optical_astrometry(x::AbstractOpticalAstrometry [, buffer]; xva, xve, xvs, niter = LightTimeTolerance())
+    optical_astrometry(observatory, date [, buffer]; xva, xve, xvs, niter = LightTimeTolerance())
 
-        # Compute down-leg Shapiro delay
-        # NOTE: when using PPN, substitute 2 -> 1+γ in expressions for Shapiro delay,
-        # Δτ_rel_[D|U]
+Return astrometric right ascension and declination [arcsec] and their rates
+at reception [arcsec/sec]. The right ascension rate is not multiplied by the
+cosine of the declination. If the observer's velocity is unknown, both rates
+are `NaN`.
 
-        # Earth's position at t_r
-        e_D_vec  = r_r_t_r - r_s_t_r
-        # Heliocentric distance of Earth at t_r
-        e_D = euclid3D(e_D_vec)
-        # Barycentric position of Sun at estimated bounce time
-        rv_s_t_b = xvs(et_b_secs)
-        r_s_t_b = rv_s_t_b[1:3]
-        # Heliocentric position of asteroid at t_b
-        p_D_vec  = r_a_t_b - r_s_t_b
-        # Heliocentric distance of asteroid at t_b
-        p_D = euclid3D(p_D_vec)
-        # Signal path distance (down-leg)
-        q_D = ρ_r
+As in [`radar_astrometry`](@ref), `xve` and `xvs` are dense ephemerides of
+the Earth and Sun [au, au/day], and `xva` is the pair of backward and forward
+propagations of the asteroid. Differentiate the same light-time solution and
+deflection used by [`compute_radec`](@ref) with respect to reception time.
 
-        # Shapiro correction to time-delay [seconds]
-        Δτ_rel_D = shapiro_delay(e_D, p_D, q_D)
-        # Troposphere correction to time-delay [seconds]
-        # Δτ_tropo_D = tropo_delay(R_r, ρ_vec_r)
-        # Solar corona correction to time-delay [seconds]
-        # Δτ_corona_D = corona_delay(constant_term.(r_a_t_b),
-        #   r_r_t_r, r_s_t_r, F_tx, station_code)
-        # Total time-delay [seconds]
-        Δτ_D = Δτ_rel_D # + Δτ_tropo_D + Δτ_corona_D
+An optional [`OpticalBuffer`](@ref) can be constructed with
+`OpticalBuffer(Taylor1([zero(q), one(q)], 1), x)`, where `q` is a component
+of the asteroid state. Taylor series in the result are overwritten on reuse.
+"""
+optical_astrometry(x::AbstractOpticalAstrometry; kwargs...) =
+    optical_astrometry(observatory(x), date(x); kwargs...)
 
-        # New estimate
-        p_dot_23 = dot3D(ρ_vec_r, v_a_t_b)/ρ_r
-        # Time delay correction
-        Δt_2 = (τ_D - ρ_r/clightkms - Δτ_rel_D)/(1.0-p_dot_23/clightkms)
-        # Time delay new estimate
-        τ_D = τ_D - Δt_2
-        # Bounce time, new estimate
-        # See equation (2) of https://doi.org/10.1086/116062
-        et_b_secs = et_r_secs - τ_D
-    end
+optical_astrometry(x::AbstractOpticalAstrometry, buffer::OpticalBuffer; kwargs...) =
+    optical_astrometry(observatory(x), date(x), buffer; kwargs...)
 
-    # Asteroid barycentric position (in km) and velocity (in km/s) at bounce time (TDB)
-    rv_a_t_b = xva(et_b_secs)
-    r_a_t_b = rv_a_t_b[1:3]
-    v_a_t_b = rv_a_t_b[4:6]
-    # Estimated position of the asteroid's center of mass relative to the recieve point
-    # See equation (3) of https://doi.org/10.1086/116062
-    ρ_vec_r = r_a_t_b - r_r_t_r
-    # Magnitude of ρ_vec_r
-    # See equation (4) of https://doi.org/10.1086/116062
-    ρ_r = euclid3D(ρ_vec_r)
+function optical_astrometry(obs::ObservatoryMPC, date::DateTime; xva, kwargs...)
+    q = evaleph(xva, dtutc2et(date))[1]
+    buffer = OpticalBuffer(Taylor1([zero(q), one(q)], 1), obs, date)
+    return optical_astrometry(obs, date, buffer; xva, kwargs...)
+end
 
-    # TODO: add aberration and atmospheric refraction corrections
+function optical_astrometry(
+        obs::ObservatoryMPC{T}, date::DateTime, buffer::OpticalBuffer{T, Taylor1{U}};
+        niter::LightTimeCriterion = LightTimeTolerance(),
+        xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
+        xva::NTuple{2, DensePropagation2{T, U}}
+    ) where {T <: Real, U <: Number}
+    b = buffer.lighttime
+    @assert TS.order(b.τ) == 1 "Expected a first-order expansion in reception time"
+    unit = one(b.τ[0])
+    t_r = Taylor1([dtutc2et(date) * unit, unit], 1)
+    # Use the velocity at reception, also for spacecraft whose reported
+    # position alone does not describe their motion.
+    rv = buffer.observer
+    observer = [Taylor1([rv[i] * unit, rv[i+3] * unit], 1) for i in 1:3]
+    # Evaluate the full polynomials before taking the first time derivative.
+    # The down-leg reuses both vectors after forming the receiver position.
+    earth, sun = b.r_a, b.r_s
+    evaleph!(earth, t_r, xve, b.auxh)
+    evaleph!(sun, t_r, xvs, b.auxh)
+    α, δ = optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter)
+    return α[0], δ[0], α[1], δ[1]
+end
 
-    # Compute gravitational deflection of light
-    # See Explanatory Supplement to the Astronomical Almanac (ESAA) 2014 Section 7.4.1.4
-    E_H_vec = r_r_t_r -r_s_t_r    # ESAA 2014, equation (7.104)
-    U_vec = ρ_vec_r               # r_a_t_b - r_e_t_r, ESAA 2014, equation (7.112)
-    U_norm = ρ_r                  # sqrt(U_vec[1]^2 + U_vec[2]^2 + U_vec[3]^2)
-    u_vec = U_vec/U_norm
-    # Barycentric position and velocity of Sun at converged bounce time
-    rv_s_t_b = xvs(et_b_secs)
-    r_s_t_b = rv_s_t_b[1:3]
-    Q_vec = r_a_t_b - r_s_t_b     # ESAA 2014, equation (7.113)
-    q_vec = Q_vec/ euclid3D(Q_vec)
-    E_H = euclid3D(E_H_vec)
-    e_vec = E_H_vec/E_H
+# Project the RA rate at the predicted declination, not the observed one.
+function projectedrates(prediction::NTuple{4, Real})
+    _, δ, vα, vδ = prediction
+    return vα * cos(arcsec2rad(δ)), vδ
+end
+
+"""
+    skymotion(prediction)
+
+Given the four values returned by [`optical_astrometry`](@ref), return the
+eastward and northward components of the motion and the angular speed
+[arcsec/sec], and the position angle [deg] east of north. The position
+angle is undefined (`NaN`) for a stationary object.
+"""
+function skymotion(prediction::NTuple{4, Real})
+    east, north = projectedrates(prediction)
+    rate = hypot(east, north)
+    pa = isfinite(rate) && !iszero(rate) ? mod(rad2deg(atan(east, north)), 360) : NaN
+    return (; east, north, rate, pa)
+end
+
+# Expand atan about the larger component to avoid dividing by zero near
+# 90 and 270 degrees. Interchanging x and y reverses the sign of the rates.
+swapaxes(x, y) = abs(cte(cte(y))) > abs(cte(cte(x)))
+rightascension(x, y) = mod2pi(atan(y, x))
+rightascension(x::AbstractSeries, y::AbstractSeries) =
+    mod2pi(swapaxes(x, y) ? π/2 - atan(x, y) : atan(y, x))
+
+# Gravitational deflection of light (Explanatory Supplement to the
+# Astronomical Almanac, 2014, section 7.4.1.4) and angles in arcsec.
+function deflected_radec!(buffer, E_H_vec, E_H, geometry)
+    U_vec, U_norm, Q_vec, Q_norm = geometry
+    isnothing(buffer) || copyto!(losvector(buffer), U_vec)
+    u_vec = U_vec / U_norm
+    q_vec = Q_vec / Q_norm
+    e_vec = E_H_vec / E_H
     # See ESAA 2014, equation (7.115)
     g1 = g1coeff / (E_H / au)
     g2 = 1 + dot3D(q_vec, e_vec)
@@ -198,235 +209,34 @@ function compute_radec(
     u1_norm = euclid3D(u1_vec)
 
     # Compute right ascension, declination angles
-    α_rad_ = mod2pi(atan(u1_vec[2], u1_vec[1]))
-    α_rad = mod2pi(α_rad_)          # right ascension (rad)
+    α_rad = rightascension(u1_vec[1], u1_vec[2])
     δ_rad = asin(u1_vec[3]/u1_norm) # declination (rad)
 
-    δ_as = rad2arcsec(δ_rad) # rad -> arcsec + debiasing
-    α_as = rad2arcsec(α_rad) # rad -> arcsec + debiasing
+    δ_as = rad2arcsec(δ_rad)
+    α_as = rad2arcsec(α_rad)
 
     return α_as, δ_as # right ascension, declination both in arcsec
 end
 
-function compute_radec(
-        observatory::ObservatoryMPC{T}, t_r_utc::DateTime, buffer::OpticalBuffer{T, U};
-        niter::Int = 5, xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
-        xva::NTuple{2, DensePropagation2{T, U}}
-    ) where {T <: Real, U <: NumberNotSeries}
-    # Unfold
-    ρ_r, τ_D, et_b_secs, Δτ_D, Δτ_rel_D, p_D, q_D, p_dot_23, Δt_2, U_norm,
-        g2, u1_norm, α_rad_, α_rad, δ_rad, δ_as, α_as = buffer.v0
-    r_a_t_r, ρ_vec_r, rv_a_t_b, r_s_t_b, p_D_vec, U_vec, u_vec, Q_vec, q_vec,
-        u1_vec = buffer.v1
-    # Transform receiving time from UTC to TDB seconds since J2000
-    et_r_secs = dtutc2et(t_r_utc)
-    # Sun barycentric position and velocity at receive time
-    rv_s_t_r = auday2kmsec(xvs(et_r_secs/daysec))
-    r_s_t_r = rv_s_t_r[1:3]
-    # Earth's barycentric position and velocity at receive time
-    rv_e_t_r = auday2kmsec(xve(et_r_secs/daysec))
-    r_e_t_r = rv_e_t_r[1:3]
-    # Asteroid barycentric position and velocity at receive time
-    evaleph!(r_a_t_r, et_r_secs, xva[1], xva[2])
-    # Geocentric position/velocity of receiving antenna in inertial frame [km, km/s]
-    # (cached in the buffer)
-    RV_r = buffer.observer
-    R_r = RV_r[1:3]
-    # Receiver barycentric position and velocity at receive time
-    r_r_t_r = r_e_t_r + R_r
-
-    # Down-leg iteration
-    # τ_D first approximation
-    # See equation (1) of https://doi.org/10.1086/116062
-    ρ_vec_r = r_a_t_r - r_r_t_r
-    ρ_r = euclid3D(ρ_vec_r)
-    # -R_b/c, but delay is wrt asteroid Center (Brozovic et al., 2018)
-    τ_D = ρ_r/clightkms # (seconds)
-    # Bounce time, new estimate
-    # See equation (2) of https://doi.org/10.1086/116062
-    et_b_secs = et_r_secs - τ_D
-
-    # Allocate memory for time-delays
-    Δτ_D = zero(τ_D)               # Total time delay
-    Δτ_rel_D = zero(τ_D)           # Shapiro delay
-    # Δτ_corona_D = zero(τ_D)      # Delay due to Solar corona
-    # Δτ_tropo_D = zero(τ_D)       # Delay due to Earth's troposphere
-
-    for _ in 1:niter
-        # Asteroid barycentric position (in km) and velocity (in km/s) at bounce time (TDB)
-        evaleph!(rv_a_t_b, et_b_secs, xva[1], xva[2])
-        r_a_t_b = rv_a_t_b[1:3]
-        v_a_t_b = rv_a_t_b[4:6]
-        # Estimated position of the asteroid's center of mass relative to the recieve point
-        # See equation (3) of https://doi.org/10.1086/116062
-        ρ_vec_r = r_a_t_b - r_r_t_r
-        # Magnitude of ρ_vec_r
-        # See equation (4) of https://doi.org/10.1086/116062
-        ρ_r = euclid3D(ρ_vec_r)
-
-        # Compute down-leg Shapiro delay
-        # NOTE: when using PPN, substitute 2 -> 1+γ in expressions for Shapiro delay,
-        # Δτ_rel_[D|U]
-
-        # Earth's position at t_r
-        e_D_vec  = r_r_t_r - r_s_t_r
-        # Heliocentric distance of Earth at t_r
-        e_D = euclid3D(e_D_vec)
-        # Barycentric position of Sun at estimated bounce time
-        evaleph!(r_s_t_b, et_b_secs, xvs)
-        # Heliocentric position of asteroid at t_b
-        p_D_vec  = r_a_t_b - r_s_t_b
-        # Heliocentric distance of asteroid at t_b
-        p_D = euclid3D(p_D_vec)
-        # Signal path distance (down-leg)
-        q_D = ρ_r
-
-        # Shapiro correction to time-delay [seconds]
-        Δτ_rel_D = shapiro_delay(e_D, p_D, q_D)
-        # Troposphere correction to time-delay [seconds]
-        # Δτ_tropo_D = tropo_delay(R_r, ρ_vec_r)
-        # Solar corona correction to time-delay [seconds]
-        # Δτ_corona_D = corona_delay(constant_term.(r_a_t_b),
-        #   r_r_t_r, r_s_t_r, F_tx, station_code)
-        # Total time-delay [seconds]
-        Δτ_D = Δτ_rel_D # + Δτ_tropo_D + Δτ_corona_D
-
-        # New estimate
-        p_dot_23 = dot3D(ρ_vec_r, v_a_t_b)/ρ_r
-        # Time delay correction
-        Δt_2 = (τ_D - ρ_r/clightkms - Δτ_rel_D)/(1.0-p_dot_23/clightkms)
-        # Time delay new estimate
-        τ_D = τ_D - Δt_2
-        # Bounce time, new estimate
-        # See equation (2) of https://doi.org/10.1086/116062
-        et_b_secs = et_r_secs - τ_D
-    end
-
-    # Asteroid barycentric position (in km) and velocity (in km/s) at bounce time (TDB)
-    evaleph!(rv_a_t_b, et_b_secs, xva[1], xva[2])
-    r_a_t_b = rv_a_t_b[1:3]
-    v_a_t_b = rv_a_t_b[4:6]
-    # Estimated position of the asteroid's center of mass relative to the recieve point
-    # See equation (3) of https://doi.org/10.1086/116062
-    ρ_vec_r = r_a_t_b - r_r_t_r
-    # Magnitude of ρ_vec_r
-    # See equation (4) of https://doi.org/10.1086/116062
-    ρ_r = euclid3D(ρ_vec_r)
-
-    # TODO: add aberration and atmospheric refraction corrections
-
-    # Compute gravitational deflection of light
-    # See Explanatory Supplement to the Astronomical Almanac (ESAA) 2014 Section 7.4.1.4
-    E_H_vec = r_r_t_r - r_s_t_r    # ESAA 2014, equation (7.104)
-    U_vec = ρ_vec_r               # r_a_t_b - r_e_t_r, ESAA 2014, equation (7.112)
-    U_norm = ρ_r                  # sqrt(U_vec[1]^2 + U_vec[2]^2 + U_vec[3]^2)
-    u_vec = U_vec/U_norm
-    # Barycentric position and velocity of Sun at converged bounce time
-    evaleph!(r_s_t_b, et_b_secs, xvs)
-    Q_vec = r_a_t_b - r_s_t_b     # ESAA 2014, equation (7.113)
-    q_vec = Q_vec/ euclid3D(Q_vec)
-    E_H = euclid3D(E_H_vec)
-    e_vec = E_H_vec/E_H
-    # See ESAA 2014, equation (7.115)
-    g1 = g1coeff / (E_H / au)
-    g2 = 1 + dot3D(q_vec, e_vec)
-    # See ESAA 2014, equation (7.116)
-    u1_vec = U_norm * ( u_vec + (g1/g2) * ( dot3D(u_vec, q_vec) * e_vec -
-        dot3D(e_vec, u_vec) * q_vec ) )
-    u1_norm = euclid3D(u1_vec)
-
-    # Compute right ascension, declination angles
-    α_rad_ = mod2pi(atan(u1_vec[2], u1_vec[1]))
-    α_rad = mod2pi(α_rad_)          # right ascension (rad)
-    δ_rad = asin(u1_vec[3]/u1_norm) # declination (rad)
-
-    δ_as = rad2arcsec(δ_rad) # rad -> arcsec + debiasing
-    α_as = rad2arcsec(α_rad) # rad -> arcsec + debiasing
-
-    # Save the observer to asteroid vector in the buffer (see `losvector`)
-    buffer.v1[2] .= ρ_vec_r
-
-    return α_as, δ_as # right ascension, declination both in arcsec
-end
-
-# Taylorized version of the function above
-function compute_radec(
-        observatory::ObservatoryMPC{T}, t_r_utc::DateTime, buffer::OpticalBuffer{T, U};
-        niter::Int = 5, xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
-        xva::NTuple{2, DensePropagation2{T, U}}
-    ) where {T <: Real, U <: AbstractSeries}
-    aux1, aux2, ρ_r, τ_D, et_b_secs, Δτ_D, Δτ_rel_D, p_D, q_D, _p_dot_23_,
-    p_dot_23, τ_D_r, τ_D_23, one_minus_τ_D_23, _Δt_2_, Δt_2, U_norm, Q_norm,
-    q_dot_e, g2, u_dot_q, e_dot_u, g1_div_g2, u1_norm, u12_div_u11, α_aux,
-    u13_div_u1_norm, δ_aux, α_rad,  δ_rad, δ_as, α_as = buffer.v0
-    r_a_t_r, ρ_vec_r, rv_a_t_b, r_s_t_b, p_D_vec, U_vec, u_vec, Q_vec, q_vec,
-    u_dot_q_e_vec, e_dot_u_q_vec, uqe_minus_euq, g12_uqe_vec, _u1_vec_,
-    u1_vec = buffer.v1
-    # Asteroid barycentric velocity at bounce time
-    v_a_t_b = view(rv_a_t_b, 4:6)
-    et_r_secs = dtutc2et(t_r_utc)
-    rv_s_t_r = auday2kmsec(xvs(et_r_secs/daysec))
-    rv_e_t_r = auday2kmsec(xve(et_r_secs/daysec))
-    evaleph!(r_a_t_r, et_r_secs, xva[1], xva[2], aux1)
-    order = TaylorSeries.order(r_a_t_r[1])
-    RV_r = buffer.observer
-    r_r_t_r = [rv_e_t_r[i] + RV_r[i] for i in 1:3]
-    E_H_vec = [r_r_t_r[i] - rv_s_t_r[i] for i in 1:3]
-    E_H = e_D = euclid3D(E_H_vec)
+function deflected_radec!(buffer::OpticalBuffer{T, U}, E_H_vec, E_H,
+                          geometry) where {T, U <: AbstractSeries}
+    U_vec, U_norm, Q_vec, Q_norm = geometry
+    aux1, aux2 = buffer.lighttime.aux1, buffer.lighttime.aux2
+    q_dot_e, g2, u_dot_q, e_dot_u, g1_div_g2, u1_norm, ratio, α_aux,
+        u13_div_u1_norm, δ_aux, α_rad, δ_rad, δ_as, α_as = buffer.v0
+    u_vec, q_vec, u_dot_q_e_vec, e_dot_u_q_vec, uqe_minus_euq, g12_uqe_vec,
+        _u1_vec_, u1_vec = buffer.v1
     e_vec = E_H_vec / E_H
     g1 = g1coeff / (E_H / au)
-    for ord = 0:order
-        for i in 1:3
-            TS.subst!(ρ_vec_r[i], r_a_t_r[i], r_r_t_r[i], ord)
-        end
-        euclid3D!(ρ_r, ρ_vec_r, aux1, aux2, ord)
-        TS.mul!(τ_D, c_kms_m1, ρ_r, ord)
-        TS.subst!(et_b_secs, et_r_secs, τ_D, ord)
-    end
-    for _ in 1:niter
-        evaleph!(rv_a_t_b, et_b_secs, xva[1], xva[2], aux1)
-        evaleph!(r_s_t_b, et_b_secs, xvs, aux1)
-        for ord in 0:order
-            for i in 1:3
-                TS.subst!(ρ_vec_r[i], rv_a_t_b[i], r_r_t_r[i], ord)
-                TS.subst!(p_D_vec[i], rv_a_t_b[i], r_s_t_b[i], ord)
-            end
-            euclid3D!(ρ_r, ρ_vec_r, aux1, aux2, ord)
-            euclid3D!(p_D, p_D_vec, aux1, aux2, ord)
-            TS.identity!(q_D, ρ_r, ord)
-        end
-        Δτ_rel_D = shapiro_delay(e_D, p_D, q_D)
-        for ord in 0:order
-            TS.identity!(Δτ_D, Δτ_rel_D, ord)
-            dot3D!(_p_dot_23_, ρ_vec_r, v_a_t_b, aux1, ord)
-            TS.div!(p_dot_23, _p_dot_23_, ρ_r, ord)
-            TS.mul!(τ_D_r, c_kms_m1, ρ_r, ord)
-            TS.mul!(τ_D_23, c_kms_m1, p_dot_23, ord)
-            TS.subst!(one_minus_τ_D_23, 1, τ_D_23, ord)
-            TS.subst!(_Δt_2_, τ_D, τ_D_r, ord)
-            TS.subst!(_Δt_2_, _Δt_2_, Δτ_rel_D, ord)
-            TS.div!(Δt_2, _Δt_2_, one_minus_τ_D_23, ord)
-            TS.subst!(τ_D, τ_D, Δt_2, ord)
-            TS.subst!(et_b_secs, et_r_secs, τ_D, ord)
-        end
-    end
-    evaleph!(rv_a_t_b, et_b_secs, xva[1], xva[2], aux1)
-    evaleph!(r_s_t_b, et_b_secs, xvs, aux1)
-    for ord in 0:order
-        for i in 1:3
-            TS.subst!(ρ_vec_r[i], rv_a_t_b[i], r_r_t_r[i], ord)
-            TS.identity!(U_vec[i], ρ_vec_r[i], ord)
-            TS.subst!(Q_vec[i], rv_a_t_b[i], r_s_t_b[i], ord)
-        end
-        euclid3D!(ρ_r, ρ_vec_r, aux1, aux2, ord)
-        TS.identity!(U_norm, ρ_r, ord)
-        euclid3D!(Q_norm, Q_vec, aux1, aux2, ord)
+    for ord in eachindex(U_norm)
         for i in 1:3
             TS.div!(u_vec[i], U_vec[i], U_norm, ord)
             TS.div!(q_vec[i], Q_vec[i], Q_norm, ord)
         end
         dot3D!(q_dot_e, q_vec, e_vec, aux1, ord)
         TS.add!(g2, 1, q_dot_e, ord)
+        # Division of a scalar by a TaylorN accumulates into this coefficient.
+        TS.zero!(g1_div_g2, ord)
         TS.div!(g1_div_g2, g1, g2, ord)
         dot3D!(u_dot_q, u_vec, q_vec, aux1, ord)
         dot3D!(e_dot_u, e_vec, u_vec, aux1, ord)
@@ -443,17 +253,24 @@ function compute_radec(
             TS.mul!(u1_vec[i], U_norm, _u1_vec_[i], ord)
         end
         euclid3D!(u1_norm, u1_vec, aux1, aux2, ord)
-        TS.div!(u12_div_u11, u1_vec[2], u1_vec[1], ord)
-        TS.div!(u13_div_u1_norm, u1_vec[3], u1_norm, ord)
-        TS.atan!(α_rad, u12_div_u11, α_aux, ord)
-        if ord == 0
-            α_rad[0] = mod2pi(mod2pi(atan(cte(u1_vec[2]), cte(u1_vec[1]))))
-        end
-        TS.mul!(α_as, onerad, α_rad, ord)
+    end
+
+    x, y, z = u1_vec
+    num, den, scale = swapaxes(x, y) ? (x, y, -onerad) : (y, x, onerad)
+    for ord in eachindex(U_norm)
+        TS.div!(ratio, num, den, ord)
+        TS.div!(u13_div_u1_norm, z, u1_norm, ord)
+        TS.atan!(α_rad, ratio, α_aux, ord)
+        TS.mul!(α_as, scale, α_rad, ord)
         TS.mul!(α_as, 3_600, α_as, ord)
         TS.asin!(δ_rad, u13_div_u1_norm, δ_aux, ord)
         TS.mul!(δ_as, onerad, δ_rad, ord)
         TS.mul!(δ_as, 3_600, δ_as, ord)
     end
+    # Restore only the nominal angle. For rates the constant term in time
+    # may itself carry derivatives with respect to the asteroid state.
+    α = cte(α_as) isa AbstractSeries ? cte(α_as) : α_as
+    α0 = rad2arcsec(rightascension(cte(cte(x)), cte(cte(y))))
+    TS.constant_term!(α, convert(typeof(cte(α)), α0))
     return α_as, δ_as
 end

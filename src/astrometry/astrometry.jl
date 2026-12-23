@@ -7,6 +7,7 @@ include("observatorympc.jl")
 include("magnitudeband.jl")
 include("topocentric.jl")
 include("sources.jl")
+include("lighttime.jl")
 
 # Optical astrometry
 include("opticalmpc80.jl")
@@ -123,3 +124,22 @@ include("radarjpl.jl")
 include("radarrwo.jl")
 include("computeradar.jl")
 include("radarresidual.jl")
+
+"""
+    observables(x::AbstractOpticalAstrometry, buffer::OpticalBuffer; kwargs...)
+    observables(x::AbstractRadarAstrometry, buffer::RadarBuffer; kwargs...)
+
+Compute the observables at the date and observatory of `x` for use in the
+residuals. Return right ascension and declination [arcsec] for optical
+astrometry, or time-delay [us] and Doppler shift [Hz] for radar astrometry.
+
+Use the buffer constructed for `x`. Taylor series in the result may be
+overwritten by subsequent calls with the same buffer.
+
+See also [`compute_radec`](@ref) and [`radar_astrometry`](@ref).
+"""
+observables(x::AbstractOpticalAstrometry, buffer::OpticalBuffer; kwargs...) =
+    compute_radec(x, buffer; kwargs...)
+
+observables(x::AbstractRadarAstrometry, buffer::RadarBuffer; kwargs...) =
+    radar_astrometry(x, buffer; kwargs...)

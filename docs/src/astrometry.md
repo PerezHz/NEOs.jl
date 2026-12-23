@@ -78,6 +78,53 @@ rms(x)              # A-priori formal RMS [arcsec].
 debias(x)           # Debiasing factor [arcsec].
 ```
 
+### Light time
+
+By default, the optical and radar calculations stop when the light-time
+correction is small enough. The two radar legs are solved independently.
+
+```@docs
+LightTimeTolerance
+```
+
+Use the same settings for both kinds of astrometry or choose them separately:
+
+```julia
+criterion = LightTimeTolerance(atol = 1e-11, miniter = 2, maxiter = 6)
+params = Parameters(opticaliter = criterion, radariter = criterion)
+# To use the previous fixed numbers of corrections:
+params = Parameters(opticaliter = 5, radariter = 10)
+```
+
+### Position and motion
+
+Given the backward and forward propagations `bwd` and `fwd` and the
+parameters `params`, we can compute the position and instantaneous motion
+at the time and observatory of an optical observation `x`:
+
+```julia
+prediction = optical_astrometry(x; xva = (bwd, fwd), xve = params.eph_ea,
+    xvs = params.eph_su, niter = params.opticaliter)
+α, δ, vα, vδ = prediction  # Angles [arcsec] and rates [arcsec/sec]
+motion = skymotion(prediction)
+motion.east                # vα times the cosine of the predicted declination
+motion.north               # vδ
+motion.rate                # Angular speed [arcsec/sec]
+motion.pa                  # Position angle east of north [deg]
+```
+
+For the corresponding optical residual `res`, `track_residuals(res, prediction)`
+returns the along-track and cross-track residuals in `atct` [arcsec] and
+the equivalent time offset in `dt` [sec]. A positive offset means the observed
+position is ahead of the prediction. For a spacecraft with no velocity,
+the position is still available but the instantaneous rates are `NaN`.
+
+With jet transport, `prediction` contains four Taylor series. Evaluate them
+at the desired corrections before calling `skymotion` or `track_residuals`.
+Use `skyplanecovariance(prediction, fit)` with a least squares fit in the
+same variables to obtain the joint covariance of east and north position
+offsets and rates.
+
 ## Radar astrometry
 
 A radar observation is a measurement of time-delay or Doppler shift. NEOs can

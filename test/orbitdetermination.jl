@@ -648,6 +648,42 @@ end
     W = weightmatrix(radeccovariance(1.0, 1.0))
     R = NEOs.OpticalResidual{Float64, typeof(x)}
 
+    @testset "Projection with a different number of Taylor variables" begin
+        space = NEOs.TaylorSeries.JetSpace(2, ["u"])
+        u = only(NEOs.TaylorSeries.variables(space))
+        Γ = fill(3.0, 1, 1)
+        @test only(project([u^2], Γ)) == 12u^2
+        @test only(project([u^2], [2.0], Γ)) == 48
+    end
+
+    @testset "Optical position and motion on the sky" begin
+        prediction = (360000.0, 60 * 3600.0, 6.0, 4.0)
+        motion = skymotion(prediction)
+        @test motion.east ≈ 3
+        @test motion.north == 4
+        @test motion.rate ≈ 5
+        @test motion.pa ≈ 36.86989764584402
+        @test skymotion((0., 0., -1., 0.)).pa == 270
+        @test isnan(skymotion((0., 0., 0., 0.)).pa)
+        res = NEOs.OpticalResidual{Float64, Float64}(1., 3., W, 0., 0.)
+        track = track_residuals(res, prediction)
+        @test first(track.atct) ≈ 3
+        @test last(track.atct) ≈ 1
+        @test track.dt ≈ 0.6
+        @test isnan(track_residuals(res, 0., 0.).dt)
+        @test all(isnan, track_residuals(res, NaN, NaN).atct)
+
+        # A change in declination changes the eastward rate even when
+        # the RA rate is constant. Compare with a central difference.
+        jets = prediction .+ (x, y, zero(x), x)
+        Γ = [1.0 0.2; 0.2 2.0]
+        fit = NEOs.LeastSquaresFit(true, x0, Γ, DifferentialCorrections{Float64})
+        above = skymotion(prediction .+ (0, 0.5, 0, 0))
+        below = skymotion(prediction .- (0, 0.5, 0, 0))
+        J = [0.5 0; 0 1; 0 (above.east - below.east); 1 0]
+        @test all(isapprox.(skyplanecovariance(jets, fit), J * Γ * J'; rtol = 1e-8))
+    end
+
     @testset "Squared Mahalanobis distance" begin
         # The normal matrix is diag(1, -4). Using its inverse reverses the sign.
         res = [R(1 + x, 1 - 3y - 6.5y^2, W, 0.0, 0.0)]
@@ -1998,7 +2034,7 @@ end
         @test orbit.Qs[end] == nrms(orbit)
         # Compatibility with JPL
         jpl_compatibility_tests(54041668, orbit, params, (2.8E+0, 3.8E+0, 1.8E-7,
-            9.2E-9, 1.7E-8))
+            9.2E-9, 1.7E-8); eqn2kep_bound = 2.5E-8)
         # Absolute magnitude
         H, dH = absolutemagnitude(orbit, params)
         @test H - dH ≤ 20.59 ≤ H + dH
