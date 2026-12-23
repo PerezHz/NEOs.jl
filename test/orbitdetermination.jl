@@ -2034,7 +2034,7 @@ end
         @test orbit.Qs[end] == nrms(orbit)
         # Compatibility with JPL
         jpl_compatibility_tests(54041668, orbit, params, (2.8E+0, 3.8E+0, 1.8E-7,
-            9.2E-9, 1.7E-8))
+            9.2E-9, 1.7E-8); eqn2kep_bound = 2.5E-8)
         # Absolute magnitude
         H, dH = absolutemagnitude(orbit, params)
         @test H - dH ≤ 20.59 ≤ H + dH
