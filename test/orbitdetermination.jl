@@ -648,6 +648,14 @@ end
     W = weightmatrix(radeccovariance(1.0, 1.0))
     R = NEOs.OpticalResidual{Float64, typeof(x)}
 
+    @testset "Projection with a different number of Taylor variables" begin
+        space = NEOs.TaylorSeries.JetSpace(2, ["u"])
+        u = only(NEOs.TaylorSeries.variables(space))
+        Γ = fill(3.0, 1, 1)
+        @test only(project([u^2], Γ)) == 12u^2
+        @test only(project([u^2], [2.0], Γ)) == 48
+    end
+
     @testset "Optical position and motion on the sky" begin
         prediction = (360000.0, 60 * 3600.0, 6.0, 4.0)
         motion = skymotion(prediction)

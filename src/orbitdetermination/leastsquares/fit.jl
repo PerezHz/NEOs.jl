@@ -47,7 +47,8 @@ targetfunction(x::AbstractLeastSquaresMethod{T}, fit::LeastSquaresFit{T}) where 
 #    fill(T(NaN), size(Γ))
 
 function project(y::AbstractVector{TaylorN{T}}, Γ::AbstractMatrix) where {T <: Real}
-    J = Matrix{TaylorN{T}}(undef, get_numvars(), length(y))
+    # The default Taylor variables may have changed since the fit.
+    J = Matrix{TaylorN{T}}(undef, size(Γ, 1), length(y))
     for i in eachindex(y)
         J[:, i] = TS.gradient(y[i])
     end
@@ -56,7 +57,7 @@ end
 
 function project(y::AbstractVector{TaylorN{T}}, x::AbstractVector{T},
                  Γ::AbstractMatrix{T}) where {T <: Real}
-    J = Matrix{T}(undef, get_numvars(), length(y))
+    J = Matrix{T}(undef, size(Γ, 1), length(y))
     for i in eachindex(y)
         J[:, i] = TS.gradient(y[i])(x)
     end
