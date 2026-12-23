@@ -343,7 +343,7 @@ function optical_residual(r::OpticalResidual{T, U}, x::AbstractOpticalAstrometry
     # Observed ra/dec [arcsec]
     obsra, obsdec = rad2arcsec.(measure(x))
     # Computed ra/dec [arcsec]
-    compra, compdec = compute_radec(x, buffer; kwargs...)
+    compra, compdec = observables(x, buffer; kwargs...)
     # Debiasing factors [arcsec]
     dra, ddec = debias(r)
     # Total covariance matrix [arcsec²]

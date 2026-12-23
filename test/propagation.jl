@@ -556,13 +556,15 @@ end
                 tb = tr - (ρ / NEOs.clightkms + NEOs.shapiro_delay(e, p, ρ))
             end
             @test NEOs.losvector(ob) ≈ x.xva(tb)[1:3] - receiver atol = 1e-6
+            angles = compute_radec(optical, ob; eph...)
+            @test NEOs.observables(optical, ob; eph...) == angles
 
             # Differencing delays temporarily shifts the cached reception time.
             delay, doppler = radar_astrometry(radar, rb; eph...)
             τ, ν = radar_astrometry(radar, rb; autodiff = false, tc = 10.0, eph...)
             @test τ ≈ delay
             @test ν ≈ doppler atol = 0.005
-            @test radar_astrometry(radar, rb; eph...) == (delay, doppler)
+            @test NEOs.observables(radar, rb; eph...) == (delay, doppler)
         end
 
         res_del = NEOs.normalized_residual.(res_radar[isdelay.(radar_Apophis)])

@@ -193,7 +193,7 @@ function radar_residual(r::RadarResidual{T, U}, x::AbstractRadarAstrometry{T},
     # Observed time-delay or Doppler shift
     observed = measure(x)
     # Computed time-delay and Doppler shift
-    delay, doppler = radar_astrometry(x, buffer; kwargs...)
+    delay, doppler = observables(x, buffer; kwargs...)
     computed = isdelay(x) ? delay : doppler
     # Observed minus computed residual
     return RadarResidual{T, U}(
