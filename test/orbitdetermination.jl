@@ -1812,7 +1812,9 @@ end
         @testset "Covariance for outlier rejection" begin
             for od in (od0, od1)
                 buffer = NEOs.JTLSBuffer(od, orbit0, params)
+                @test buffer.prbuffer.prop.dparams.jd0 == meanepoch(od) + PE.J2000
                 orbit = jtls(od, orbit0, params; buffer)
+                @test epoch(orbit) + PE.J2000 == buffer.prbuffer.prop.dparams.jd0
                 # The cache holds the last optical residual. Express its derivatives
                 # in the same coordinates as the fitted orbit's covariance.
                 cache = buffer.orcache

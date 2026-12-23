@@ -44,13 +44,18 @@ const AbstractJTLSBuffer{D, T} = JTLSBuffer{D, T, R, O, P} where {R, O, P}
 # Constructor
 function JTLSBuffer(od::AbstractODProblem{D, T}, orbit::AbstractOrbit,
                     params::Parameters) where {D, T <: Real}
-    # Unpack
-    @unpack jtlsorder, jtlsiter, lsiter, outrej = params
-    # Jet transport initial condition
+    # Use the same weighted mean epoch as jtls, not the preliminary orbit's epoch.
+    jd0 = meanepoch(od) + PE.J2000
+    q0 = jtinitialcondition(od, orbit, jd0, params)
+    return JTLSBuffer(od, orbit, q0, jd0, params)
+end
+
+# Reuse the initial condition already computed by jtls at its reference epoch.
+function JTLSBuffer(od::AbstractODProblem{D, T}, orbit::AbstractOrbit,
+                    q0::Vector{TaylorN{T}}, jd0::T, params::Parameters) where {D, T <: Real}
+    @unpack jtlsiter, lsiter, outrej = params
     Ndof = dof(od)
     Npar = numvars(Val(od.dynamics), params)
-    jd0 = epoch(orbit) + PE.J2000
-    q0 = jtinitialcondition(od, orbit, jd0, params)
     # Memory allocation
     res = init_residuals(TaylorN{T}, od, orbit)
     O, R = Vector{opticaltype(od)}, Vector{radartype(od)}
@@ -343,21 +348,20 @@ function jtls(
     Ndof = dof(od)
     Npar = numvars(Val(od.dynamics), params)
     set_od_order(params, Npar)
+    # Reference epoch [Julian days TDB] and jet transport initial condition
+    jd0 = meanepoch(od) + PE.J2000
+    q0 = jtinitialcondition(od, orbit, jd0, params)
     # Buffer
     if isnothing(buffer)
-        buffer = JTLSBuffer(od, orbit, params)
+        buffer = JTLSBuffer(od, orbit, q0, jd0, params)
     end
     # Unpack
     Qtol, Mtol = params.lsQtol, params.lsMtol
     @unpack jtlsorder, jtlsiter, outrej, jtlsmask, lspenalty, eph_su,
             χ2_rec, χ2_rej, fudge, max_per = params
     @unpack orbits, res, Qs, q00s, outs, prbuffer, lscache, orcache = buffer
-    # Reference epoch [Julian days TDB]
-    jd0 = meanepoch(od) + PE.J2000
-    # Jet transport initial condition
-    variables = fittedvariables(Ndof, params)
-    q0 = jtinitialcondition(od, orbit, jd0, params)
     # Nongravitational model
+    variables = fittedvariables(Ndof, params)
     marsden = MarsdenModel(orbit, params, variables)
     # Least squares methods
     x0 = zeros(T, Npar)
@@ -431,21 +435,20 @@ function jtls(
     Ndof = dof(od)
     Npar = numvars(Val(od.dynamics), params)
     set_od_order(params, Npar)
+    # Reference epoch [Julian days TDB] and jet transport initial condition
+    jd0 = meanepoch(od) + PE.J2000
+    q0 = jtinitialcondition(od, orbit, jd0, params)
     # Buffer
     if isnothing(buffer)
-        buffer = JTLSBuffer(od, orbit, params)
+        buffer = JTLSBuffer(od, orbit, q0, jd0, params)
     end
     # Unpack
     Qtol, Mtol = params.lsQtol, params.lsMtol
     @unpack jtlsorder, jtlsiter, outrej, jtlsmask, lspenalty, eph_su,
             χ2_rec, χ2_rej, fudge, max_per = params
     @unpack orbits, res, Qs, q00s, outs, prbuffer, lscache, orcache = buffer
-    # Reference epoch [Julian days TDB]
-    jd0 = meanepoch(od) + PE.J2000
-    # Jet transport initial condition
-    variables = fittedvariables(Ndof, params)
-    q0 = jtinitialcondition(od, orbit, jd0, params)
     # Nongravitational model
+    variables = fittedvariables(Ndof, params)
     marsden = MarsdenModel(orbit, params, variables)
     # Least squares methods
     x0 = zeros(T, Npar)
