@@ -119,7 +119,8 @@ function initialorbitdetermination(od::OpticalODProblem{D, T, O}, params::Parame
                                    O <: AbstractOpticalVector{T}}
     orbit = zerolsorbit(od)
     isempty(od.optical) && return orbit
-    all(x -> hascoord(observatory(x)), od.optical) || return orbit
+    all(i -> outliers(od)[i] || hascoord(observatory(od.optical[i])), opticalindices(od)) ||
+        return orbit
     for method in methods
         candidate = initialorbitdetermination(od, params, method; initcond)
         isnothing(candidate) && continue
@@ -188,7 +189,7 @@ function orbitdetermination(od::OpticalODProblem{D, T, O}, orbit::AbstractOrbit,
     Ndof = dof(Val(od.dynamics))
     Ndof > 6 && return orbit1
     # Refine via minimization over the MOV
-    j = closest_tracklet(epoch(orbit), tracklets)
+    j = closest_tracklet(epoch(orbit), tracklets, optical)
     for scale in (:log, :linear)
         porbit = mmov(od, orbit, j, params; scale)
         iszero(porbit) && continue

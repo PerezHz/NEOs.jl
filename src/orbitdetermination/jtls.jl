@@ -74,15 +74,18 @@ end
 
 # Initial subset of optical astrometry for jtls
 function _initialtracklets(trksa::AbstractTrackletVector{T},
-                           trksb::AbstractTrackletVector{T}) where {T <: Real}
+                           trksb::AbstractTrackletVector{T},
+                           optical::AbstractOpticalVector{T}) where {T <: Real}
     # Starting tracklets
     trksin = sort!(intersect(trksa, trksb))
     # Remaining tracklets
     trksout = sort!(setdiff(trksa, trksb))
     # Consistency check
-    @assert sort!(union(trksin, trksout)) == trksa
-    # jtls needs at least three observations
-    while nobs(trksin) < 3 && !isempty(trksout)
+    # Note: do not compare the order, since two tracklets may have the same date
+    @assert length(trksin) + length(trksout) == length(trksa)
+    # jtls needs at least three non-deprecated observations
+    while count(i -> !isdeprecated(optical[i]), opticalindices(trksin)) < 3 &&
+          !isempty(trksout)
         tracklet = popfirst!(trksout)
         push!(trksin, tracklet)
         sort!(trksin)
@@ -123,7 +126,7 @@ function isjtlsfit(od::OpticalODProblem, q::Vector{<:Number},
                    jd0::Number, params::Parameters; checkregions::Bool = true)
     # Unpack
     @unpack eph_ea = params
-    @unpack tracklets = od
+    @unpack tracklets, optical = od
     # Try plain propagation and residuals
     bwd, fwd, res = propres(od, cte.(q), jd0, params)
     isempty(res) && return false
@@ -133,6 +136,8 @@ function isjtlsfit(od::OpticalODProblem, q::Vector{<:Number},
         for trk in tracklets
             # Positions alone suffice for the residuals, but not for the range rate.
             hasvelocity(observatory(trk)) || continue
+            # Deprecated observations do not constrain the orbit.
+            isdeprecated(trk, optical) && continue
             A = AdmissibleRegion(trk, params)
             iszero(A) && return false
             At0 = dtutc2days(A.date)
@@ -368,7 +373,7 @@ function jtls(
     lsmethods = _lsmethods(res, x0, 1:Npar)
     e, penalty = lspenalty > 0 ? (zero(TaylorN{T}), zero(TaylorN{T})) : (nothing, nothing)
     # Initial subset of astrometry for orbit fit
-    trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets)
+    trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets, od.optical)
     # Jet Transport Least Squares
     TS.evaluate!(q0, x0, view(q00s, :, 1))
     for i in 1:jtlsiter
@@ -455,7 +460,7 @@ function jtls(
     lsmethods = _lsmethods(res, x0, 1:Npar)
     e, penalty = lspenalty > 0 ? (zero(TaylorN{T}), zero(TaylorN{T})) : (nothing, nothing)
     # Initial subset of astrometry for orbit fit
-    trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets)
+    trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets, od.optical)
     radarin, radarout, ridxs = _initialradar(od, orbit)
     # Jet Transport Least Squares
     TS.evaluate!(q0, x0, view(q00s, :, 1))

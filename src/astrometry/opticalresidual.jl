@@ -360,16 +360,22 @@ end
 # previous residual `r`, while the weight matrix is assembled from `Γ` plus the
 # contribution of the uncertainty in the observer's position, evaluated at the
 # (constant term of the) current observer to asteroid vector. Observations with a
-# non positive definite covariance matrix are flagged as outliers
+# non positive definite covariance matrix are flagged as outliers. If the observer's
+# position is unavailable, the residual is an outlier with `NaN` components and zero weight
 function optical_residual(r::OpticalResidual{T, U}, x::AbstractOpticalAstrometry{T},
                           buffer::OpticalBuffer{T, U}, Γ::SMatrix{2, 2, T, 4};
                           kwargs...) where {T <: Real, U <: Number}
+    # Debiasing factors [arcsec]
+    dra, ddec = debias(r)
+    # Observations without an observer's position (e.g. deprecated satellite observations)
+    if !hascoord(observatory(x))
+        nan = zero(ra(r)) + T(NaN)
+        return OpticalResidual{T, U}(nan, nan, zero(Γ), dra, ddec, true)
+    end
     # Observed ra/dec [arcsec]
     obsra, obsdec = rad2arcsec.(measure(x))
     # Computed ra/dec [arcsec]
     compra, compdec = observables(x, buffer; kwargs...)
-    # Debiasing factors [arcsec]
-    dra, ddec = debias(r)
     # Total covariance matrix [arcsec²]
     Γ_tot = Γ + observercovariance(x, losvector(buffer))
     # Weight matrix [arcsec⁻²]

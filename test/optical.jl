@@ -310,6 +310,45 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         # OpticalRWO equality
         @test apophis == apophis
 
+        @testset "Deprecated observations" begin
+            using NEOs: RWOFileReader, is_rwo_two_liner, hascoord
+
+            # 2010 BO127: a deprecated C51 observation followed by a valid one
+            bo127_s = """
+            version =   3
+            errmod  = 'vfcc17'
+            RMSast  =   7.35109E-01
+            END_OF_HEADER
+            ! Object      Obser ============= Date ============= ================== Right Ascension =================  ================= Declination ===================== ==== Magnitude ==== Ast Obs  Residual SEL
+            ! Design      K T N YYYY MM DD.dddddddddd   Accuracy HH MM SS.sss  Accuracy      RMS  F     Bias    Resid sDD MM SS.ss  Accuracy      RMS  F     Bias    Resid Val  B   RMS  Resid Cat Cod       Chi A M
+             2010BO127    O x   2010 01 31.50418       1.000E-05 14 40 58.510  1.454E-01  999.000 F    0.074    0.967 -14 16 36.30  1.000E-01  999.000 F    0.057   -0.692                       L C51      0.00 0 0
+             2010BO127    S S   2010 01 31.967304      1.000E-06 14 42 34.039  1.452E-02    1.000 F    0.074    0.441 -14 29 19.39  1.000E-02    1.000 F    0.057    1.186                       L C51      1.29 1 0
+             2010BO127    S s   2010 01 31.96730 1      -5403.519800000000      -4016.147900000000      -1571.191200000000 C51
+            """
+            for flag in ('X', 'x')
+                text = replace(bo127_s, "O x" => "O $flag")
+                obs = parse_optical_rwo(text)
+                @test length(obs) == 2
+                @test isdeprecated.(obs) == [true, false]
+                @test hascoord.(observatory.(obs)) == [false, true]
+                for W in (UniformWeights, SourceWeights, Veres17)
+                    @test outliers(W(obs)) == [true, false]
+                end
+                # Same for roving observers
+                reader = RWOFileReader(replace(text, "L C51" => "L 247"))
+                @test length(reader.optical) == 2
+                @test !is_rwo_two_liner(reader.optical[1], reader.source)
+                roving = first(split(replace(text, "L C51" => "L 247"), " 2010BO127    S S"))
+                x = only(parse_optical_rwo(roving))
+                @test isdeprecated(x) && !hascoord(observatory(x))
+                @test NEOs.isunknown(timeofday(x))
+            end
+            # A valid observation from a roving observer has two lines
+            line = last(split(replace(bo127_s, "O x" => "O V", "L C51" => "L 247"),
+                              NEOs.NEOCC_OPTICAL_HEADER))
+            @test is_rwo_two_liner(line, :NEOCC)
+        end
+
         # The NEODyS sample includes a repeated observation and is not sorted.
         optical1 = read_optical_rwo(joinpath(TEST_DATA, "433.rwo"))
         filter!(isvalidEros, optical1)
@@ -817,6 +856,55 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
 
     end
 
+    @testset "Tracklets with deprecated observations" begin
+
+        using NEOs: NEOCC_OPTICAL_HEADER, parse_optical_ades, parse_optical_rwo, vra
+
+        # 2010 DG77: a deprecated observation and its replacement have the same date
+        dg77_s = """
+         2010DG77     O x   2010 02 19.17573       1.000E-05 10 45 52.260  2.974E-02  999.000 F    0.073   -1.703 -78 33 54.20  1.000E-01  999.000 F   -0.012    3.166                       L C51      0.00 0 0
+         2010DG77     S S   2010 02 19.17573       1.000E-05 10 45 52.380  2.974E-02    1.000 F    0.073    0.072 -78 33 54.50  1.000E-01    1.000 F   -0.012   -0.147                       L C51      0.18 1 0
+         2010DG77     S s   2010 02 19.17573 1       -996.836500000000        142.004300000000      -6840.348400000000 C51
+        """
+        dg77 = parse_optical_rwo("END_OF_HEADER\n" * NEOCC_OPTICAL_HEADER * dg77_s)
+        trks = reduce_tracklets(dg77)
+        @test date(dg77[1]) == date(dg77[2])
+        @test opticalindices.(trks) == [[1], [2]]
+        @test NEOs.hascoord.(observatory.(trks)) == .!isdeprecated.(dg77)
+
+        # 2018 LA: a deprecated observation does not alter the remaining tracklets
+        obs = read_optical_mpc80(joinpath(TEST_DATA, "2018LA.txt"))
+        i = only(findall(isdeprecated, obs))
+        trks = reduce_tracklets(obs)
+        @test opticalindices(trks) == eachindex(obs)
+        j = only(findall(x -> i in opticalindices(x), trks))
+        @test nobs(trks[j]) == 1 && measure(trks[j]) == measure(obs[i])
+        valid = reduce_tracklets(filter(!isdeprecated, obs))
+        @test deleteat!(copy(trks), j) == valid
+        @test vra.(deleteat!(copy(trks), j)) == vra.(valid)
+
+        # The second observation is deprecated: it neither bridges a gap between
+        # satellite observations nor belongs to its reported tracklet
+        for (id, idxs) in (("", [[1], [2], [3]]), ("<trkID>test</trkID>", [[1, 3], [2]]))
+            records = map(1:3) do k
+                flag = k == 2 ? "<deprecated>X</deprecated>" : ""
+                """
+                <optical>
+                    <stn>C51</stn><mode>CCD</mode>$id
+                    <obsTime>$(DateTime(2024, 1, 1, 8) + Minute(20k))Z</obsTime>
+                    <ra>60.00$k</ra><dec>15</dec>$flag
+                </optical>
+                """
+            end
+            ades = parse_optical_ades("<ades version=\"2022\">$(join(records))</ades>")
+            @test sort(opticalindices.(reduce_tracklets(ades))) == idxs
+        end
+
+        # Default of the optical astrometry interface
+        @test !isdeprecated(first(trks))
+
+    end
+
     @testset "Apparition" begin
 
         using NEOs: RadarJPL, radartype, opticaltype, scalartype, radarindices
@@ -1147,18 +1235,50 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
             obs = parse_optical_ades("<ades version=\"2022\">$(join(records))</ades>")
             od = ODProblem(newtonian!, obs; weights = SourceWeights, debias = ZeroDebiasing)
             @test od.weights isa SourceWeights
-            r = sqrt(8/4)
+            # The deprecated observation is neither counted nor relaxed
+            r = sqrt(7/4)
             @test covariances(od)[1] ≈ radeccovariance(0.1r, 0.3r, -0.4)
             @test covariances(od)[2] ≈ radeccovariance(r, r)
-            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(od)[3:8])
+            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(od)[3:7])
+            @test covariances(od)[8] == radeccovariance(0.2, 0.2)
             @test findall(outliers(od)) == [8]
             table = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
             @test table.weights isa Veres17
-            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(table))
+            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(table)[1:7])
+            @test covariances(table)[8] == radeccovariance(0.2, 0.2)
             update!(od, obs[1:4])
             @test covariances(od) == [radeccovariance(0.1, 0.3, -0.4),
                 radeccovariance(1.0, 1.0), radeccovariance(0.2, 0.2), radeccovariance(0.2, 0.2)]
             @test !any(outliers(od))
+        end
+
+        @testset "Weight relaxation with deprecated observations" begin
+            using NEOs: rexveres17
+
+            # Observations at the given minutes, some of them deprecated
+            function observations(stn, minutes, deprecated)
+                records = map(minutes) do m
+                    flag = m in deprecated ? "<deprecated>X</deprecated>" : ""
+                    """
+                    <optical>
+                        <stn>$stn</stn><mode>CCD</mode>
+                        <obsTime>$(DateTime(2024, 1, 1, 8) + Minute(m))Z</obsTime>
+                        <ra>60</ra><dec>15</dec>$flag
+                    </optical>
+                    """
+                end
+                return parse_optical_ades("<ades version=\"2022\">$(join(records))</ades>")
+            end
+
+            # Four observations are not relaxed because of a deprecated one, five are
+            @test all(isone, rexveres17(observations("F51", 1:5, [3])))
+            @test rexveres17(observations("F51", 1:6, [3])) ==
+                [i == 3 ? 1.0 : sqrt(5/4) for i in 1:6]
+            @test all(isone, rexveres17(observations("F51", 1:6, 1:6)))
+            # A deprecated observation does not bridge a gap between satellite observations
+            minutes = [0, 1, 2, 20, 40, 41]
+            @test rexveres17(observations("C51", minutes, [])) == fill(sqrt(6/4), 6)
+            @test all(isone, rexveres17(observations("C51", minutes, [20])))
         end
 
         # Custom weights
@@ -1234,6 +1354,42 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         W = weightmatrix(Γε + Γ1)
         @test W * (Γε + Γ1) ≈ I(2)
         @test all(diag(W) .< diag(weightmatrix(Γε)))
+
+    end
+
+    @testset "Observations without an observer position" begin
+
+        using NEOs: OpticalBuffer, OpticalResidual, TaylorN, hascoord, optical_residual,
+            normalized_residuals, outlier_rejection!, parse_optical_mpc80
+
+        # Deprecated observations from a satellite and a roving observer
+        record = "     K10LA8U* x2010 06 15.99332 23 20 51.28 +09 31 15.3                L~0JB7C51\n"
+        sat = only(parse_optical_mpc80(record))
+        rov = only(parse_optical_mpc80(replace(record, "C51" => "247")))
+        @test NEOs.issatellite(timeofday(sat)) && NEOs.isunknown(timeofday(rov))
+
+        Γ = radeccovariance(1.0, 1.0)
+        W = weightmatrix(Γ)
+        NEOs.set_od_order(Float64, 1)
+        dx = [TaylorN(Float64, i, order = 1) for i in 1:6]
+        for x in (sat, rov)
+            @test isdeprecated(x) && !hascoord(observatory(x))
+            @test all(isnan, obsposvelECI(x))
+            # The residual is an outlier, whatever the previous flag
+            r = OpticalResidual{Float64, Float64}(1.0, 1.0, W, 0.1, 0.2)
+            y = optical_residual(r, x, OpticalBuffer(0.0, x), Γ)
+            @test all(isnan, residual(y))
+            @test iszero(weight(y)) && debias(y) == (0.1, 0.2) && isoutlier(y)
+            # It does not contribute to the fit
+            @test iszero(chi2(y)) && nms([r, y]) == nms([r])
+            @test normalized_residuals([r, y]) == normalized_residuals([r])
+            # It cannot be recovered
+            rN = OpticalResidual{Float64, TaylorN{Float64}}(dx[1], dx[2], W, 0.0, 0.0)
+            yN = optical_residual(rN, x, OpticalBuffer(dx[1], x), Γ)
+            res = [rN, yN]
+            outlier_rejection!(res, zeros(6), Matrix(0.1I, 6, 6); χ2_rec = Inf)
+            @test isoutlier.(res) == [false, true]
+        end
 
     end
 

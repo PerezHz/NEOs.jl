@@ -147,6 +147,7 @@ Every optical observation `x` has a:
 - `corr(x)`: correlation.
 - `poscov(x)`: covariance matrix of the observer's ICRF position [km²], or `nothing`
     if not available (default).
+- `isdeprecated(x)`: whether the observation is deprecated (default: `false`).
 """
 abstract type AbstractOpticalAstrometry{T} <: AbstractAstrometryObservation{T} end
 
@@ -154,6 +155,7 @@ const AbstractOpticalVector{T} = AbstractVector{<:AbstractOpticalAstrometry{T}} 
 
 measure(x::AbstractOpticalAstrometry) = (ra(x), dec(x))
 poscov(::AbstractOpticalAstrometry) = nothing
+isdeprecated(::AbstractOpticalAstrometry) = false
 ra(x::AbstractOpticalAstrometry) = x.ra
 dec(x::AbstractOpticalAstrometry) = x.dec
 mag(x::AbstractOpticalAstrometry) = x.mag

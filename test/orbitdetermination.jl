@@ -792,6 +792,26 @@ end
 
 @testset "Orbit Determination" begin
 
+    @testset "Deprecated observations" begin
+        using NEOs: closest_tracklet, _initialtracklets
+
+        # Both observations have the same date, but only one is deprecated
+        text = read(joinpath(TEST_DATA, "2018LA.txt"), String)
+        text = replace(text, "X2018 06 02.34330 " => "X2018 06 02.343295")
+        optical = NEOs.parse_optical_mpc80(text)[[1, 2, 6, 7]]
+        tracklets = reduce_tracklets(optical)
+        i = only(findall(isdeprecated, optical))
+        j = only(findall(x -> isdeprecated(x, optical), tracklets))
+        @test opticalindices(tracklets[j]) == [i]
+        @test closest_tracklet(dtutc2days(optical[i]), tracklets, optical) != j
+        # The deprecated observation does not count towards the minimum of three
+        for k in eachindex(tracklets)
+            trksin, trksout, idxs = _initialtracklets(tracklets, tracklets[k:k], optical)
+            @test count(!isdeprecated, optical[idxs]) == 3
+            @test issetequal(vcat(trksin, trksout), tracklets)
+        end
+    end
+
     @testset "Straight Gauss Method" begin
         # Load observations
         optical = read_optical_mpc80(joinpath(TEST_DATA, "2023DW.txt"))

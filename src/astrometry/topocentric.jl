@@ -8,7 +8,8 @@ Day/night at a particular timezone.
 - `light::Symbol`:
     - for geocentric observatories: `:geocentric`,
     - for space-based observatories: `:satellite`,
-    - for ground-based observatories: `:day` or `:night`.
+    - for ground-based observatories: `:day` or `:night`,
+    - for roving observatories without coordinates: `:unknown`.
 - `start/stop::DateTime`: beginning/end of the `:day` or `:night`.
 - `utc::Int`: time difference from UTC [hours].
 """
@@ -41,6 +42,8 @@ function TimeOfDay(observatory::ObservatoryMPC, date::DateTime; eop::EOPIAU = EO
         return TimeOfDay(:geocentric, Date(date), Date(date), 0)
     elseif issatellite(observatory) || isoccultation(observatory)
         return TimeOfDay(:satellite, date, date, 0)
+    elseif isroving(observatory) && !hascoord(observatory)
+        return unknowntod()
     end
     # Hours from UTC
     utc = hours_from_UTC(observatory, datetime2julian(date); eop)
@@ -212,7 +215,8 @@ end
 
 Return the observer's geocentric cartesian state vector [km, km/sec] in
 Earth-Centered Inertial (ECI) reference frame. For a space-based observation
-without a velocity, the last three components are `NaN`.
+without a velocity, the last three components are `NaN`. If the observer's
+position is unavailable, all six components are `NaN`.
 
 # Keyword argument
 
@@ -231,6 +235,10 @@ obsposvelECI(x::AbstractAstrometryObservation; eop::EOPIAU = EOP_IAU2000A) =
     obsposvelECI(observatory(x), datetime2julian(x); eop)
 
 function obsposvelECI(obs::ObservatoryMPC, jd_utc::Number; eop::EOPIAU = EOP_IAU2000A)
+    if !hascoord(obs)
+        nan = NaN * one(jd_utc)
+        return SVector{6, typeof(nan)}(ntuple(_ -> nan, 6))
+    end
     if obs.frame in ("ICRF_KM", "ICRF_AU")
         pos = obs.coords * one(jd_utc)
         obs.frame == "ICRF_AU" && (pos *= au)
