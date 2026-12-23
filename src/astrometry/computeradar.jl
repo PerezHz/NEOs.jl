@@ -600,9 +600,9 @@ otherwise, a new one is allocated.
 
 # Keyword arguments
 
-- `tc::Real`: time offset wrt echo reception time, to compute Doppler
-    shifts by range differences [seconds]. Offsets will be rounded to
-    the nearest millisecond (default: `1.0`).
+- `tc::Real`: time interval [sec] for computing Doppler shifts by differencing
+    delays (default: `1.0`). Half the interval, rounded to the nearest
+    millisecond, must be positive.
 - `autodiff::Bool`: whether to compute Doppler shift via automatic diff
     of [`compute_delay`](@ref) or not (default: `true`).
 - `tord::Int`: order of Taylor expansions (default: `10`, or the order of the
@@ -648,7 +648,10 @@ function radar_astrometry(observatory::ObservatoryMPC, t_r_utc::DateTime, F_tx::
         return τ[0], -F_tx * τ[1]
     # Compute Doppler shift via numerical differentiation of time-delay
     else
-        offset = Dates.Millisecond(1000round(tc/2, digits = 3))
+        isfinite(tc) || throw(ArgumentError("The Doppler time interval must be finite"))
+        offset = Millisecond(round(Int, (tc / 2) * 1_000))
+        offset > Millisecond(0) || throw(ArgumentError(
+            "Half the Doppler time interval must round to at least one millisecond"))
         # Since the buffer owns the time-delay it returns, each result must be
         # copied before the next call to compute_delay. Moreover, the buffer caches
         # the observer's state vector and TDB-UTC around the reception time, so they
@@ -660,7 +663,8 @@ function radar_astrometry(observatory::ObservatoryMPC, t_r_utc::DateTime, F_tx::
         updatecache!(buffer, observatory, t_r_utc)
         τn = deepcopy(compute_delay(observatory, t_r_utc         , buffer; kwargs...)[0])
         # Time delay [us] and Doppler shift [Hz]
-        return τn, -F_tx * ((τe - τs) / tc)
+        interval = 2 * offset.value / 1_000
+        return τn, -F_tx * ((τe - τs) / interval)
     end
 
 end

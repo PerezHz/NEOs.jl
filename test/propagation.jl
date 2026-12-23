@@ -679,6 +679,19 @@ end
             @test τ ≈ delay
             @test ν ≈ doppler atol = 0.005
             @test NEOs.observables(radar, rb; eph...) == (delay, doppler)
+
+            # Both intervals sample the same dates, 500 ms on either side.
+            one_second = radar_astrometry(radar, rb; autodiff = false, eph...)
+            @test radar_astrometry(radar, rb; autodiff = false, tc = 1.001, eph...) == one_second
+            # A 1001 ms offset is not exactly representable in seconds.
+            station, t, freq = observatory(radar), date(radar), NEOs.frequency(radar)
+            τs, _ = radar_astrometry(station, t - Millisecond(1001), freq; eph...)
+            τe, _ = radar_astrometry(station, t + Millisecond(1001), freq; eph...)
+            _, ν = radar_astrometry(radar, rb; autodiff = false, tc = 2.002, eph...)
+            @test ν ≈ -freq * (τe - τs) / 2.002
+            for tc in (0.0, 0.0005, -1.0, Inf, NaN)
+                @test_throws ArgumentError radar_astrometry(radar, rb; autodiff = false, tc, eph...)
+            end
         end
 
         res_del = NEOs.normalized_residual.(res_radar[isdelay.(radar_Apophis)])

@@ -135,9 +135,9 @@ See also [`RadarResidual`](@ref) and [`radar_astrometry`](@ref).
 
 # Keyword arguments
 
-- `tc::Real`: time offset wrt echo reception time, to compute Doppler
-    shifts by range differences [sec]. Offsets will be rounded to the
-    nearest millisecond (default: `1.0`).
+- `tc::Real`: time interval [sec] for computing Doppler shifts by differencing
+    delays (default: `1.0`). Half the interval, rounded to the nearest
+    millisecond, must be positive.
 - `autodiff::Bool`: whether to compute Doppler shift via automatic diff
     of [`compute_delay`](@ref) or not (default: `true`).
 - `tord::Int`: order of Taylor expansions (default: `10`).
