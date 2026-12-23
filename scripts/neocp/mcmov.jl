@@ -501,6 +501,7 @@ function main(dict::AbstractDict = Dict(); write_output::Bool = true)
     # Admissible region
     tracklet = first(od.tracklets)
     A = AdmissibleRegion(tracklet, params)
+    iszero(A) && error("The first tracklet has no admissible region")
     # Backward offset must take into consideration the -ρ/c relativistic
     # correction to the epoch
     bwdoffset = params.bwdoffset + A.ρ_domain[2] / c_au_per_day

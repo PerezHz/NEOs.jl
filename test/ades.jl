@@ -46,6 +46,19 @@ using NEOs: OpticalADES, parse_optical_ades
     @test obsposvelECI(only(reduce_tracklets([x, last(pair)]))) == state
     wide = parse_optical_ades(header * firstrow * "\n" * replace(lastrow, "10:10" => "20:00"))
     @test all(isnan, obsposvelECI(only(reduce_tracklets(wide)))[4:6])
+
+    # Repeated positions give no velocity estimate and hence no MOV starting points.
+    repeated = parse_optical_ades(header * firstrow * "\n" * replace(lastrow, "7000|75" => "7000|0"))
+    od = ODProblem(newtonian!, repeated; debias = ZeroDebiasing)
+    trk = only(od.tracklets)
+    @test nobs(trk) == 2
+    @test all(isnan, obsposvelECI(trk)[4:6])
+    empty_region = AdmissibleRegion(trk, params)
+    @test iszero(empty_region)
+    @test isempty(NEOs.iodinitcond(empty_region))
+    @test iszero(mmov(od, empty_region, 0.1, 0.0, params))
+    @test iszero(mmov(od, NEOs.zerolsorbit(od), 1, params))
+    @test length(NEOs.iodinitcond(A)) == 4
 end
 
 @testset "ADES XML and PSV" begin

@@ -210,8 +210,10 @@ function OpticalTracklet(x::NamedTuple)
         if 0 < Δt ≤ 30 && all(o -> o.code == obs.code && hascoord(o), observatory)
             r1 = obsposvelECI(observatory[j], jds[j])[SVector(1, 2, 3)]
             r2 = obsposvelECI(observatory[k], jds[k])[SVector(1, 2, 3)]
-            velocity = (r2 - r1) / Δt
-            obs = ObservatoryMPC(obs; velocity)
+            # Repeated positions do not establish a zero velocity.
+            if r1 != r2
+                obs = ObservatoryMPC(obs; velocity = (r2 - r1) / Δt)
+            end
         end
     end
     return OpticalTracklet(obs, timeofday[i], d_mean, α, δ, v_α, v_δ,
@@ -251,7 +253,7 @@ observations exceeds `satellite_gap`, even if the sequence crosses UTC midnight.
 Reported ADES tracklet identifiers take precedence. Apply the gap separately
 to observations without an identifier.
 If the satellite velocity at the selected observation is unavailable, estimate
-it from the first and last positions only for tracklets spanning at most 30 seconds.
+it only if the first and last positions differ and are at most 30 seconds apart.
 The reduction is performed via polynomial regression.
 """
 reduce_tracklets

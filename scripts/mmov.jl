@@ -74,6 +74,7 @@ function main()
     tracklet = reduce_tracklets(radec)[1]
     # Admissible region
     A = AdmissibleRegion(tracklet, params)
+    iszero(A) && error("The first tracklet has no admissible region")
     # Set jet transport variables
     set_variables(Float64, "dx"; order = varorder, numvars = 6)
 
