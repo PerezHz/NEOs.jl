@@ -6,8 +6,8 @@ Pre-allocated memory for [`compute_delay`](@ref).
 # Fields
 
 - `lighttime::LightTimeBuffer{Taylor1{U}}`: buffer for the light-time solution.
-- `v0::Vector{Taylor1{U}}`: array of scalar variables.
-- `v1::Vector{Vector{Taylor1{U}}}`: array of vector variables.
+- `tvar::Taylor1{U}`: independent time variable. The remaining Taylor
+    expansions store the station geometry and times on the two legs.
 - `observer::Vector{Taylor1{T}}`: geocentric state vector [km, km/sec] of the
     observer in inertial frame around the echo reception time.
 - `tdb_utc::Taylor1{T}`: TDB-UTC difference [sec] around the echo reception time.
@@ -22,8 +22,7 @@ the Taylor expansions.
 
 !!! note
     All variables are `Taylor1` expansions in time (around the echo reception
-    time) of order `tord`. The first element of `v0` is the independent time
-    variable. The observer's state vector and the TDB-UTC difference at receive
+    time) of order `tord`. The observer's state vector and the TDB-UTC difference at receive
     time depend only on the observatory and the date, so they are computed once,
     when the buffer is constructed, and reused by every call to
     [`compute_delay`](@ref) with the buffer. Hence, a buffer must only be used with
@@ -31,10 +30,33 @@ the Taylor expansions.
 """
 struct RadarBuffer{T <: Real, U <: Number} <: AbstractBuffer
     lighttime::LightTimeBuffer{Taylor1{U}}
-    v0::Vector{Taylor1{U}}
-    v1::Vector{Vector{Taylor1{U}}}
     observer::Vector{Taylor1{T}}
     tdb_utc::Taylor1{T}
+    tvar::Taylor1{U}
+    # Reception, transmission and total delay
+    et_r_secs::Taylor1{U}
+    tdb_utc_r::Taylor1{U}
+    e_D::Taylor1{U}
+    τ_U::Taylor1{U}
+    et_t_secs::Taylor1{U}
+    dt::Taylor1{U}
+    e::Taylor1{U}
+    τ::Taylor1{U}
+    τ_us::Taylor1{U}
+    # Receiver geometry
+    R_r::Vector{Taylor1{U}}
+    rv_e_t_r::Vector{Taylor1{U}}
+    rv_s_t_r::Vector{Taylor1{U}}
+    r_r_t_r::Vector{Taylor1{U}}
+    e_D_vec::Vector{Taylor1{U}}
+    # Transmitter geometry
+    R_t::Vector{Taylor1{U}}
+    V_t::Vector{Taylor1{U}}
+    sun::Vector{Taylor1{U}}
+    r_t::Vector{Taylor1{U}}
+    v_t::Vector{Taylor1{U}}
+    e_vec::Vector{Taylor1{U}}
+    earth::Vector{Taylor1{U}}
 end
 
 RadarBuffer(x::Number, radar::AbstractRadarAstrometry, tord::Int) =
@@ -48,14 +70,15 @@ function RadarBuffer(x::U, observatory::ObservatoryMPC{T}, date::DateTime,
     zeroT1() = Taylor1([zero(x) for _ in 0:tord], tord)
     # Independent time variable
     tvar = Taylor1([zero(x), one(x), (zero(x) for _ in 2:tord)...], tord)
-    v0 = [tvar, (zeroT1() for _ in 1:9)...]
-    # Number of components of each vector variable
-    nv1 = (3, 3, 3, 3, 3, 3, 3, 6, 3, 3, 3, 3)
-    v1 = [[zeroT1() for _ in 1:n] for n in nv1]
+    scalars = ntuple(_ -> zeroT1(), 9)
+    vectors = ntuple(_ -> [zeroT1() for _ in 1:3], 11)
+    # Transmission also needs the barycentric velocity of the Earth.
+    earth = [zeroT1() for _ in 1:6]
     # Geocentric state vector of the observer in inertial frame [km, km/sec] and
     # TDB-UTC difference [sec] at receive time
     observer, tdb_utc_r = receivetaylor1(observatory, date, tord)
-    return RadarBuffer{T, U}(LightTimeBuffer(zeroT1), v0, v1, observer, tdb_utc_r)
+    return RadarBuffer{T, U}(LightTimeBuffer(zeroT1), observer, tdb_utc_r, tvar,
+                             scalars..., vectors..., earth)
 end
 
 # Geocentric state vector [km, km/sec] in inertial frame of `observatory` and TDB-UTC
@@ -75,7 +98,7 @@ end
 # Update, in place, the observer's state vector and TDB-UTC difference cached in
 # `buffer` to `observatory` and `date`
 function updatecache!(buffer::RadarBuffer, observatory::ObservatoryMPC, date::DateTime)
-    tord = TS.order(buffer.v0[1])
+    tord = TS.order(buffer.tvar)
     observer, tdb_utc_r = receivetaylor1(observatory, date, tord)
     for ord in 0:tord
         for i in eachindex(observer)
@@ -345,7 +368,7 @@ end
 
 function initialuplink!(buffer::RadarBuffer, leg)
     b = buffer.lighttime
-    τ, t = buffer.v0[5], buffer.v0[6]
+    τ, t = buffer.τ_U, buffer.et_t_secs
     for ord in eachindex(τ)
         TS.identity!(τ, leg.τ, ord)
         TS.subst!(t, leg.t_b, τ, ord)
@@ -369,8 +392,7 @@ end
 
 function upleg_geometry!(buffer::RadarBuffer, rv_a, RV_r, t, t_r, xve, xvs)
     b = buffer.lighttime
-    dt, e = buffer.v0[7], buffer.v0[8]
-    _, _, _, _, _, R_t, V_t, earth, sun, r_t, v_t, e_vec = buffer.v1
+    (; dt, e, R_t, V_t, earth, sun, r_t, v_t, e_vec) = buffer
     for ord in eachindex(t)
         TS.subst!(dt, t, t_r, ord)
     end
@@ -507,14 +529,14 @@ end
 # Taylorized version of the function above
 function compute_delay(
         observatory::ObservatoryMPC{T}, t_r_utc::DateTime, buffer::RadarBuffer{T, U};
-        tord::Int = TS.order(buffer.v0[1]), niter::Int = 10,
+        tord::Int = TS.order(buffer.tvar), niter::Int = 10,
         xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
         xva::NTuple{2, DensePropagation2{T, U}}
     ) where {T <: Real, U <: Number}
     b = buffer.lighttime
     aux1, aux2, auxh = b.aux1, b.aux2, b.auxh
-    tvar, et_r_secs, tdb_utc_r, e_D, _, _, _, _, τ, τ_us = buffer.v0
-    R_r, rv_e_t_r, rv_s_t_r, r_r_t_r, e_D_vec = buffer.v1
+    (; tvar, et_r_secs, tdb_utc_r, e_D, τ, τ_us) = buffer
+    (; R_r, rv_e_t_r, rv_s_t_r, r_r_t_r, e_D_vec) = buffer
     order = TS.order(tvar)
     @assert tord == order "Order of Taylor expansions ($tord) does not match \
         the order of the buffer ($order)"
