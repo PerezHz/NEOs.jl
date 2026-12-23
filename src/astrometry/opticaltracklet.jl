@@ -223,13 +223,14 @@ end
 # A satellite has no observing night. For tracklet reduction, keep reported
 # tracklets from bridging gaps between observations without an identifier.
 # For weight relaxation, count all observations from the same satellite.
+# Deprecated observations keep their own time and do not bridge gaps.
 function observingtimes(optical::AbstractOpticalVector, satellite_gap::Period, trkids = nothing)
     satellite_gap >= zero(satellite_gap) ||
         throw(ArgumentError("satellite_gap must be nonnegative"))
     times = timeofday.(optical)
     satellites = Dict{Tuple{String, String}, Vector{Int}}()
     for (i, x) in pairs(optical)
-        issatellite(observatory(x)) || continue
+        issatellite(observatory(x)) && !isdeprecated(x) || continue
         id = isnothing(trkids) ? "" : trkids[i]
         push!(get!(Vector{Int}, satellites, (observatorycode(x), id)), i)
     end
@@ -251,7 +252,8 @@ batch of observations taken by the same observatory on the same time of day.
 For a satellite, start a new tracklet when the time between consecutive
 observations exceeds `satellite_gap`, even if the sequence crosses UTC midnight.
 Reported ADES tracklet identifiers take precedence. Apply the gap separately
-to observations without an identifier.
+to observations without an identifier. Each deprecated observation constitutes
+its own tracklet.
 If the satellite velocity at the selected observation is unavailable, estimate
 it only if the first and last positions differ and are at most 30 seconds apart.
 The reduction is performed via polynomial regression.
@@ -269,18 +271,20 @@ for O in nameof.(subtypes(AbstractOpticalAstrometry))
                 date = date.(optical), ra = ra.(optical), dec = dec.(optical),
                 observatory = observatory.(optical), mag = mag.(optical),
                 timeofday = observingtimes(optical, satellite_gap, trkids), trkid = trkids,
+                isolated = [isdeprecated(x) ? i : 0 for (i, x) in enumerate(optical)],
                 indices = eachindex(optical)
             )
+            # Column isolated separates each deprecated observation from the rest.
             # Preserve reported tracklets. For satellites without an ADES
             # tracklet identifier, use the observatory and observing interval.
             if hasfield($O, :trkid) && all(!isempty, df.trkid)
-                gdf = groupby(df, [:trkid])
+                gdf = groupby(df, [:trkid, :isolated])
             elseif hasfield($O, :trkid)
                 df.visit = [isempty(id) && issatellite(o) ? (o.code, t) : nothing
                             for (id, o, t) in zip(df.trkid, df.observatory, df.timeofday)]
-                gdf = groupby(df, [:trkid, :visit])
+                gdf = groupby(df, [:trkid, :visit, :isolated])
             else
-                gdf = groupby(df, [:observatory, :timeofday])
+                gdf = groupby(df, [:observatory, :timeofday, :isolated])
             end
             # Reduce tracklets
             cdf = combine(gdf, AsTable(:) => OpticalTracklet => :tracklets; threads)

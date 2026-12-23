@@ -856,6 +856,55 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
 
     end
 
+    @testset "Tracklets with deprecated observations" begin
+
+        using NEOs: NEOCC_OPTICAL_HEADER, parse_optical_ades, parse_optical_rwo, vra
+
+        # 2010 DG77: a deprecated observation and its replacement have the same date
+        dg77_s = """
+         2010DG77     O x   2010 02 19.17573       1.000E-05 10 45 52.260  2.974E-02  999.000 F    0.073   -1.703 -78 33 54.20  1.000E-01  999.000 F   -0.012    3.166                       L C51      0.00 0 0
+         2010DG77     S S   2010 02 19.17573       1.000E-05 10 45 52.380  2.974E-02    1.000 F    0.073    0.072 -78 33 54.50  1.000E-01    1.000 F   -0.012   -0.147                       L C51      0.18 1 0
+         2010DG77     S s   2010 02 19.17573 1       -996.836500000000        142.004300000000      -6840.348400000000 C51
+        """
+        dg77 = parse_optical_rwo("END_OF_HEADER\n" * NEOCC_OPTICAL_HEADER * dg77_s)
+        trks = reduce_tracklets(dg77)
+        @test date(dg77[1]) == date(dg77[2])
+        @test opticalindices.(trks) == [[1], [2]]
+        @test NEOs.hascoord.(observatory.(trks)) == .!isdeprecated.(dg77)
+
+        # 2018 LA: a deprecated observation does not alter the remaining tracklets
+        obs = read_optical_mpc80(joinpath(TEST_DATA, "2018LA.txt"))
+        i = only(findall(isdeprecated, obs))
+        trks = reduce_tracklets(obs)
+        @test opticalindices(trks) == eachindex(obs)
+        j = only(findall(x -> i in opticalindices(x), trks))
+        @test nobs(trks[j]) == 1 && measure(trks[j]) == measure(obs[i])
+        valid = reduce_tracklets(filter(!isdeprecated, obs))
+        @test deleteat!(copy(trks), j) == valid
+        @test vra.(deleteat!(copy(trks), j)) == vra.(valid)
+
+        # The second observation is deprecated: it neither bridges a gap between
+        # satellite observations nor belongs to its reported tracklet
+        for (id, idxs) in (("", [[1], [2], [3]]), ("<trkID>test</trkID>", [[1, 3], [2]]))
+            records = map(1:3) do k
+                flag = k == 2 ? "<deprecated>X</deprecated>" : ""
+                """
+                <optical>
+                    <stn>C51</stn><mode>CCD</mode>$id
+                    <obsTime>$(DateTime(2024, 1, 1, 8) + Minute(20k))Z</obsTime>
+                    <ra>60.00$k</ra><dec>15</dec>$flag
+                </optical>
+                """
+            end
+            ades = parse_optical_ades("<ades version=\"2022\">$(join(records))</ades>")
+            @test sort(opticalindices.(reduce_tracklets(ades))) == idxs
+        end
+
+        # Default of the optical astrometry interface
+        @test !isdeprecated(first(trks))
+
+    end
+
     @testset "Apparition" begin
 
         using NEOs: RadarJPL, radartype, opticaltype, scalartype, radarindices
