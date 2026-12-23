@@ -1,3 +1,26 @@
+"""
+    LightTimeTolerance(; atol = 1e-10, miniter = 2, maxiter = 5)
+
+Stop correcting the light time when the absolute correction to the nominal
+delay is at most `atol` seconds or the spacing of the floating-point values
+at that delay. Apply at least `miniter` corrections and at most `maxiter`.
+The default minimum allows a second correction for the derivatives even
+when the nominal delay already agrees.
+
+Use with `opticaliter` or `radariter` in [`Parameters`](@ref), or with `niter`
+in the astrometry functions. For radar the criterion applies independently
+to each leg. Pass an integer instead for a fixed number of corrections.
+"""
+@with_kw struct LightTimeTolerance
+    atol::Float64 = 1e-10
+    miniter::Int = 2
+    maxiter::Int = 5
+    @assert isfinite(atol) && atol > 0 "Light-time tolerance must be finite and positive"
+    @assert 1 <= miniter <= maxiter "Expected 1 <= miniter <= maxiter"
+end
+
+const LightTimeCriterion = Union{Int, LightTimeTolerance}
+
 @doc raw"""
     Parameters([::Parameters{T};] kwargs...) where {T <: Real}
 
@@ -39,10 +62,10 @@ which replaces the parameters above whenever the orbit is evaluated or propagate
 
 # Astrometry
 
-- `opticaliter::Int`: number of light-time solution iterations in `compute_radec`
-    (default: `5`).
-- `radariter::Int`: number of light-time solution iterations in `compute_delay`
-    (default: `10`).
+- `opticaliter`: light-time criterion or fixed number of corrections in
+    `compute_radec` (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
+- `radariter`: light-time criterion or fixed number of corrections per leg in
+    `compute_delay` (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `radarord::Int`: order of Taylor expansions wrt time in `compute_delay`
     (default: `10`).
 
@@ -122,8 +145,8 @@ which replaces the parameters above whenever the orbit is evaluated or propagate
     eph_su::DensePropagation2{T, T} = selecteph(sseph, su)
     eph_ea::DensePropagation2{T, T} = selecteph(sseph, ea)
     # Astrometry
-    opticaliter::Int = 5
-    radariter::Int = 10
+    opticaliter::LightTimeCriterion = LightTimeTolerance()
+    radariter::LightTimeCriterion = LightTimeTolerance()
     radarord::Int = 10
     # Gauss' Method
     gaussorder::Int = 2

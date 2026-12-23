@@ -430,20 +430,21 @@ function upleg!(buffer, leg, RV_r, t_r, xve, xvs, niter)
     b = isnothing(buffer) ? nothing : buffer.lighttime
     τ, t, p = initialuplink!(buffer, leg)
     local R_t, ρ_vec
-    for _ in 1:niter
+    for k in 1:maxcorrections(niter)
         R_t, v_t, ρ_vec, ρ, e = upleg_geometry!(buffer, leg.rv_a, RV_r, t, t_r, xve, xvs)
         delay = shapiro_delay(e, p, ρ)
-        τ, t = correctdelay!(b, τ, t, leg.t_b, ρ_vec, ρ, v_t, delay; uplink = true)
+        τ, t, Δτ = correctdelay!(b, τ, t, leg.t_b, ρ_vec, ρ, v_t, delay; uplink = true)
+        delayconverged(niter, k, Δτ, τ) && break
     end
     # As on the down-leg, the troposphere does not enter the iteration.
-    return τ, t, niter > 0 ? tropo_delay(R_t, ρ_vec) : zero(τ)
+    return τ, t, maxcorrections(niter) > 0 ? tropo_delay(R_t, ρ_vec) : zero(τ)
 end
 
 # Compute the receiver correction before the up-leg reuses the range vector.
 function radar_model!(buffer, t_r, RV_r, R_r, r_r, e, xva, xve, xvs, niter)
     b = isnothing(buffer) ? nothing : buffer.lighttime
     leg = downleg!(b, t_r, r_r, e, xva, xvs, niter)
-    tropo_D = niter > 0 ? tropo_delay(R_r, leg.ρ_vec) : zero(leg.τ)
+    tropo_D = maxcorrections(niter) > 0 ? tropo_delay(R_r, leg.ρ_vec) : zero(leg.τ)
     τ_U, t_t, tropo_U = upleg!(buffer, leg, RV_r, cte(cte(t_r)), xve, xvs, niter)
     return leg.τ, τ_U, tropo_D, tropo_U, t_t
 end
@@ -461,7 +462,8 @@ constructed with the same observatory and date (see [`RadarBuffer`](@ref)).
 
 - `tord::Int`: order of Taylor expansions (default: `10`, or the order of the
     buffer).
-- `niter::Int`: number of light-time solution iterations (default: `10`).
+- `niter`: light-time criterion or fixed number of corrections per leg
+    (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `xve::EarthEph`: Earth ephemeris (default: `earthposvel`).
 - `xvs::SunEph`: Sun ephemeris (default: `sunposvel`).
 - `xva::AstEph`: asteroid ephemeris.
@@ -500,7 +502,8 @@ LOD and polar motion.
 The above works only with dense `TaylorSolution` ephemerides.
 """
 function compute_delay(observatory::ObservatoryMPC{T}, t_r_utc::DateTime; tord::Int = 10,
-                       niter::Int = 10, xve::EarthEph = earthposvel, xvs::SunEph = sunposvel,
+                       niter::LightTimeCriterion = LightTimeTolerance(),
+                       xve::EarthEph = earthposvel, xvs::SunEph = sunposvel,
                        xva::AstEph) where {T <: Real, EarthEph, SunEph, AstEph}
 
     # Transform receiving time from UTC to TDB seconds since j2000
@@ -529,7 +532,7 @@ end
 # Taylorized version of the function above
 function compute_delay(
         observatory::ObservatoryMPC{T}, t_r_utc::DateTime, buffer::RadarBuffer{T, U};
-        tord::Int = TS.order(buffer.tvar), niter::Int = 10,
+        tord::Int = TS.order(buffer.tvar), niter::LightTimeCriterion = LightTimeTolerance(),
         xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
         xva::NTuple{2, DensePropagation2{T, U}}
     ) where {T <: Real, U <: Number}
@@ -604,7 +607,8 @@ otherwise, a new one is allocated.
     of [`compute_delay`](@ref) or not (default: `true`).
 - `tord::Int`: order of Taylor expansions (default: `10`, or the order of the
     buffer).
-- `niter::Int`: number of light-time solution iterations (default: `10`).
+- `niter`: light-time criterion or fixed number of corrections per leg
+    (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `xve`: Earth ephemeris.
 - `xvs`: Sun ephemeris.
 - `xva`: asteroid ephemeris.

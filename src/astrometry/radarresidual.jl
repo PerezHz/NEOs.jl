@@ -141,7 +141,8 @@ See also [`RadarResidual`](@ref) and [`radar_astrometry`](@ref).
 - `autodiff::Bool`: whether to compute Doppler shift via automatic diff
     of [`compute_delay`](@ref) or not (default: `true`).
 - `tord::Int`: order of Taylor expansions (default: `10`).
-- `niter::Int`: number of light-time solution iterations (default: `10`).
+- `niter`: light-time criterion or fixed number of corrections per leg
+    (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `xve`: Earth ephemeris.
 - `xvs`: Sun ephemeris.
 - `xva`: asteroid ephemeris.

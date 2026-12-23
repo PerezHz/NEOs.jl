@@ -142,14 +142,27 @@ function downleg_geometry!(b::LightTimeBuffer{<:AbstractSeries}, rv_a, r_r, r_s)
     return b.ρ_vec, b.ρ, b.p_vec, b.p
 end
 
+maxcorrections(n::Int) = n
+maxcorrections(c::LightTimeTolerance) = c.maxiter
+
+delayconverged(::Int, k, Δτ, τ) = false
+
+function delayconverged(c::LightTimeTolerance, k, Δτ, τ)
+    k < c.miniter && return false
+    # The time expansion can itself have Taylor coefficients in the orbit
+    # variables. Compare only the nominal correction, in seconds.
+    return abs(cte(cte(Δτ))) <= max(c.atol, eps(cte(cte(τ))))
+end
+
 # The range vector points from the station to the asteroid on both legs.
 # Increasing the delay moves the asteroid back in time on the down-leg
 # (dρ/dτ = -rate), but moves the station back on the up-leg (dρ/dτ = rate).
 function correctdelay!(b, τ, t, t0, ρ_vec, ρ, v, delay; uplink = false)
     rate = dot3D(ρ_vec, v) / ρ
     den = uplink ? 1 - rate / clightkms : 1 + rate / clightkms
-    τ -= (τ - ρ / clightkms - delay) / den
-    return τ, t0 - τ
+    Δτ = (τ - ρ / clightkms - delay) / den
+    τ -= Δτ
+    return τ, t0 - τ, Δτ
 end
 
 function correctdelay!(b::LightTimeBuffer{<:AbstractSeries}, τ, t, t0, ρ_vec, ρ, v,
@@ -171,16 +184,17 @@ function correctdelay!(b::LightTimeBuffer{<:AbstractSeries}, τ, t, t0, ρ_vec, 
         TS.subst!(τ, τ, Δt, ord)
         TS.subst!(t, t0, τ, ord)
     end
-    return τ, t
+    return τ, t, Δt
 end
 
 function downleg!(b, t_r, r_r, e, r_a, xva, xvs, niter)
     ρ_vec, τ, t_b = initialdelay!(b, t_r, r_r, r_a)
-    for _ in 1:niter
+    for k in 1:maxcorrections(niter)
         rv_a, r_s = bouncestate!(b, t_b, xva, xvs)
         ρ_vec, ρ, _, p = downleg_geometry!(b, rv_a, r_r, r_s)
         delay = shapiro_delay(e, p, ρ)
-        τ, t_b = correctdelay!(b, τ, t_b, t_r, ρ_vec, ρ, view(rv_a, 4:6), delay)
+        τ, t_b, Δτ = correctdelay!(b, τ, t_b, t_r, ρ_vec, ρ, view(rv_a, 4:6), delay)
+        delayconverged(niter, k, Δτ, τ) && break
     end
     rv_a, r_s = bouncestate!(b, t_b, xva, xvs)
     return (; τ, t_b, rv_a, r_s, ρ_vec)

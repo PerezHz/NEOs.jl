@@ -62,7 +62,8 @@ are considered.
 
 # Keyword arguments
 
-- `niter::Int`: number of light-time solution iterations (default: `5`).
+- `niter`: light-time criterion or fixed number of corrections
+    (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `xve`: Earth ephemeris (default: `earthposvel`).
 - `xvs`: Sun ephemeris (default: `sunposvel`).
 - `xva`: asteroid ephemeris.
@@ -80,7 +81,8 @@ compute_radec(x::AbstractOpticalAstrometry, buffer::OpticalBuffer; kwargs...) =
     compute_radec(observatory(x), date(x), buffer; kwargs...)
 
 function compute_radec(
-        observatory::ObservatoryMPC{T}, t_r_utc::DateTime; niter::Int = 5,
+        observatory::ObservatoryMPC{T}, t_r_utc::DateTime;
+        niter::LightTimeCriterion = LightTimeTolerance(),
         xvs::SunEph = sunposvel, xve::EarthEph = earthposvel, xva::AstEph
     ) where {T <: Real, SunEph, EarthEph, AstEph}
     t_r = dtutc2et(t_r_utc)
@@ -90,7 +92,8 @@ end
 
 function compute_radec(
         observatory::ObservatoryMPC{T}, t_r_utc::DateTime, buffer::OpticalBuffer{T, U};
-        niter::Int = 5, xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
+        niter::LightTimeCriterion = LightTimeTolerance(),
+        xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
         xva::NTuple{2, DensePropagation2{T, U}}
     ) where {T <: Real, U <: Number}
     t_r = dtutc2et(t_r_utc)
@@ -109,8 +112,8 @@ function optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter)
 end
 
 """
-    optical_astrometry(x::AbstractOpticalAstrometry [, buffer]; xva, xve, xvs, niter = 5)
-    optical_astrometry(observatory, date [, buffer]; xva, xve, xvs, niter = 5)
+    optical_astrometry(x::AbstractOpticalAstrometry [, buffer]; xva, xve, xvs, niter = LightTimeTolerance())
+    optical_astrometry(observatory, date [, buffer]; xva, xve, xvs, niter = LightTimeTolerance())
 
 Return astrometric right ascension and declination [arcsec] and their rates
 at reception [arcsec/sec]. The right ascension rate is not multiplied by the
@@ -140,7 +143,8 @@ end
 
 function optical_astrometry(
         obs::ObservatoryMPC{T}, date::DateTime, buffer::OpticalBuffer{T, Taylor1{U}};
-        niter::Int = 5, xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
+        niter::LightTimeCriterion = LightTimeTolerance(),
+        xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
         xva::NTuple{2, DensePropagation2{T, U}}
     ) where {T <: Real, U <: Number}
     b = buffer.lighttime

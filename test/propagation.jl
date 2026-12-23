@@ -70,6 +70,8 @@ function opticalmotiontests(x, q0, bwd, fwd, params)
     prediction = deepcopy(optical_astrometry(x, buffer; eph...))
     @test optical_astrometry(x, buffer; eph...) == prediction
     @test optical_astrometry(x; eph...) == prediction
+    fixed = optical_astrometry(x, buffer; niter = 5, eph...)
+    @test all(isapprox.(prediction, fixed; rtol = TAYLORIZED_RTOL))
     @test isapproxtuple(prediction, compute_radec(x; callbacks...); atol = 1e-7)
     before = compute_radec(observatory(x), t - Second(5); callbacks...)
     after = compute_radec(observatory(x), t + Second(5); callbacks...)
@@ -96,18 +98,41 @@ end
 function taylorizeddelaytests(observatories, dates, q0, bwd, fwd, params;
                               tord::Int = 10, niter::Int = 10)
     ephs = nontaylorizedephs(bwd, fwd, params)
+    eph = (xvs = params.eph_su, xve = params.eph_ea, xva = (bwd, fwd))
     for (obs, dt) in zip(observatories, dates)
         buffer = NEOs.RadarBuffer(q0[1], obs, dt, tord)
         τ1 = compute_delay(obs, dt; tord, niter, ephs...)
-        τ2 = compute_delay(obs, dt, buffer; niter, xvs = params.eph_su,
-            xve = params.eph_ea, xva = (bwd, fwd))
-        # Time-delay [us] and its time derivative (used for Doppler shifts)
+        τ2 = deepcopy(compute_delay(obs, dt, buffer; niter, eph...))
         @test isapprox(τ1, τ2; rtol = TAYLORIZED_RTOL)
+        # Use the same ephemerides for both iteration rules and compare
+        # the delay and its time derivative (used for Doppler shifts).
+        adaptive = compute_delay(obs, dt, buffer; eph...)
+        @test isapprox(τ2[0], adaptive[0]; rtol = TAYLORIZED_RTOL)
+        @test isapprox(τ2[1], adaptive[1]; rtol = TAYLORIZED_RTOL)
     end
     return nothing
 end
 
 @testset "Propagation" begin
+
+    @testset "Light-time convergence" begin
+        c = LightTimeTolerance()
+        @test Parameters().opticaliter == Parameters().radariter == c
+        @test (c.atol, c.miniter, c.maxiter) == (1e-10, 2, 5)
+        @test_throws AssertionError LightTimeTolerance(atol = Inf)
+        @test_throws AssertionError LightTimeTolerance(atol = 0.0)
+        @test_throws AssertionError LightTimeTolerance(miniter = 0)
+        @test_throws AssertionError LightTimeTolerance(miniter = 3, maxiter = 2)
+        @test !NEOs.delayconverged(c, 1, 0.0, 100.0)
+        @test !NEOs.delayconverged(c, 2, -2c.atol, 100.0)
+        @test NEOs.delayconverged(c, 2, -c.atol, 100.0)
+        # For a distant object a correction can exceed the requested
+        # tolerance but be too small to change the nominal light time.
+        τ = 21900.0
+        tight = LightTimeTolerance(atol = 1e-12)
+        @test NEOs.delayconverged(tight, 2, eps(τ)/2, τ)
+        @test !NEOs.delayconverged(tight, 2, 2eps(τ), τ)
+    end
 
     @testset "Right ascension at 90 and 270 degrees" begin
         dx = TaylorN(1; order = 2)
@@ -601,6 +626,22 @@ end
             rb = NEOs.RadarBuffer(q0[1], radar, 10)
             eph = (xva = (sol_bwd, sol_fwd), xvs = params.eph_su, xve = params.eph_ea)
             x = nontaylorizedephs(sol_bwd, sol_fwd, params)
+
+            # Each correction evaluates the asteroid once on the down-leg
+            # and the Earth once on the up-leg, in addition to the initial
+            # and final evaluations outside the loops.
+            for (criterion, count) in ((LightTimeTolerance(), 2),
+                                       (LightTimeTolerance(atol = 1.0, miniter = 3), 3),
+                                       (LightTimeTolerance(miniter = 1, maxiter = 1), 1),
+                                       (4, 4))
+                na, ne = Ref(0), Ref(0)
+                xva = t -> (na[] += 1; x.xva(t))
+                xve = t -> (ne[] += 1; x.xve(t))
+                compute_delay(observatory(radar), date(radar); niter = criterion,
+                              xva, xve, xvs = x.xvs)
+                @test na[] == count + 3
+                @test ne[] == count + 1
+            end
 
             # For these observations one correction already recovers the
             # converged values to the precision tested here.

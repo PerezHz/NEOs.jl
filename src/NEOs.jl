@@ -51,7 +51,7 @@ using TaylorIntegration: VectorCache, RetAlloc, init_cache, taylorinteg!, update
 using TaylorSeries: NumberNotSeries
 
 # Common
-export Parameters
+export Parameters, LightTimeTolerance
 export daymillisec, d_EM_km, d_EM_au, MJD2000
 export julian2etsecs, etsecs2julian, dtutc2tt, tt2dtutc, dtutc2et, et2dtutc,
        dtutc2jdtdb, jdtdb2dtutc, et_to_200X, days_to_200X, dtutc_to_200X,

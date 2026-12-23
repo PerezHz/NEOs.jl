@@ -261,7 +261,8 @@ See also [`OpticalResidual`](@ref) and [`compute_radec`](@ref).
 
 # Keyword arguments
 
-- `niter::Int`: number of light-time solution iterations (default: `5`).
+- `niter`: light-time criterion or fixed number of corrections
+    (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `xve`: Earth ephemeris (default: `earthposvel`).
 - `xvs`: Sun ephemeris (default: `sunposvel`).
 - `xva`: asteroid ephemeris.

@@ -97,8 +97,8 @@ See also [`propagate`](@ref) and [`residuals`](@ref).
 - `idxs::AbstractVector{Int}`: indices of the observations in `od.optical` to be included
     in the computation.
 
-The number of light-time iterations of [`compute_radec`](@ref) (`compute_delay`) is
-given by `params.opticaliter` (`params.radariter`). The order of the Taylor expansions
+The light-time criteria for optical and radar astrometry are given by
+`params.opticaliter` and `params.radariter`, respectively. The order of the Taylor expansions
 in [`compute_delay`](@ref) is that of `buffer.radar`, or `params.radarord` if `buffer`
 is `nothing`.
 """

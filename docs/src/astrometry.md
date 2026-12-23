@@ -78,6 +78,24 @@ rms(x)              # A-priori formal RMS [arcsec].
 debias(x)           # Debiasing factor [arcsec].
 ```
 
+### Light time
+
+By default, the optical and radar calculations stop when the light-time
+correction is small enough. The two radar legs are solved independently.
+
+```@docs
+LightTimeTolerance
+```
+
+Use the same settings for both kinds of astrometry or choose them separately:
+
+```julia
+criterion = LightTimeTolerance(atol = 1e-11, miniter = 2, maxiter = 6)
+params = Parameters(opticaliter = criterion, radariter = criterion)
+# To use the previous fixed numbers of corrections:
+params = Parameters(opticaliter = 5, radariter = 10)
+```
+
 ### Position and motion
 
 Given the backward and forward propagations `bwd` and `fwd` and the
