@@ -74,7 +74,6 @@ function receiverposition(earth, sun, observer)
 end
 
 """
-    downleg(t_r, r_r, e, xva, xvs, niter)
     downleg!(buffer, t_r, r_r, e, xva, xvs, niter)
 
 Solve for the travel time from the asteroid to the receiver, including
@@ -83,7 +82,8 @@ receiver is `r_r` and its heliocentric distance is `e`.
 
 Return the delay, emission or bounce time, asteroid state and Sun position at
 that time, and the last trial range vector used for the radar tropospheric
-correction. Buffered results are overwritten when the buffer is reused.
+correction. Pass `nothing` for ephemeris functions in km and seconds.
+Buffered results are overwritten when the buffer is reused.
 
 See equations (1)-(4) of https://doi.org/10.1086/116062.
 """
@@ -92,7 +92,7 @@ function downleg!(b::LightTimeBuffer, t_r, r_r, e, xva, xvs, niter)
     return downleg!(b, t_r, r_r, e, b.r_a, xva, xvs, niter)
 end
 
-downleg(t_r, r_r, e, xva, xvs, niter) =
+downleg!(::Nothing, t_r, r_r, e, xva, xvs, niter) =
     downleg!(nothing, t_r, r_r, e, xva(t_r)[1:3], xva, xvs, niter)
 
 # Asteroid state and Sun position at the emission or bounce time.

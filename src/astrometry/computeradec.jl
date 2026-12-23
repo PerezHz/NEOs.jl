@@ -85,10 +85,7 @@ function compute_radec(
     ) where {T <: Real, SunEph, EarthEph, AstEph}
     t_r = dtutc2et(t_r_utc)
     observer = obsposvelECI(observatory, datetime2julian(t_r_utc))
-    r_r, E_H_vec, E_H = receiverposition(xve(t_r), xvs(t_r), observer)
-    leg = downleg(t_r, r_r, E_H, xva, xvs, niter)
-    geometry = downleg_geometry!(nothing, leg.rv_a, r_r, leg.r_s)
-    return deflected_radec!(nothing, E_H_vec, E_H, geometry)
+    return optical_model!(nothing, t_r, xve(t_r), xvs(t_r), observer, xva, xvs, niter)
 end
 
 function compute_radec(
@@ -104,7 +101,7 @@ end
 
 function optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter)
     r_r, E_H_vec, E_H = receiverposition(earth, sun, observer)
-    b = buffer.lighttime
+    b = isnothing(buffer) ? nothing : buffer.lighttime
     leg = downleg!(b, t_r, r_r, E_H, xva, xvs, niter)
     # Use the final emission time, not the last trial, for the line of sight.
     geometry = downleg_geometry!(b, leg.rv_a, r_r, leg.r_s)

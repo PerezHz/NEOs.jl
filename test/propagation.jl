@@ -600,6 +600,7 @@ end
             ob = NEOs.OpticalBuffer(q0[1], optical)
             rb = NEOs.RadarBuffer(q0[1], radar, 10)
             eph = (xva = (sol_bwd, sol_fwd), xvs = params.eph_su, xve = params.eph_ea)
+            x = nontaylorizedephs(sol_bwd, sol_fwd, params)
 
             # For these observations one correction already recovers the
             # converged values to the precision tested here.
@@ -611,10 +612,12 @@ end
                 end
                 @test isapproxtuple(compute_radec(optical, ob; niter, eph...), angles; atol = 1e-6)
                 @test isapproxtuple(radar_astrometry(radar, rb; niter, eph...), echo; rtol = 1e-10)
+                @test isapproxtuple(compute_radec(optical; niter, x...), angles; atol = 1e-6)
+                τ = compute_delay(observatory(radar), date(radar); niter, x...)
+                @test isapproxtuple((τ[0], -NEOs.frequency(radar) * τ[1]), echo; rtol = 1e-10)
             end
 
             # Independently solve for the emission time by successive substitution.
-            x = nontaylorizedephs(sol_bwd, sol_fwd, params)
             tr = dtutc2et(date(optical))
             receiver = x.xve(tr)[1:3] + ob.observer[1:3]
             e = norm(receiver - x.xvs(tr)[1:3])

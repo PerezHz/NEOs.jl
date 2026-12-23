@@ -417,6 +417,15 @@ function upleg!(buffer, leg, RV_r, t_r, xve, xvs, niter)
     return τ, t, niter > 0 ? tropo_delay(R_t, ρ_vec) : zero(τ)
 end
 
+# Compute the receiver correction before the up-leg reuses the range vector.
+function radar_model!(buffer, t_r, RV_r, R_r, r_r, e, xva, xve, xvs, niter)
+    b = isnothing(buffer) ? nothing : buffer.lighttime
+    leg = downleg!(b, t_r, r_r, e, xva, xvs, niter)
+    tropo_D = niter > 0 ? tropo_delay(R_r, leg.ρ_vec) : zero(leg.τ)
+    τ_U, t_t, tropo_U = upleg!(buffer, leg, RV_r, cte(cte(t_r)), xve, xvs, niter)
+    return leg.τ, τ_U, tropo_D, tropo_U, t_t
+end
+
 """
     compute_delay(::ObservatoryMPC, ::DateTime [, ::RadarBuffer]; xva, kwargs...)
 
@@ -486,10 +495,8 @@ function compute_delay(observatory::ObservatoryMPC{T}, t_r_utc::DateTime; tord::
     RV_r = obsposvelECI(observatory, utc_r_days)
     R_r = RV_r[1:3]
     r_r_t_r, _, e_D = receiverposition(xve(et_r_secs), xvs(et_r_secs), R_r)
-    leg = downleg(et_r_secs, r_r_t_r, e_D, xva, xvs, niter)
-    τ_D = leg.τ
-    Δτ_tropo_D = niter > 0 ? tropo_delay(R_r, leg.ρ_vec) : zero(τ_D)
-    τ_U, et_t_secs, Δτ_tropo_U = upleg!(nothing, leg, RV_r, et_r_secs_0, xve, xvs, niter)
+    τ_D, τ_U, Δτ_tropo_D, Δτ_tropo_U, et_t_secs =
+        radar_model!(nothing, et_r_secs, RV_r, R_r, r_r_t_r, e_D, xva, xve, xvs, niter)
 
     # Total time delay [UTC seconds], including both Shapiro delays.
     # See equation (9) of https://doi.org/10.1086/116062.
@@ -539,10 +546,8 @@ function compute_delay(
         end
         euclid3D!(e_D, e_D_vec, aux1, aux2, ord)
     end
-    leg = downleg!(b, et_r_secs, r_r_t_r, e_D, xva, xvs, niter)
-    τ_D = leg.τ
-    Δτ_tropo_D = niter > 0 ? tropo_delay(R_r, leg.ρ_vec) : zero(τ_D)
-    τ_U, et_t_secs, Δτ_tropo_U = upleg!(buffer, leg, RV_r, et_r_secs_0, xve, xvs, niter)
+    τ_D, τ_U, Δτ_tropo_D, Δτ_tropo_U, et_t_secs =
+        radar_model!(buffer, et_r_secs, RV_r, R_r, r_r_t_r, e_D, xva, xve, xvs, niter)
 
     # TDB-UTC at transmit time
     tdb_utc_t = tdb_utc(et_t_secs)
