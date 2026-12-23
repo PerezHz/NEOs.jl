@@ -827,6 +827,11 @@ end
         # Absolute magnitude
         H, dH = absolutemagnitude(orbit, params)
         @test H - dH ≤ 24.3 ≤ H + dH
+        # The same astrometry without reported magnitudes.
+        faint = deepcopy(orbit)
+        lines = [x.source[1:65] * "     " * x.source[71:end] for x in orbit.optical]
+        faint.optical .= NEOs.parse_optical_mpc80(join(lines))
+        @test all(isnan, absolutemagnitude(faint, params))
         # MPC Uncertainty Parameter
         @test uncertaintyparameter(orbit, params) == 9
         # Diameter

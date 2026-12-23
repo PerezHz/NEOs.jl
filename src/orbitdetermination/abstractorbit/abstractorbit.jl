@@ -652,6 +652,7 @@ end
 
 Return the absolute magnitude of an orbit, as well as its standard error,
 following the Bowell et al. (1989) H-G photometric model for asteroids.
+Return `(NaN, NaN)` if no usable magnitudes are available.
 For a list of parameters, see the `Physical properties` section of
 [`Parameters`](@ref).
 
@@ -686,6 +687,7 @@ function absolutemagnitude(orbit::AbstractOrbit, params::Parameters)
     mask = @. isnan(Hs)
     deleteat!(Vs, mask)
     deleteat!(Hs, mask)
+    isempty(Hs) && return (NaN, NaN)
     # Mean and standard error
     H = mean(Hs)
     dH = nrms(Hs .- H)
