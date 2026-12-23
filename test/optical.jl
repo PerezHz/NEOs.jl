@@ -1186,18 +1186,50 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
             obs = parse_optical_ades("<ades version=\"2022\">$(join(records))</ades>")
             od = ODProblem(newtonian!, obs; weights = SourceWeights, debias = ZeroDebiasing)
             @test od.weights isa SourceWeights
-            r = sqrt(8/4)
+            # The deprecated observation is neither counted nor relaxed
+            r = sqrt(7/4)
             @test covariances(od)[1] ≈ radeccovariance(0.1r, 0.3r, -0.4)
             @test covariances(od)[2] ≈ radeccovariance(r, r)
-            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(od)[3:8])
+            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(od)[3:7])
+            @test covariances(od)[8] == radeccovariance(0.2, 0.2)
             @test findall(outliers(od)) == [8]
             table = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
             @test table.weights isa Veres17
-            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(table))
+            @test all(==(radeccovariance(0.2r, 0.2r)), covariances(table)[1:7])
+            @test covariances(table)[8] == radeccovariance(0.2, 0.2)
             update!(od, obs[1:4])
             @test covariances(od) == [radeccovariance(0.1, 0.3, -0.4),
                 radeccovariance(1.0, 1.0), radeccovariance(0.2, 0.2), radeccovariance(0.2, 0.2)]
             @test !any(outliers(od))
+        end
+
+        @testset "Weight relaxation with deprecated observations" begin
+            using NEOs: rexveres17
+
+            # Observations at the given minutes, some of them deprecated
+            function observations(stn, minutes, deprecated)
+                records = map(minutes) do m
+                    flag = m in deprecated ? "<deprecated>X</deprecated>" : ""
+                    """
+                    <optical>
+                        <stn>$stn</stn><mode>CCD</mode>
+                        <obsTime>$(DateTime(2024, 1, 1, 8) + Minute(m))Z</obsTime>
+                        <ra>60</ra><dec>15</dec>$flag
+                    </optical>
+                    """
+                end
+                return parse_optical_ades("<ades version=\"2022\">$(join(records))</ades>")
+            end
+
+            # Four observations are not relaxed because of a deprecated one, five are
+            @test all(isone, rexveres17(observations("F51", 1:5, [3])))
+            @test rexveres17(observations("F51", 1:6, [3])) ==
+                [i == 3 ? 1.0 : sqrt(5/4) for i in 1:6]
+            @test all(isone, rexveres17(observations("F51", 1:6, 1:6)))
+            # A deprecated observation does not bridge a gap between satellite observations
+            minutes = [0, 1, 2, 20, 40, 41]
+            @test rexveres17(observations("C51", minutes, [])) == fill(sqrt(6/4), 6)
+            @test all(isone, rexveres17(observations("C51", minutes, [20])))
         end
 
         # Custom weights

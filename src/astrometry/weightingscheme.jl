@@ -116,8 +116,9 @@ Use [`Veres17`](@ref) for MPC80 observations and for individual ADES
 observations without a valid pair of uncertainties and correlation.
 In both cases, apply the same relaxation for more than four observations
 from the same observatory on the same night. For satellites, use the
-same `satellite_gap` as in [`Veres17`](@ref). RWO observations retain
-their own uncertainties and selection flags.
+same `satellite_gap` as in [`Veres17`](@ref). Deprecated observations are
+neither counted nor relaxed. RWO observations retain their own uncertainties
+and selection flags.
 """
 mutable struct SourceWeights{T} <: AbstractWeightingScheme{T}
     covariances::Vector{SMatrix{2, 2, T, 4}}
@@ -185,7 +186,8 @@ end
 Veres et al. (2017) optical astrometry weighting scheme. Relax the weights
 for more than four observations from the same observatory on the same night.
 For satellites, count consecutive observations from the same observatory
-separated by at most `satellite_gap` instead.
+separated by at most `satellite_gap` instead. Deprecated observations are
+neither counted nor relaxed.
 
 !!! reference
     See:
@@ -294,12 +296,18 @@ end
 # Return the relax factor for each element of `optical` according to
 # Veres et al. (2017), which mitigates unresolved systematic errors
 # in observations taken on the same night by the same observatory.
+# Deprecated observations are not counted and have a unit factor.
 # https://doi.org/10.1016/j.icarus.2017.05.021
 function rexveres17(optical::AbstractOpticalVector{T},
                     satellite_gap::Period = DEFAULT_SATELLITE_GAP) where {T <: Real}
+    rex = ones(length(optical))
+    # Non-deprecated observations
+    idxs = findall(!isdeprecated, optical)
+    isempty(idxs) && return rex
+    valid = optical[idxs]
     # Construct DataFrame
-    df = DataFrame(observatory = observatory.(optical),
-                   timeofday = observingtimes(optical, satellite_gap))
+    df = DataFrame(observatory = observatory.(valid),
+                   timeofday = observingtimes(valid, satellite_gap))
     # Group by observatory and timeofday
     gdf = groupby(df, [:observatory, :timeofday])
     # Number of observations per tracklet
@@ -307,7 +315,8 @@ function rexveres17(optical::AbstractOpticalVector{T},
     # Count observations in each group
     Nv = cdf[gdf.groups, :nrow]
     # Relaxation factor
-    return map(N -> N > 4.0 ? sqrt(N/4.0) : 1.0, Nv)
+    rex[idxs] .= map(N -> N > 4.0 ? sqrt(N/4.0) : 1.0, Nv)
+    return rex
 end
 
 # Return the covariance matrix [arcsec²] of each element of `optical`
