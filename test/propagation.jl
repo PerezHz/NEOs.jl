@@ -526,6 +526,45 @@ end
         taylorizeddelaytests(observatory.(radar_Apophis), date.(radar_Apophis),
             q0, sol_bwd, sol_fwd, params)
 
+        @testset "Light time and reuse of astrometry buffers" begin
+            optical = first(optical_Apophis)
+            radar = first(radar_Apophis)
+            ob = NEOs.OpticalBuffer(q0[1], optical)
+            rb = NEOs.RadarBuffer(q0[1], radar, 10)
+            eph = (xva = (sol_bwd, sol_fwd), xvs = params.eph_su, xve = params.eph_ea)
+
+            # Reference values before sharing the light-time iteration. Include
+            # the initial estimate and a single correction, not just convergence.
+            for (niter, angles, echo) in (
+                (0, (526045.09008520, 47930.57255528), (188252021.807837, -100899.62817936)),
+                (1, (526045.08939167, 47930.57269831), (188248034.550608, -100849.09459820)),
+                (5, (526045.08939155, 47930.57269834), (188248038.414928, -100849.11426395)))
+                @test isapproxtuple(compute_radec(optical, ob; niter, eph...), angles; atol = 1e-6)
+                @test isapproxtuple(radar_astrometry(radar, rb; niter, eph...), echo; rtol = 1e-10)
+            end
+
+            # Independently solve for the emission time by successive substitution.
+            x = nontaylorizedephs(sol_bwd, sol_fwd, params)
+            tr = dtutc2et(date(optical))
+            receiver = x.xve(tr)[1:3] + ob.observer[1:3]
+            e = norm(receiver - x.xvs(tr)[1:3])
+            tb = tr
+            for _ in 1:8
+                asteroid = x.xva(tb)[1:3]
+                ρ = norm(asteroid - receiver)
+                p = norm(asteroid - x.xvs(tb)[1:3])
+                tb = tr - (ρ / NEOs.clightkms + NEOs.shapiro_delay(e, p, ρ))
+            end
+            @test NEOs.losvector(ob) ≈ x.xva(tb)[1:3] - receiver atol = 1e-6
+
+            # Differencing delays temporarily shifts the cached reception time.
+            delay, doppler = radar_astrometry(radar, rb; eph...)
+            τ, ν = radar_astrometry(radar, rb; autodiff = false, tc = 10.0, eph...)
+            @test τ ≈ delay
+            @test ν ≈ doppler atol = 0.005
+            @test radar_astrometry(radar, rb; eph...) == (delay, doppler)
+        end
+
         res_del = NEOs.normalized_residual.(res_radar[isdelay.(radar_Apophis)])
         res_dop = NEOs.normalized_residual.(res_radar[isdoppler.(radar_Apophis)])
 
