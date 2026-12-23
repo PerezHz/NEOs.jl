@@ -242,7 +242,7 @@ const CATALOGUE_MPC_CODES_2014 = [
 # - https://doi.org/10.1016/j.icarus.2019.113596
 const CATALOGUE_MPC_CODES_2018 = [
     'a', 'b', 'c', 'd', 'e', 'g', 'i', 'j', 'l', 'm', 'n', 'o', 'p',
-    'q', 'r', 't', 'u', 'v', 'w', 'L', 'N', 'Q', 'R', 'S', 'U', 'W'
+    'q', 'r', 't', 'u', 'v', 'w', 'L', 'N', 'Q', 'R', 'S', 'U', 'Y'
 ]
 
 # Propagation

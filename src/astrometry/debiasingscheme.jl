@@ -243,7 +243,7 @@ end
 # # Arguments
 #
 # - `obs::AbstractOpticalVector{T}`: optical astrometry.
-# - `catcodes::Vector{String}`: catalogues present in debiasing table.
+# - `catcodes::Vector{Char}`: catalogues present in debiasing table.
 # - `truth::String`: truth catalogue of debiasing table.
 # - `resol::Resolution`: resolution.
 # - `table::Matrix{T}`: debiasing table.
@@ -276,14 +276,15 @@ end
 function debiasing(obs::AbstractOpticalAstrometry{T}, catcodes::Vector{Char},
                    truth::String, resol::Resolution, table::Matrix{T}) where {T <: Real}
 
-    # Catalogue code
-    catcode = catalogue(obs).code
+    # Find the catalogue in the debiasing table.
+    catcode = cataloguecode(obs)
+    cat_ind = findfirst(==(catcode), catcodes)
     # Warning code
     warncode = 0
 
     # If star catalogue is not present in debiasing table,
     # then set corrections equal to zero
-    if (catcode ∉ catcodes) && catcode != "Y"
+    if isnothing(cat_ind)
         # Catalogue exists in CATALOGUES_MPC[]
         if !isunknown(catalogue(obs))
             # Truth catalogue is not present in debiasing table
@@ -306,14 +307,6 @@ function debiasing(obs::AbstractOpticalAstrometry{T}, catcodes::Vector{Char},
         # 1-based indexing, as in Julia. Since we use pix_ind to get the corresponding
         # row number in `bias.dat`, it's not necessary to substract 1.
         pix_ind = ang2pixRing(resol, π/2 - dec(obs), ra(obs))
-
-        # Handle edge case: in new MPC catalogue nomenclature, "UCAC-5" -> "Y";
-        # but in debias tables "UCAC-5" -> "W"
-        if catcode == "Y"
-            cat_ind = findfirst(==("W"), catcodes)
-        else
-            cat_ind = findfirst(==(catcode), catcodes)
-        end
 
         # Read dRA, pmRA, dDEC, pmDEC data from bias.dat
         # dRA: position correction in RA * cos(DEC) at epoch J2000.0 [arcsec]
