@@ -338,6 +338,10 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
                 reader = RWOFileReader(replace(text, "L C51" => "L 247"))
                 @test length(reader.optical) == 2
                 @test !is_rwo_two_liner(reader.optical[1], reader.source)
+                roving = first(split(replace(text, "L C51" => "L 247"), " 2010BO127    S S"))
+                x = only(parse_optical_rwo(roving))
+                @test isdeprecated(x) && !hascoord(observatory(x))
+                @test NEOs.isunknown(timeofday(x))
             end
             # A valid observation from a roving observer has two lines
             line = last(split(replace(bo127_s, "O x" => "O V", "L C51" => "L 247"),
@@ -1269,6 +1273,42 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         W = weightmatrix(Γε + Γ1)
         @test W * (Γε + Γ1) ≈ I(2)
         @test all(diag(W) .< diag(weightmatrix(Γε)))
+
+    end
+
+    @testset "Observations without an observer position" begin
+
+        using NEOs: OpticalBuffer, OpticalResidual, TaylorN, hascoord, optical_residual,
+            normalized_residuals, outlier_rejection!, parse_optical_mpc80
+
+        # Deprecated observations from a satellite and a roving observer
+        record = "     K10LA8U* x2010 06 15.99332 23 20 51.28 +09 31 15.3                L~0JB7C51\n"
+        sat = only(parse_optical_mpc80(record))
+        rov = only(parse_optical_mpc80(replace(record, "C51" => "247")))
+        @test NEOs.issatellite(timeofday(sat)) && NEOs.isunknown(timeofday(rov))
+
+        Γ = radeccovariance(1.0, 1.0)
+        W = weightmatrix(Γ)
+        NEOs.set_od_order(Float64, 1)
+        dx = [TaylorN(Float64, i, order = 1) for i in 1:6]
+        for x in (sat, rov)
+            @test isdeprecated(x) && !hascoord(observatory(x))
+            @test all(isnan, obsposvelECI(x))
+            # The residual is an outlier, whatever the previous flag
+            r = OpticalResidual{Float64, Float64}(1.0, 1.0, W, 0.1, 0.2)
+            y = optical_residual(r, x, OpticalBuffer(0.0, x), Γ)
+            @test all(isnan, residual(y))
+            @test iszero(weight(y)) && debias(y) == (0.1, 0.2) && isoutlier(y)
+            # It does not contribute to the fit
+            @test iszero(chi2(y)) && nms([r, y]) == nms([r])
+            @test normalized_residuals([r, y]) == normalized_residuals([r])
+            # It cannot be recovered
+            rN = OpticalResidual{Float64, TaylorN{Float64}}(dx[1], dx[2], W, 0.0, 0.0)
+            yN = optical_residual(rN, x, OpticalBuffer(dx[1], x), Γ)
+            res = [rN, yN]
+            outlier_rejection!(res, zeros(6), Matrix(0.1I, 6, 6); χ2_rec = Inf)
+            @test isoutlier.(res) == [false, true]
+        end
 
     end
 
