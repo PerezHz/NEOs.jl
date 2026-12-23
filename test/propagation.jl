@@ -109,6 +109,25 @@ end
 
 @testset "Propagation" begin
 
+    @testset "Right ascension at 90 and 270 degrees" begin
+        dx = TaylorN(1; order = 2)
+        obs = search_observatory_code("500")
+        for t in (Taylor1(Float64, 3), Taylor1([dx, one(dx)], 1))
+            buffer = NEOs.OpticalBuffer(t, obs, DateTime(2005, 1, 1))
+            # Parallel heliocentric directions give zero light deflection.
+            e = 1e8 * one(t)
+            r = [zero(t), e, zero(t)]
+            for s in (1, -1), b in (nothing, buffer)
+                u = [t, s * one(t), zero(t)]
+                geometry = (u, NEOs.euclid3D(u), r, e)
+                α, δ = NEOs.deflected_radec!(b, r, e, geometry)
+                α0 = s == 1 ? π/2 : 3π/2
+                @test α ≈ rad2arcsec(α0 - s * atan(t))
+                @test iszero(δ)
+            end
+        end
+    end
+
     @testset "One light-time correction at constant radial velocity" begin
         # Without gravitational delay the equation is linear, so one step
         # must be exact. The moving endpoint is evaluated at time -τ.

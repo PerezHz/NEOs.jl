@@ -184,6 +184,13 @@ function skymotion(prediction::NTuple{4, Real})
     return (; east, north, rate, pa)
 end
 
+# Expand atan about the larger component to avoid dividing by zero near
+# 90 and 270 degrees. Interchanging x and y reverses the sign of the rates.
+swapaxes(x, y) = abs(cte(cte(y))) > abs(cte(cte(x)))
+rightascension(x, y) = mod2pi(atan(y, x))
+rightascension(x::AbstractSeries, y::AbstractSeries) =
+    mod2pi(swapaxes(x, y) ? π/2 - atan(x, y) : atan(y, x))
+
 # Gravitational deflection of light (Explanatory Supplement to the
 # Astronomical Almanac, 2014, section 7.4.1.4) and angles in arcsec.
 function deflected_radec!(buffer, E_H_vec, E_H, geometry)
@@ -201,8 +208,7 @@ function deflected_radec!(buffer, E_H_vec, E_H, geometry)
     u1_norm = euclid3D(u1_vec)
 
     # Compute right ascension, declination angles
-    α_rad_ = mod2pi(atan(u1_vec[2], u1_vec[1]))
-    α_rad = mod2pi(α_rad_)          # right ascension (rad)
+    α_rad = rightascension(u1_vec[1], u1_vec[2])
     δ_rad = asin(u1_vec[3]/u1_norm) # declination (rad)
 
     δ_as = rad2arcsec(δ_rad)
@@ -215,7 +221,7 @@ function deflected_radec!(buffer::OpticalBuffer{T, U}, E_H_vec, E_H,
                           geometry) where {T, U <: AbstractSeries}
     U_vec, U_norm, Q_vec, Q_norm = geometry
     aux1, aux2 = buffer.lighttime.aux1, buffer.lighttime.aux2
-    q_dot_e, g2, u_dot_q, e_dot_u, g1_div_g2, u1_norm, u12_div_u11, α_aux,
+    q_dot_e, g2, u_dot_q, e_dot_u, g1_div_g2, u1_norm, ratio, α_aux,
         u13_div_u1_norm, δ_aux, α_rad, δ_rad, δ_as, α_as = buffer.v0
     u_vec, q_vec, u_dot_q_e_vec, e_dot_u_q_vec, uqe_minus_euq, g12_uqe_vec,
         _u1_vec_, u1_vec = buffer.v1
@@ -246,17 +252,21 @@ function deflected_radec!(buffer::OpticalBuffer{T, U}, E_H_vec, E_H,
             TS.mul!(u1_vec[i], U_norm, _u1_vec_[i], ord)
         end
         euclid3D!(u1_norm, u1_vec, aux1, aux2, ord)
-        TS.div!(u12_div_u11, u1_vec[2], u1_vec[1], ord)
-        TS.div!(u13_div_u1_norm, u1_vec[3], u1_norm, ord)
-        TS.atan!(α_rad, u12_div_u11, α_aux, ord)
-        if ord == 0
-            α_rad[0] = mod2pi(mod2pi(atan(cte(u1_vec[2]), cte(u1_vec[1]))))
-        end
-        TS.mul!(α_as, onerad, α_rad, ord)
+    end
+
+    x, y, z = u1_vec
+    num, den, scale = swapaxes(x, y) ? (x, y, -onerad) : (y, x, onerad)
+    for ord in eachindex(U_norm)
+        TS.div!(ratio, num, den, ord)
+        TS.div!(u13_div_u1_norm, z, u1_norm, ord)
+        TS.atan!(α_rad, ratio, α_aux, ord)
+        TS.mul!(α_as, scale, α_rad, ord)
         TS.mul!(α_as, 3_600, α_as, ord)
         TS.asin!(δ_rad, u13_div_u1_norm, δ_aux, ord)
         TS.mul!(δ_as, onerad, δ_rad, ord)
         TS.mul!(δ_as, 3_600, δ_as, ord)
     end
+    # Restore the quadrant without changing the expansion coefficients.
+    α_as[0] = rad2arcsec(rightascension(cte(x), cte(y)))
     return α_as, δ_as
 end
