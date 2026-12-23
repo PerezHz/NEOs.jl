@@ -60,6 +60,37 @@ function taylorizedradectests(observatories, dates, q0, bwd, fwd, params)
     return nothing
 end
 
+# Compare reception-time derivatives with differences of positions. In the
+# spacecraft case the position of the observer must also change with time.
+function opticalmotiontests(x, q0, bwd, fwd, params)
+    eph = (xva = (bwd, fwd), xvs = params.eph_su, xve = params.eph_ea)
+    callbacks = nontaylorizedephs(bwd, fwd, params)
+    t = date(x)
+    buffer = NEOs.OpticalBuffer(Taylor1([zero(q0[1]), one(q0[1])], 1), x)
+    prediction = deepcopy(optical_astrometry(x, buffer; eph...))
+    @test optical_astrometry(x, buffer; eph...) == prediction
+    @test optical_astrometry(x; eph...) == prediction
+    @test isapproxtuple(prediction, compute_radec(x; callbacks...); atol = 1e-7)
+    before = compute_radec(observatory(x), t - Second(5); callbacks...)
+    after = compute_radec(observatory(x), t + Second(5); callbacks...)
+    @test isapproxtuple(prediction[3:4], (after .- before) ./ 10; atol = 1e-7)
+
+    site = observatory(first(read_optical_ades(joinpath(TEST_DATA, "satellite.xml"))))
+    unknown = optical_astrometry(site, t; eph...)
+    @test isapproxtuple(unknown, compute_radec(site, t; callbacks...); atol = 1e-7)
+    @test all(isnan, NEOs.cte.(unknown[3:4]))
+
+    velocity = typeof(site.coords)(0.1, 7.5, -0.2)
+    moving = NEOs.ObservatoryMPC(site; velocity)
+    prediction = optical_astrometry(moving, t; eph...)
+    @test isapproxtuple(prediction, unknown; atol = 1e-7)
+    before = compute_radec(NEOs.ObservatoryMPC(site; coords = site.coords - 5velocity),
+        t - Second(5); callbacks...)
+    after = compute_radec(NEOs.ObservatoryMPC(site; coords = site.coords + 5velocity),
+        t + Second(5); callbacks...)
+    @test isapproxtuple(prediction[3:4], (after .- before) ./ 10; atol = 1e-7)
+end
+
 # Check that the taylorized and non-taylorized methods of compute_delay agree
 # at the given observatories and dates
 function taylorizeddelaytests(observatories, dates, q0, bwd, fwd, params;
@@ -526,6 +557,7 @@ end
         taylorizeddelaytests(observatory.(radar_Apophis), date.(radar_Apophis),
             q0, sol_bwd, sol_fwd, params)
 
+        opticalmotiontests(first(optical_Apophis), q0, sol_bwd, sol_fwd, params)
         @testset "Light time and reuse of astrometry buffers" begin
             optical = first(optical_Apophis)
             radar = first(radar_Apophis)
@@ -755,6 +787,8 @@ end
             q0, sol_bwd, sol_fwd, params)
         taylorizeddelaytests(observatory.(radar_Apophis), date.(radar_Apophis),
             q0, sol_bwd, sol_fwd, params)
+
+        opticalmotiontests(first(optical_Apophis), q0, sol_bwd, sol_fwd, params)
 
         # Reusing the optical buffer must also reproduce the derivatives.
         let x = first(optical_Apophis)

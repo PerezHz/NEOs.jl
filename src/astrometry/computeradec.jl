@@ -1,7 +1,7 @@
 """
     OpticalBuffer{T <: Real, U <: Number} <: AbstractBuffer
 
-Pre-allocated memory for [`compute_radec`](@ref).
+Pre-allocated memory for [`compute_radec`](@ref) or [`optical_astrometry`](@ref).
 
 # Fields
 
@@ -16,7 +16,9 @@ Pre-allocated memory for [`compute_radec`](@ref).
     OpticalBuffer(x::U, optical::AbstractOpticalAstrometry)
     OpticalBuffer(x::U, observatory::ObservatoryMPC, date::DateTime)
 
-where `x` fixes the type of the stored variables.
+where `x` fixes the type of the stored variables. For `optical_astrometry`
+use a first-order `Taylor1` in time with the type of the asteroid state as
+the type of its coefficients.
 
 !!! note
     The observer's state vector depends only on the observatory and the date, so it
@@ -97,12 +99,68 @@ function compute_radec(
     t_r = dtutc2et(t_r_utc)
     earth = auday2kmsec(xve(t_r / daysec))
     sun = auday2kmsec(xvs(t_r / daysec))
-    r_r, E_H_vec, E_H = receiverposition(earth, sun, buffer.observer)
+    return optical_model!(buffer, t_r, earth, sun, buffer.observer, xva, xvs, niter)
+end
+
+function optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter)
+    r_r, E_H_vec, E_H = receiverposition(earth, sun, observer)
     b = buffer.lighttime
     leg = downleg!(b, t_r, r_r, E_H, xva, xvs, niter)
     # Use the final emission time, not the last trial, for the line of sight.
     geometry = downleg_geometry!(b, leg.rv_a, r_r, leg.r_s)
     return deflected_radec!(buffer, E_H_vec, E_H, geometry)
+end
+
+"""
+    optical_astrometry(x::AbstractOpticalAstrometry [, buffer]; xva, xve, xvs, niter = 5)
+    optical_astrometry(observatory, date [, buffer]; xva, xve, xvs, niter = 5)
+
+Return astrometric right ascension and declination [arcsec] and their rates
+at reception [arcsec/sec]. The right ascension rate is not multiplied by the
+cosine of the declination. If the observer's velocity is unknown, both rates
+are `NaN`.
+
+As in [`radar_astrometry`](@ref), `xve` and `xvs` are dense ephemerides of
+the Earth and Sun [au, au/day], and `xva` is the pair of backward and forward
+propagations of the asteroid. Differentiate the same light-time solution and
+deflection used by [`compute_radec`](@ref) with respect to reception time.
+
+An optional [`OpticalBuffer`](@ref) can be constructed with
+`OpticalBuffer(Taylor1([zero(q), one(q)], 1), x)`, where `q` is a component
+of the asteroid state. Taylor series in the result are overwritten on reuse.
+"""
+optical_astrometry(x::AbstractOpticalAstrometry; kwargs...) =
+    optical_astrometry(observatory(x), date(x); kwargs...)
+
+optical_astrometry(x::AbstractOpticalAstrometry, buffer::OpticalBuffer; kwargs...) =
+    optical_astrometry(observatory(x), date(x), buffer; kwargs...)
+
+function optical_astrometry(obs::ObservatoryMPC, date::DateTime; xva, kwargs...)
+    q = evaleph(xva, dtutc2et(date))[1]
+    buffer = OpticalBuffer(Taylor1([zero(q), one(q)], 1), obs, date)
+    return optical_astrometry(obs, date, buffer; xva, kwargs...)
+end
+
+function optical_astrometry(
+        obs::ObservatoryMPC{T}, date::DateTime, buffer::OpticalBuffer{T, Taylor1{U}};
+        niter::Int = 5, xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
+        xva::NTuple{2, DensePropagation2{T, U}}
+    ) where {T <: Real, U <: Number}
+    b = buffer.lighttime
+    @assert TS.order(b.τ) == 1 "Expected a first-order expansion in reception time"
+    unit = one(b.τ[0])
+    t_r = Taylor1([dtutc2et(date) * unit, unit], 1)
+    # Use the velocity at reception, also for spacecraft whose reported
+    # position alone does not describe their motion.
+    rv = buffer.observer
+    observer = [Taylor1([rv[i] * unit, rv[i+3] * unit], 1) for i in 1:3]
+    # Evaluate the full polynomials before taking the first time derivative.
+    # The down-leg reuses both vectors after forming the receiver position.
+    earth, sun = b.r_a, b.r_s
+    evaleph!(earth, t_r, xve, b.auxh)
+    evaleph!(sun, t_r, xvs, b.auxh)
+    α, δ = optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter)
+    return α[0], δ[0], α[1], δ[1]
 end
 
 # Gravitational deflection of light (Explanatory Supplement to the
