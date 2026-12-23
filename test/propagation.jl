@@ -333,10 +333,10 @@ end
         OD = ODProblem(dynamics, optical_2023DW, weights = Veres17, debias = Eggl20)
         # Weigths and debiasing corrections
         w8s, bias = weightmatrix.(covariances(OD)), debias(OD)
-        # Propagation parameters
+        # Pad the interval containing the epoch and the observations to reach both reference times.
         params = Parameters(
-            bwdoffset = (ti - t0) + nyears * yr,
-            fwdoffset = (t0 - tf) + nyears * yr,
+            bwdoffset = nyears * yr - (t0 - min(ti, t0)),
+            fwdoffset = nyears * yr - (max(tf, t0) - t0),
             maxsteps = 1_000, order = 25, abstol = 1e-20, parse_eqs = true
         )
 
