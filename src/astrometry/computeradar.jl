@@ -48,9 +48,9 @@ function RadarBuffer(x::U, observatory::ObservatoryMPC{T}, date::DateTime,
     zeroT1() = Taylor1([zero(x) for _ in 0:tord], tord)
     # Independent time variable
     tvar = Taylor1([zero(x), one(x), (zero(x) for _ in 2:tord)...], tord)
-    v0 = [tvar, (zeroT1() for _ in 1:11)...]
+    v0 = [tvar, (zeroT1() for _ in 1:9)...]
     # Number of components of each vector variable
-    nv1 = (3, 3, 3, 3, 3, 3, 3, 6, 3, 3, 3, 3, 3, 3)
+    nv1 = (3, 3, 3, 3, 3, 3, 3, 6, 3, 3, 3, 3)
     v1 = [[zeroT1() for _ in 1:n] for n in nv1]
     # Geocentric state vector of the observer in inertial frame [km, km/sec] and
     # TDB-UTC difference [sec] at receive time
@@ -336,6 +336,87 @@ function tropo_delay(r_antenna::Vector{T},
     return tropo_delay(zd) # seconds
 end
 
+# The first estimate of the up-leg delay is the down-leg delay. The
+# heliocentric distance of the asteroid at bounce is fixed during the iteration.
+function initialuplink!(::Nothing, leg)
+    p = euclid3D(leg.rv_a[1:3] - leg.r_s)
+    return leg.τ, leg.t_b - leg.τ, p
+end
+
+function initialuplink!(buffer::RadarBuffer, leg)
+    b = buffer.lighttime
+    τ, t = buffer.v0[5], buffer.v0[6]
+    for ord in eachindex(τ)
+        TS.identity!(τ, leg.τ, ord)
+        TS.subst!(t, leg.t_b, τ, ord)
+        for i in 1:3
+            TS.subst!(b.p_vec[i], leg.rv_a[i], leg.r_s[i], ord)
+        end
+        euclid3D!(b.p, b.p_vec, b.aux1, b.aux2, ord)
+    end
+    return τ, t, b.p
+end
+
+# Evaluate the station motion around reception at the trial transmission time.
+function upleg_geometry!(::Nothing, rv_a, RV_r, t, t_r, xve, xvs)
+    station = RV_r(t - t_r)
+    earth = xve(t)
+    r_t, _, e = receiverposition(earth, xvs(t), station)
+    v_t = earth[4:6] + station[4:6]
+    ρ_vec = rv_a[1:3] - r_t
+    return station[1:3], v_t, ρ_vec, euclid3D(ρ_vec), e
+end
+
+function upleg_geometry!(buffer::RadarBuffer, rv_a, RV_r, t, t_r, xve, xvs)
+    b = buffer.lighttime
+    dt, e = buffer.v0[7], buffer.v0[8]
+    _, _, _, _, _, R_t, V_t, earth, sun, r_t, v_t, e_vec = buffer.v1
+    for ord in eachindex(t)
+        TS.subst!(dt, t, t_r, ord)
+    end
+    for i in 1:3
+        taylorcompose!(R_t[i], RV_r[i], dt, b.auxh)
+        taylorcompose!(V_t[i], RV_r[i+3], dt, b.auxh)
+    end
+    evaleph!(earth, t, xve, b.auxh)
+    evaleph!(sun, t, xvs, b.auxh)
+    for ord in eachindex(t)
+        for i in 1:3
+            TS.add!(r_t[i], earth[i], R_t[i], ord)
+            TS.add!(v_t[i], earth[i+3], V_t[i], ord)
+            TS.subst!(b.ρ_vec[i], rv_a[i], r_t[i], ord)
+            TS.subst!(e_vec[i], r_t[i], sun[i], ord)
+        end
+        euclid3D!(b.ρ, b.ρ_vec, b.aux1, b.aux2, ord)
+        euclid3D!(e, e_vec, b.aux1, b.aux2, ord)
+    end
+    return R_t, v_t, b.ρ_vec, b.ρ, e
+end
+
+"""
+    upleg!(buffer, leg, RV_r, t_r, xve, xvs, niter)
+
+Solve for the travel time from the transmitter to the asteroid at the
+bounce time given by the down-leg solution `leg`. Return the delay,
+transmission time and tropospheric correction in seconds.
+
+The up-leg reuses the down-leg range vector, so the receiver tropospheric
+correction must be computed first. See equations (5)-(8) of
+https://doi.org/10.1086/116062.
+"""
+function upleg!(buffer, leg, RV_r, t_r, xve, xvs, niter)
+    b = isnothing(buffer) ? nothing : buffer.lighttime
+    τ, t, p = initialuplink!(buffer, leg)
+    local R_t, ρ_vec
+    for _ in 1:niter
+        R_t, v_t, ρ_vec, ρ, e = upleg_geometry!(buffer, leg.rv_a, RV_r, t, t_r, xve, xvs)
+        delay = shapiro_delay(e, p, ρ)
+        τ, t = correctdelay!(b, τ, t, leg.t_b, ρ_vec, ρ, v_t, delay; uplink = true)
+    end
+    # As on the down-leg, the troposphere does not enter the iteration.
+    return τ, t, niter > 0 ? tropo_delay(R_t, ρ_vec) : zero(τ)
+end
+
 """
     compute_delay(::ObservatoryMPC, ::DateTime [, ::RadarBuffer]; xva, kwargs...)
 
@@ -397,7 +478,8 @@ function compute_delay(observatory::ObservatoryMPC{T}, t_r_utc::DateTime; tord::
     xva1et0 = xva(et_r_secs_0)[1]
     # et_r_secs_0 as a Taylor polynomial
     et_r_secs = Taylor1([et_r_secs_0,one(et_r_secs_0)].*one(xva1et0), tord)
-    utc_r_secs = et_r_secs - tdb_utc(et_r_secs)
+    tdb_utc_r = tdb_utc(et_r_secs)
+    utc_r_secs = et_r_secs - tdb_utc_r
     utc_r_days = JD_J2000 + utc_r_secs / daysec
     # Compute geocentric position/velocity of receiving antenna in
     # inertial frame [km, km/sec]
@@ -405,114 +487,13 @@ function compute_delay(observatory::ObservatoryMPC{T}, t_r_utc::DateTime; tord::
     R_r = RV_r[1:3]
     r_r_t_r, _, e_D = receiverposition(xve(et_r_secs), xvs(et_r_secs), R_r)
     leg = downleg(et_r_secs, r_r_t_r, e_D, xva, xvs, niter)
-    τ_D, et_b_secs = leg.τ, leg.t_b
-    r_a_t_b = leg.rv_a[1:3]
+    τ_D = leg.τ
     Δτ_tropo_D = niter > 0 ? tropo_delay(R_r, leg.ρ_vec) : zero(τ_D)
+    τ_U, et_t_secs, Δτ_tropo_U = upleg!(nothing, leg, RV_r, et_r_secs_0, xve, xvs, niter)
 
-    # Up-leg iteration
-    # τ_U first estimation
-    # See equation (5) of https://doi.org/10.1086/116062
-    τ_U = τ_D
-    # Transmit time, 1st estimate
-    # See equation (6) of https://doi.org/10.1086/116062
-    et_t_secs = et_b_secs - τ_U
-    # Geocentric position and velocity of transmitting antenna in
-    # inertial frame [km, km/sec]
-    RV_t = RV_r(et_t_secs-et_r_secs_0)
-    R_t = RV_t[1:3]
-    V_t = RV_t[4:6]
-    # Barycentric position and velocity of the Earth at transmit time
-    rv_e_t_t = xve(et_t_secs)
-    r_e_t_t = rv_e_t_t[1:3]
-    v_e_t_t = rv_e_t_t[4:6]
-    # Transmitter barycentric position and velocity of at transmit time
-    r_t_t_t = r_e_t_t + R_t
-    # Up-leg vector at transmit time
-    # See equation (7) of https://doi.org/10.1086/116062
-    ρ_vec_t = r_a_t_b - r_t_t_t
-    # Magnitude of up-leg vector
-    ρ_t = sqrt(ρ_vec_t[1]^2 + ρ_vec_t[2]^2 + ρ_vec_t[3]^2)
-
-    # Allocate memory for time delays
-    Δτ_U = zero(τ_U)            # Total time delay
-    Δτ_rel_U = zero(τ_U)        # Shapiro delay
-    # Δτ_corona_U = zero(τ_U)   # Delay due to Solar corona
-    Δτ_tropo_U = zero(τ_U)      # Delay due to Earth's troposphere
-
-    for i in 1:niter
-        # Geocentric position and velocity of transmitting antenna in
-        # inertial frame [km, km/sec]
-        RV_t = RV_r(et_t_secs-et_r_secs_0)
-        R_t = RV_t[1:3]
-        V_t = RV_t[4:6]
-        # Earth's barycentric position and velocity at transmit time
-        rv_e_t_t = xve(et_t_secs)
-        r_e_t_t = rv_e_t_t[1:3]
-        v_e_t_t = rv_e_t_t[4:6]
-        # Barycentric position and velocity of the transmitter at the transmit time
-        r_t_t_t = r_e_t_t + R_t
-        v_t_t_t = v_e_t_t + V_t
-        # Up-leg vector and its magnitude at transmit time
-        # See equation (7) of https://doi.org/10.1086/116062
-        ρ_vec_t = r_a_t_b - r_t_t_t
-        ρ_t = sqrt(ρ_vec_t[1]^2 + ρ_vec_t[2]^2 + ρ_vec_t[3]^2)
-
-
-        # Compute up-leg Shapiro delay
-
-        # Sun barycentric position and velocity [km, km/sec] at transmit time (TDB)
-        r_s_t_t = xvs(et_t_secs)[1:3]
-        # Heliocentric position of Earth at t_t
-        e_U_vec = r_t_t_t - r_s_t_t
-        # Heliocentric distance of Earth at t_t
-        e_U = sqrt(e_U_vec[1]^2 + e_U_vec[2]^2 + e_U_vec[3]^2)
-        # Barycentric position/velocity of Sun at bounce time
-        r_s_t_b = leg.r_s
-        # Heliocentric position of asteroid at t_b
-        p_U_vec = r_a_t_b - r_s_t_b
-        # Heliocentric distance of asteroid at t_b
-        p_U = sqrt(p_U_vec[1]^2 + p_U_vec[2]^2 + p_U_vec[3]^2)
-        # Signal path distance (up-leg)
-        q_U = ρ_t
-
-        # Shapiro correction to time-delay [sec]
-        Δτ_rel_U = shapiro_delay(e_U, p_U, q_U)
-        # Troposphere correction to time-delay [sec]
-        Δτ_tropo_U = tropo_delay(R_t, ρ_vec_t)
-        # Delay due to Solar corona [sec]
-        # Δτ_corona_U = corona_delay(constant_term.(r_t_t_t), constant_term.(r_a_t_b),
-        #    constant_term.(r_s_t_b), F_tx, station_code)
-        # Total time delay [sec]
-        Δτ_U = Δτ_rel_U # + Δτ_tropo_U #+ Δτ_corona_U
-
-        # New estimate
-        p_dot_12 = -dot(ρ_vec_t, v_t_t_t)/ρ_t
-        # Time-delay correction
-        Δt_1 = (τ_U - ρ_t/clightkms - Δτ_rel_U)/(1.0-p_dot_12/clightkms)
-        # Time delay new estimate
-        τ_U = τ_U - Δt_1
-        # Transmit time, new estimate
-        # See equation (6) of https://doi.org/10.1086/116062
-        et_t_secs = et_b_secs - τ_U
-    end
-
-    # Compute TDB-UTC at transmit time
-    # Corrections to TT-TDB from Moyer (2003) / Folkner et al. (2014) due to position
-    # of measurement station on Earth are of order 0.01μs
-    # Δtt_tdb_station_t = - dot(v_e_t_t, r_t_t_t-r_e_t_t)/clightkms^2
-    tdb_utc_t = tdb_utc(et_t_secs) # + Δtt_tdb_station_t
-
-    # Compute TDB-UTC at receive time
-    # Corrections to TT-TDB from Moyer (2003) / Folkner et al. (2014) due to position
-    # of measurement station on Earth are of order 0.01μs
-    # Δtt_tdb_station_r = - dot(v_e_t_r, r_r_t_r-r_e_t_r)/clightkms^2
-    tdb_utc_r = tdb_utc(et_r_secs) # + Δtt_tdb_station_r
-
-    # Compute total time delay [UTC seconds]; relativistic delay is already included
-    # in τ_D, τ_U. See equation (9) of https://doi.org/10.1086/116062
-    τ = (τ_D + τ_U) + (Δτ_tropo_D + Δτ_tropo_U) + (tdb_utc_t - tdb_utc_r)
-
-    # Total signal delay [us]
+    # Total time delay [UTC seconds], including both Shapiro delays.
+    # See equation (9) of https://doi.org/10.1086/116062.
+    τ = (τ_D + τ_U) + (Δτ_tropo_D + Δτ_tropo_U) + (tdb_utc(et_t_secs) - tdb_utc_r)
     return 1e6τ
 end
 
@@ -525,9 +506,8 @@ function compute_delay(
     ) where {T <: Real, U <: Number}
     b = buffer.lighttime
     aux1, aux2, auxh = b.aux1, b.aux2, b.auxh
-    tvar, et_r_secs, tdb_utc_r, e_D, τ_U, et_t_secs, dt_t, ρ_t, e_U, p_U, τ, τ_us = buffer.v0
-    R_r, rv_e_t_r, rv_s_t_r, r_r_t_r, e_D_vec, R_t, V_t, rv_e_t_t, rv_s_t_t,
-        r_t_t_t, v_t_t_t, ρ_vec_t, e_U_vec, p_U_vec = buffer.v1
+    tvar, et_r_secs, tdb_utc_r, e_D, _, _, _, _, τ, τ_us = buffer.v0
+    R_r, rv_e_t_r, rv_s_t_r, r_r_t_r, e_D_vec = buffer.v1
     order = TS.order(tvar)
     @assert tord == order "Order of Taylor expansions ($tord) does not match \
         the order of the buffer ($order)"
@@ -560,63 +540,9 @@ function compute_delay(
         euclid3D!(e_D, e_D_vec, aux1, aux2, ord)
     end
     leg = downleg!(b, et_r_secs, r_r_t_r, e_D, xva, xvs, niter)
-    τ_D, et_b_secs = leg.τ, leg.t_b
-    rv_a_t_b, rv_s_t_b = leg.rv_a, leg.r_s
-    # Troposphere correction to time delay [seconds]; since it does not enter the
-    # light-time iteration, it is computed once with the last down-leg vector
-    Δτ_tropo_D = iszero(niter) ? zero(τ_D) : tropo_delay(R_r, leg.ρ_vec)
-
-    # Up-leg iteration
-    for ord in 0:order
-        # τ_U first estimate
-        # See equation (5) of https://doi.org/10.1086/116062
-        TS.identity!(τ_U, τ_D, ord)
-        # Transmit time, first estimate
-        # See equation (6) of https://doi.org/10.1086/116062
-        TS.subst!(et_t_secs, et_b_secs, τ_U, ord)
-        TS.subst!(dt_t, et_t_secs, et_r_secs_0, ord)
-        # Heliocentric position of asteroid at bounce time
-        for i in 1:3
-            TS.subst!(p_U_vec[i], rv_a_t_b[i], rv_s_t_b[i], ord)
-        end
-        euclid3D!(p_U, p_U_vec, aux1, aux2, ord)
-    end
-    for _ in 1:niter
-        # Geocentric position and velocity of transmitting antenna in
-        # inertial frame [km, km/sec]
-        for i in 1:3
-            taylorcompose!(R_t[i], RV_r[i], dt_t, auxh)
-            taylorcompose!(V_t[i], RV_r[i+3], dt_t, auxh)
-        end
-        # Earth's barycentric position and velocity, and Sun barycentric
-        # position [km, km/sec] at transmit time
-        evaleph!(rv_e_t_t, et_t_secs, xve, auxh)
-        evaleph!(rv_s_t_t, et_t_secs, xvs, auxh)
-        for ord in 0:order
-            for i in 1:3
-                # Barycentric position and velocity of the transmitter at transmit time
-                TS.add!(r_t_t_t[i], rv_e_t_t[i], R_t[i], ord)
-                TS.add!(v_t_t_t[i], rv_e_t_t[i+3], V_t[i], ord)
-                # Up-leg vector at transmit time
-                # See equation (7) of https://doi.org/10.1086/116062
-                TS.subst!(ρ_vec_t[i], rv_a_t_b[i], r_t_t_t[i], ord)
-                # Heliocentric position of Earth at transmit time
-                TS.subst!(e_U_vec[i], r_t_t_t[i], rv_s_t_t[i], ord)
-            end
-            euclid3D!(ρ_t, ρ_vec_t, aux1, aux2, ord)
-            euclid3D!(e_U, e_U_vec, aux1, aux2, ord)
-        end
-        # Shapiro correction to time delay [seconds]
-        Δτ_rel_U = shapiro_delay(e_U, p_U, ρ_t)
-        correctdelay!(b, τ_U, et_t_secs, et_b_secs, ρ_vec_t, ρ_t, v_t_t_t, Δτ_rel_U;
-                      uplink = true)
-        for ord in 0:order
-            TS.subst!(dt_t, et_t_secs, et_r_secs_0, ord)
-        end
-    end
-    # Troposphere correction to time delay [seconds]; since it does not enter the
-    # light-time iteration, it is computed once with the last up-leg vector
-    Δτ_tropo_U = iszero(niter) ? zero(τ_U) : tropo_delay(R_t, ρ_vec_t)
+    τ_D = leg.τ
+    Δτ_tropo_D = niter > 0 ? tropo_delay(R_r, leg.ρ_vec) : zero(τ_D)
+    τ_U, et_t_secs, Δτ_tropo_U = upleg!(buffer, leg, RV_r, et_r_secs_0, xve, xvs, niter)
 
     # TDB-UTC at transmit time
     tdb_utc_t = tdb_utc(et_t_secs)
