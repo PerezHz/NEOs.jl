@@ -172,17 +172,19 @@ function gaussmethod(od::OpticalODProblem{D, T, O}, params::Parameters{T}) where
     Ndof = dof(od)
     variables = collect(1:6)
     dq = [arcsec2rad(1) * TaylorN(i, order = gaussorder) for i in 1:6]
-    # Find the triplets with the smallest gaussmetric
-    safegauss = safegauss && length(tracklets) ≥ 3
+    # Find the triplets with the smallest gaussmetric (skip deprecated observations)
+    trks = filter(x -> !isdeprecated(x, optical), tracklets)
+    safegauss = safegauss && length(trks) ≥ 3
+    candidates = safegauss ? trks : filter(!isdeprecated, optical)
     τmin, τmax = params.gaussτmin, params.gaussτmax
-    triplets = gausstriplets(safegauss ? tracklets : optical, gaussntrip; τmin, τmax)
+    triplets = gausstriplets(candidates, gaussntrip; τmin, τmax)
     # Iterate triplets
     orbits = Vector{GaussOrbit{D, T, T, O}}(undef, 0)
     sizehint!(orbits, 3 * length(triplets))
     for triplet in triplets
         # Current triplet
-        trks = view(safegauss ? tracklets : optical, [triplet[1], triplet[2], triplet[3]])
-        observatories, dates, α, δ = observatory.(trks), date.(trks), ra.(trks), dec.(trks)
+        obs = view(candidates, [triplet[1], triplet[2], triplet[3]])
+        observatories, dates, α, δ = observatory.(obs), date.(obs), ra.(obs), dec.(obs)
         # Julian day of middle observation
         _jd0_ = dtutc2jdtdb(dates[2])
         # Gauss method solutions
@@ -359,7 +361,7 @@ function gaussiod(od::OpticalODProblem{D, T, O}, params::Parameters{T}) where {D
             return orbit
         end
         # Refine via Minimization over the MOV
-        j = closest_tracklet(epoch(porbits[i]), tracklets)
+        j = closest_tracklet(epoch(porbits[i]), tracklets, optical)
         nobs(tracklets[j]) < 2 && continue
         for scale in (:log, :linear)
             # Subset of optical to be included in the calculation

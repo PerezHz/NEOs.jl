@@ -94,9 +94,19 @@ end
 datediff(a::DateTime, b::DateTime) = (a - b).value
 datediff(a::OpticalTracklet, b::OpticalTracklet) = datediff(date(a), date(b))
 
+# Whether tracklet `x`, reduced from `optical`, is made of deprecated observations
+isdeprecated(x::OpticalTracklet, optical::AbstractOpticalVector) =
+    all(i -> isdeprecated(optical[i]), opticalindices(x))
+
 # Find the tracklet whose epoch is closest to t
 closest_tracklet(t::Real, y::AbstractTrackletVector) =
     findmin(@. abs(t - dtutc2days(date(y))))[2]
+
+# Same as above, but skip the deprecated tracklets
+function closest_tracklet(t::Real, y::AbstractTrackletVector, optical::AbstractOpticalVector)
+    idxs = findall(x -> !isdeprecated(x, optical), y)
+    return idxs[closest_tracklet(t, view(y, idxs))]
+end
 
 # Normalized mean square residual for polynomial fit
 function polynms(x::AbstractVector{T}, y::AbstractVector{T},
