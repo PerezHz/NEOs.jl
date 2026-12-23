@@ -1183,6 +1183,8 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         reordered = [2, 3, 1]
         @test isoutlier.(NEOs.init_optical_residuals(Float64, odbad, reordered)) == [false, true, true]
         @test all(isoutlier, NEOs.init_optical_residuals(Float64, odbad, reordered, [true, false, false]))
+        idxs = [3, 1]
+        @test_throws DimensionMismatch NEOs.init_optical_residuals(Float64, odbad, idxs, falses(4))
         @test_throws AssertionError ODProblem(newtonian!, optical1[1:2]; weights = c14,
             debias = ZeroDebiasing)
 

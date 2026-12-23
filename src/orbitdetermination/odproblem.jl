@@ -189,6 +189,13 @@ end
 
 # Outlier flags may follow the selected observations or the full data set.
 # If the lengths agree, the flags are already in the order of idxs.
+function _selectedoutliers(flags::AbstractVector{Bool}, idxs::AbstractVector{Int}, n::Int)
+    length(flags) == length(idxs) && return flags
+    length(flags) == n || throw(DimensionMismatch(
+        "Expected $(length(idxs)) or $n outlier flags, got $(length(flags))"))
+    return view(flags, idxs)
+end
+
 function init_optical_residuals(
         ::Type{U}, od::ODProblem,
         idxs::AbstractVector{Int} = opticalindices(od),
@@ -196,7 +203,7 @@ function init_optical_residuals(
     ) where {U <: Number}
     res = init_optical_residuals(U, od.weights, od.debias, idxs)
     isnothing(outlier_flags) && return res
-    flags = length(outlier_flags) == length(idxs) ? outlier_flags : view(outlier_flags, idxs)
+    flags = _selectedoutliers(outlier_flags, idxs, noptical(od))
     for i in eachindex(res)
         res[i] = setoutlier(res[i], flags[i] || isoutlier(res[i]))
     end
@@ -209,7 +216,7 @@ function init_radar_residuals(
         outliers = falses(length(idxs))
     ) where {U <: Number}
     radar = view(od.radar, idxs)
-    outlier_flags = length(outliers) == length(idxs) ? outliers : view(outliers, idxs)
+    outlier_flags = _selectedoutliers(outliers, idxs, nradar(od))
     return init_radar_residuals(U, radar, outlier_flags)
 end
 

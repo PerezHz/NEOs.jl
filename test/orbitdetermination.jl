@@ -1794,6 +1794,7 @@ end
             flags = falses(nradar(od1))
             flags[3] = true
             @test !any(isoutlier, NEOs.init_radar_residuals(Float64, od1, idxs))
+            @test_throws DimensionMismatch NEOs.init_radar_residuals(Float64, od1, idxs, falses(3))
             for outs in (flags, flags[idxs])
                 res = NEOs.init_radar_residuals(Float64, od1, idxs, outs)
                 @test isoutlier.(res) == [true, false]
