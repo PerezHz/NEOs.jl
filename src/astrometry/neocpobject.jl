@@ -80,19 +80,21 @@ end
 @eval begin
     function parse_neocp_objects(text::AbstractString)
         # Parse lines
-        lines = split(text, '\n', keepempty = false)
-        # Note: Some objects that were moved to the PCCP have a very long arc length,
-        # hence having a registry with more than 101 columns (see e.g. P22aZna)
-        filter!(x -> length(x) == 101, lines)
+        lines = split(replace(text, "\r\n" => "\n"), '\n', keepempty = false)
+        # Long arcs can exceed their allotted columns and shift H and notseen.
+        width = last(last(NEOCP_OBJECT_COLUMNS))
+        filter!(x -> length(x) >= width, lines)
         isempty(lines) && return NEOCPObject{Float64}[]
         # Main parse loop
         objects = Vector{NEOCPObject{Float64}}(undef, length(lines))
         for (i, line) in enumerate(lines)
+            extra = length(line) - width
             $([:(
                 $(name) = neocpparse(
                     $(QuoteNode(name)),
                     $(fieldtype(NEOCPObject{Float64}, name)),
-                    strip(view(line, $idxs))
+                    strip(view(line, $(name == :arc ? :($(first(idxs)):($(last(idxs)) + extra)) :
+                                      name in (:H, :notseen) ? :($idxs .+ extra) : idxs)))
                 )
             ) for (name, idxs) in zip(fieldnames(NEOCPObject{Float64}), NEOCP_OBJECT_COLUMNS)
             if name != :source]...)
