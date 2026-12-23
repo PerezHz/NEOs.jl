@@ -132,6 +132,24 @@ end
         tight = LightTimeTolerance(atol = 1e-12)
         @test NEOs.delayconverged(tight, 2, eps(τ)/2, τ)
         @test !NEOs.delayconverged(tight, 2, 2eps(τ), τ)
+
+        # A fast target with both radial and transverse motion needs a
+        # second correction of about 2 ns. Only the tighter tolerance
+        # should require a third correction.
+        receiver = [NEOs.au, 0.0, 0.0]
+        calls = Ref(0)
+        xva = t -> begin
+            calls[] += 1
+            [NEOs.au + 500t, NEOs.au + 500t, 0.0, 500.0, 500.0, 0.0]
+        end
+        xvs = t -> zeros(3)
+        ref = NEOs.downleg!(nothing, 0.0, receiver, NEOs.au, xva, xvs, 5)
+        for (criterion, count) in ((LightTimeTolerance(atol = 1e-8), 2), (c, 3))
+            calls[] = 0
+            leg = NEOs.downleg!(nothing, 0.0, receiver, NEOs.au, xva, xvs, criterion)
+            @test calls[] == count + 2 # Initial and final asteroid positions
+            @test leg.τ ≈ ref.τ atol = criterion.atol
+        end
     end
 
     @testset "Right ascension at 90 and 270 degrees" begin
