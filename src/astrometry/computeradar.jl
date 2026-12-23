@@ -652,16 +652,18 @@ function radar_astrometry(observatory::ObservatoryMPC, t_r_utc::DateTime, F_tx::
         offset = Millisecond(round(Int, (tc / 2) * 1_000))
         offset > Millisecond(0) || throw(ArgumentError(
             "Half the Doppler time interval must round to at least one millisecond"))
-        # Since the buffer owns the time-delay it returns, each result must be
-        # copied before the next call to compute_delay. Moreover, the buffer caches
-        # the observer's state vector and TDB-UTC around the reception time, so they
-        # are updated in place for the shifted times, and restored afterwards
-        updatecache!(buffer, observatory, t_r_utc + offset)
-        τe = deepcopy(compute_delay(observatory, t_r_utc + offset, buffer; kwargs...)[0])
-        updatecache!(buffer, observatory, t_r_utc - offset)
-        τs = deepcopy(compute_delay(observatory, t_r_utc - offset, buffer; kwargs...)[0])
-        updatecache!(buffer, observatory, t_r_utc)
-        τn = deepcopy(compute_delay(observatory, t_r_utc         , buffer; kwargs...)[0])
+        # Copy each delay before reusing the buffer and restore the observer
+        # and TDB-UTC at reception even if a shifted calculation fails.
+        local τe, τs
+        try
+            updatecache!(buffer, observatory, t_r_utc + offset)
+            τe = deepcopy(compute_delay(observatory, t_r_utc + offset, buffer; kwargs...)[0])
+            updatecache!(buffer, observatory, t_r_utc - offset)
+            τs = deepcopy(compute_delay(observatory, t_r_utc - offset, buffer; kwargs...)[0])
+        finally
+            updatecache!(buffer, observatory, t_r_utc)
+        end
+        τn = deepcopy(compute_delay(observatory, t_r_utc, buffer; kwargs...)[0])
         # Time delay [us] and Doppler shift [Hz]
         interval = 2 * offset.value / 1_000
         return τn, -F_tx * ((τe - τs) / interval)

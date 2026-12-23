@@ -680,6 +680,11 @@ end
             @test ν ≈ doppler atol = 0.005
             @test NEOs.observables(radar, rb; eph...) == (delay, doppler)
 
+            # An incompatible order makes the first shifted delay fail.
+            @test_throws AssertionError radar_astrometry(radar, rb; autodiff = false,
+                                                       tord = 8, eph...)
+            @test radar_astrometry(radar, rb; eph...) == (delay, doppler)
+
             # Both intervals sample the same dates, 500 ms on either side.
             one_second = radar_astrometry(radar, rb; autodiff = false, eph...)
             @test radar_astrometry(radar, rb; autodiff = false, tc = 1.001, eph...) == one_second
