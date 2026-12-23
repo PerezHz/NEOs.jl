@@ -5,6 +5,8 @@ using Dates
 using PlanetaryEphemeris
 using LinearAlgebra
 using StaticArraysCore
+using TaylorIntegration: TaylorSolution
+using TaylorSeries: TaylorSeries, Taylor1, TaylorN
 using Test
 
 using NEOs: OpticalMPC80, RadarJPL, AbstractOpticalVector, RadarResidual, KeplerianElements,
@@ -827,6 +829,11 @@ end
         # Absolute magnitude
         H, dH = absolutemagnitude(orbit, params)
         @test H - dH ≤ 24.3 ≤ H + dH
+        # The same astrometry without reported magnitudes.
+        faint = deepcopy(orbit)
+        lines = [x.source[1:65] * "     " * x.source[71:end] for x in orbit.optical]
+        faint.optical .= NEOs.parse_optical_mpc80(join(lines))
+        @test all(isnan, absolutemagnitude(faint, params))
         # MPC Uncertainty Parameter
         @test uncertaintyparameter(orbit, params) == 9
         # Diameter
@@ -1739,6 +1746,32 @@ end
         q00 = kmsec2auday(apophisposvel199(julian2etsecs(jd0)))
         orbit0 = LeastSquaresOrbit(od0, q00, jd0, params)
 
+        @testset "Projection with a fitted A1" begin
+            # Put the orbit outside the admissible region by increasing the range rate.
+            t = epoch(orbit0)
+            p = Parameters(params; jtlsproject = true, marsden_scalings = (0.0, 1E-9, 0.0))
+            vars = NEOs.fittedvariables(9, p)
+            NEOs.set_od_order(Float64, 2, length(vars))
+            δ = TaylorSeries.variables(Float64, 2)
+            q = [q00; 0.0] + δ
+            prop = TaylorSolution([t, t + 1], reshape([Taylor1([z]) for z in q], 1, :))
+            x = zeros(7)
+            x[4:6] .= 0.1 .* normalize(q00[1:3] - p.eph_ea(t)[1:3])
+            x[7] = 1E-9
+            res = NEOs.init_optical_residuals(TaylorN{Float64}, od0)
+            # Give the synthetic fit a nonsingular normal matrix.
+            method = NEOs.Newton(res, x; penalty = sum(abs2, δ))
+            fit = NEOs.LeastSquaresFit(true, copy(x), zeros(7, 7), typeof(method))
+            jet = LeastSquaresOrbit(nongravs!, vars, NEOs.MarsdenModel(orbit0, p, vars),
+                optical, od0.tracklets, nothing, orbit0.weights, prop, prop, res, nothing,
+                fit, zeros(7, 1), [0.0])
+            projected = NEOs.updateorbit(jet, (method,), p)
+            @test projected.fit.x[1:6] != x[1:6]
+            @test NEOs.nongravcoeffs(projected)[2] == x[7]
+            @test covariance(projected) ≈ I / NEOs.notoutobs(res)
+            NEOs.set_od_order(Float64, 2, 6)
+        end
+
         # Shift reference epoch
         _jd0_ = mean(dtutc2days, minmaxdates(orbit0)) + PE.J2000
         _orbit0_ = shiftepoch(orbit0, _jd0_, params)
@@ -1756,6 +1789,18 @@ end
         @test dof(od1) == 6
         @test NEOs.optical(od1) == optical && NEOs.radar(od1) == radar
 
+        @testset "Outlier flags for selected radar observations" begin
+            idxs = [3, 1]
+            flags = falses(nradar(od1))
+            flags[3] = true
+            @test !any(isoutlier, NEOs.init_radar_residuals(Float64, od1, idxs))
+            @test_throws DimensionMismatch NEOs.init_radar_residuals(Float64, od1, idxs, falses(3))
+            for outs in (flags, flags[idxs])
+                res = NEOs.init_radar_residuals(Float64, od1, idxs, outs)
+                @test isoutlier.(res) == [true, false]
+            end
+        end
+
         @testset "Adding radar observations" begin
             # Start with only part of the radar arc so JTLS adds the remaining observations.
             partial = ODProblem(newtonian!, optical, radar[1:3])
@@ -1768,7 +1813,9 @@ end
         @testset "Covariance for outlier rejection" begin
             for od in (od0, od1)
                 buffer = NEOs.JTLSBuffer(od, orbit0, params)
+                @test buffer.prbuffer.prop.dparams.jd0 == meanepoch(od) + PE.J2000
                 orbit = jtls(od, orbit0, params; buffer)
+                @test epoch(orbit) + PE.J2000 == buffer.prbuffer.prop.dparams.jd0
                 # The cache holds the last optical residual. Express its derivatives
                 # in the same coordinates as the fitted orbit's covariance.
                 cache = buffer.orcache

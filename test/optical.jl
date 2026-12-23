@@ -65,6 +65,32 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         @test cataloguecode(apophis) == 'o'
         @test observatorycode(apophis) == "691"
 
+        @testset "MPC80 record boundaries" begin
+            @test only(parse_optical_mpc80(chomp(apophis_s))).source == apophis_s
+            @test only(parse_optical_mpc80("\ufeff" * replace(apophis_s,
+                "C2004" => "C\u200b2004"))).source == apophis_s
+            satellite = "00433         S2011 10 23.34124006 53 03.495+46 43 06.69               X~7lwF275\r\n" *
+                        "00433         s2011 10 23.3412401 + 4353.0030 -  481.6100 + 1382.3400   ~7lwF275"
+            @test observatory(only(parse_optical_mpc80(satellite))).coords == [4353.003, -481.61, 1382.34]
+            record = "     K10LA8U* x2010 06 15.99332 23 20 51.28 +09 31 15.3                L~0JB7C51\n"
+            for flag in ('X', 'x')
+                observations = parse_optical_mpc80(replace(record, 'x' => flag) * chomp(apophis_s))
+                @test length(observations) == 2
+                @test isdeprecated(last(observations))
+                @test isoutlier(last(observations))
+                @test filter(!isdeprecated, observations) == [apophis]
+            end
+        end
+
+        @testset "Unnumbered comet designations" begin
+            record = "    PK09B010 8C2008 11 18.12154 00 53 32.67 +42 20 53.3          19.1 Nr65012703\n"
+            for prefix in ('P', 'C', 'D', 'X', 'A', 'I')
+                comet = only(parse_optical_mpc80(replace(record, "PK09B010" => "$(prefix)K09B010")))
+                @test designation(comet) == "$prefix/2009 B1"
+                @test startswith(string(comet), "$prefix/2009 B1 α:")
+            end
+        end
+
         # Custom show
         @test string(apophis) == "99942 α: 61.53367° δ: 16.91794° t: 2004-03-15T02:35:21.696 \
                                   obs: Steward Observatory, Kitt Peak-Spacewatch"
@@ -158,6 +184,26 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         @test isnan(corr(X85177))
         @test trackletid(X85177) == ""
 
+        # A four-digit arc length expands the record and shifts its last fields.
+        P12rry6_s = "P12rry6  10 2026 10 20.5   3.1805 -13.0885 20.6 Updated Oct. 23.66 UT           34 1751.96 18.4  0.599"
+        P12rry6 = only(parse_neocp_objects(P12rry6_s))
+        @test P12rry6.desig == "P12rry6"
+        @test P12rry6.nobs == 34
+        @test P12rry6.arc == 1751.96
+        @test P12rry6.H == 18.4
+        @test P12rry6.notseen == 0.599
+        @test P12rry6.source == P12rry6_s
+        @test length(parse_neocp_objects(X85177_s * P12rry6_s)) == 2
+
+        # Extra columns after the arc must not shift the absolute magnitude.
+        padded = only(parse_neocp_objects(X85177.source * "  \r\n"))
+        @test (padded.arc, padded.H, padded.notseen) == (0.03, 19.1, 20.282)
+        wide = only(parse_neocp_objects(replace(X85177_s, " 20.282" => "1000.123")))
+        @test (wide.arc, wide.H, wide.notseen) == (0.03, 19.1, 1000.123)
+        both = only(parse_neocp_objects(replace(P12rry6_s, "  0.599" => " 113.513")))
+        @test (both.arc, both.H, both.notseen) == (1751.96, 18.4, 113.513)
+        @test isempty(parse_neocp_objects(repeat("-", 105)))
+
         # Custom show
         @test string(X85177) == "X85177 α: 235.07700° δ: -6.97660° t: 2025-05-24T14:24:00"
 
@@ -176,6 +222,8 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         # Read/write NEOCPObject file
         filename = joinpath(TEST_DATA, "neocp.txt")
         objects2 = read_neocp_objects(filename)
+        P22bZYt = only(filter(x -> x.desig == "P22bZYt", objects2))
+        @test (P22bZYt.arc, P22bZYt.H, P22bZYt.notseen) == (38.99, 17.2, 113.513)
         @test isa(objects2, Vector{NEOCPObject{Float64}})
         @test issorted(objects2)
         @test allunique(objects2)
@@ -1131,6 +1179,12 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         od14 = ODProblem(newtonian!, optical1; weights = c14, debias = ZeroDebiasing)
         @test od14.weights === c14
         @test covariances(od14) == covariances(w14)
+        odbad = ODProblem(newtonian!, optical1[1:3]; weights = cbad, debias = ZeroDebiasing)
+        reordered = [2, 3, 1]
+        @test isoutlier.(NEOs.init_optical_residuals(Float64, odbad, reordered)) == [false, true, true]
+        @test all(isoutlier, NEOs.init_optical_residuals(Float64, odbad, reordered, [true, false, false]))
+        idxs = [3, 1]
+        @test_throws DimensionMismatch NEOs.init_optical_residuals(Float64, odbad, idxs, falses(4))
         @test_throws AssertionError ODProblem(newtonian!, optical1[1:2]; weights = c14,
             debias = ZeroDebiasing)
 

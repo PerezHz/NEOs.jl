@@ -4,16 +4,15 @@ end
 
 function is_mpc80_two_liner(line::AbstractString)
     line[15] == 'S' && return true
+    line[15] in ('X', 'x') && return false
     obscode = view(line, 78:80)
     return obscode == "247" || obscode == "270"
 end
 
 function MPC80FileReader(text::AbstractString)
-    # Parse optical observations
-    if Sys.iswindows()
-        # Windows uses \r\n as newline instead of \n
-        text = replace(text, "\r\n" => '\n')
-    end
+    # Keep the fixed columns and the start of a second line in place.
+    text = replace(text, "\r\n" => "\n", "\ufeff" => "", "\u200b" => "")
+    isempty(text) || endswith(text, "\n") || (text = string(text, '\n'))
     N = count(==('\n'), text)
     L = length(text)
     optical = Vector{SubString{String}}(undef, N)
@@ -99,12 +98,15 @@ trackletid(x::OpticalMPC80) = ""
 
 isdiscovery(x::OpticalMPC80) = x.discovery == '*'
 
-isdeprecated(x::OpticalMPC80) = x.note2 == 'X'
+isdeprecated(x::OpticalMPC80) = x.note2 in ('X', 'x')
 isoutlier(x::OpticalMPC80) = isdeprecated(x)
 
 function designation(x::OpticalMPC80)
     if isempty(x.number)
         des = 'I' ≤ x.desig[1] ≤ 'K' ? unpackdesig(x.desig) : x.desig
+    elseif length(x.number) == 1 && isletter(first(x.number))
+        # An unnumbered comet stores its orbit type in the number field.
+        des = string(x.number, '/', unpackdesig(x.desig))
     else
         des = unpacknum(x.number)
     end
@@ -113,12 +115,7 @@ end
 
 # Print method for OpticalMPC80
 function show(io::IO, o::OpticalMPC80)
-    # If there is no number, use temporary designation
-    if isempty(o.number)
-        id_str = 'I' ≤ o.desig[1] ≤ 'K' ? unpackdesig(o.desig) : o.desig
-    else
-        id_str = unpacknum(o.number)
-    end
+    id_str = designation(o)
 
     print(io, id_str, " α: ", @sprintf("%.5f", rad2deg(o.ra)), "° δ: ", @sprintf("%.5f",
         rad2deg(o.dec)), "° t: ", o.date, " obs: ", o.observatory.name)
@@ -164,8 +161,8 @@ end
                 )
             ) for (name, idxs) in zip(fieldnames(OpticalMPC80{Float64}), MPC80_OPTICAL_COLUMNS)
             if name ∉ (:source, :timeofday)]...)
-            # Two line observations (skip observations with a 'x' note, e.g. 2010 BO127)
-            if istwoliner(observatory) && note2 != 'x'
+            # Replaced discovery observations have no second line.
+            if istwoliner(observatory) && note2 ∉ ('X', 'x')
                 subline = view(line, 82:162)
                 I1, I2, I3 = isroving(observatory) ? (35:44, 46:55, 57:61) :
                     (35:45, 47:57, 59:69)

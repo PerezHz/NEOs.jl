@@ -80,21 +80,32 @@ end
 @eval begin
     function parse_neocp_objects(text::AbstractString)
         # Parse lines
-        lines = split(text, '\n', keepempty = false)
-        # Note: Some objects that were moved to the PCCP have a very long arc length,
-        # hence having a registry with more than 101 columns (see e.g. P22aZna)
-        filter!(x -> length(x) == 101, lines)
+        lines = split(replace(text, "\r\n" => "\n"), '\n', keepempty = false)
+        cols = copy(NEOCP_OBJECT_COLUMNS)
+        width = last(cols[end])
+        date_start = first(cols[3])
+        arc_cols, H_cols = cols[end-2], cols[end-1]
+        filter!(x -> length(x) >= width && isdigit(x[date_start]), lines)
         isempty(lines) && return NEOCPObject{Float64}[]
         # Main parse loop
         objects = Vector{NEOCPObject{Float64}}(undef, length(lines))
         for (i, line) in enumerate(lines)
+            # Only digits extending the arc shift H. The last field can also
+            # be wider than usual, or the record may have trailing spaces.
+            extra = 0
+            while extra < length(line) - width && isdigit(line[last(arc_cols) + extra + 1])
+                extra += 1
+            end
+            cols[end-2] = first(arc_cols):(last(arc_cols) + extra)
+            cols[end-1] = H_cols .+ extra
+            cols[end] = (last(H_cols) + extra + 1):lastindex(line)
             $([:(
                 $(name) = neocpparse(
                     $(QuoteNode(name)),
                     $(fieldtype(NEOCPObject{Float64}, name)),
-                    strip(view(line, $idxs))
+                    strip(view(line, cols[$j]))
                 )
-            ) for (name, idxs) in zip(fieldnames(NEOCPObject{Float64}), NEOCP_OBJECT_COLUMNS)
+            ) for (j, name) in enumerate(fieldnames(NEOCPObject{Float64}))
             if name != :source]...)
             # Source string
             source = string(line)
