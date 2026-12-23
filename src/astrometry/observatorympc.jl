@@ -13,6 +13,8 @@ An observatory recognized by the Minor Planet Center.
     observations (most do not).
 - `observations_type::String`: the observation format that the observatory provides;
     one of 'optical', 'occultation', 'satellite', 'radar' or 'roving'.
+- `velocity::SVector{3, T}`: geocentric ICRF velocity of a space-based observatory
+    [km/sec], or `NaN` when unavailable.
 
 !!! reference
     The list of observatories is available at:
@@ -56,6 +58,7 @@ For space-based observatories:
     name::String
     uses_two_line_observations::Bool
     observations_type::String
+    velocity::SVector{3, T}
 end
 
 # Order in ObservatoryMPC is given by code
@@ -71,6 +74,8 @@ isroving(o::ObservatoryMPC) = o.observations_type == "roving"
 
 isgeocentric(o::ObservatoryMPC) = o.code == "500" || o.code == "244"
 hascoord(o::ObservatoryMPC) = all(!isnan, o.coords)
+# For Earth-fixed observatories the velocity follows from the rotation of the Earth.
+hasvelocity(o::ObservatoryMPC) = o.frame ∉ ("ICRF", "ICRF_KM", "ICRF_AU") || all(isfinite, o.velocity)
 
 isunknown(o::ObservatoryMPC) = isempty(o.code)
 unknownobs(::Type{T} = Float64) where {T <: Real} = ObservatoryMPC{T}("", "",
@@ -88,16 +93,23 @@ function show(io::IO, o::ObservatoryMPC)
 end
 
 # Constructors
+ObservatoryMPC{T}(code, frame, coords, name, two_line, kind) where {T} =
+    ObservatoryMPC{T}(code, frame, coords, name, two_line, kind, SVector{3, T}(NaN, NaN, NaN))
+ObservatoryMPC(code, frame, coords::SVector{3, T}, name, two_line, kind) where {T} =
+    ObservatoryMPC{T}(code, frame, coords, name, two_line, kind)
+
 function ObservatoryMPC(obs::ObservatoryMPC{T};
     code::String = obs.code,
     frame::String = obs.frame,
     coords::SVector{3, T} = obs.coords,
     name::String = obs.name,
     uses_two_line_observations::Bool = obs.uses_two_line_observations,
-    observations_type::String = obs.observations_type
+    observations_type::String = obs.observations_type,
+    velocity::SVector{3, T} = frame == obs.frame && isequal(coords, obs.coords) ?
+        obs.velocity : SVector{3, T}(NaN, NaN, NaN)
     ) where {T <: Real}
     return ObservatoryMPC{T}(code, frame, coords, name,
-        uses_two_line_observations, observations_type)
+        uses_two_line_observations, observations_type, velocity)
 end
 
 function ObservatoryMPC(pair)

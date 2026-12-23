@@ -559,9 +559,16 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         posvelECI2 = obsposvelECI.(optical2)
         posvelECI3 = obsposvelECI.(optical3)
 
-        @test maximum(norm, posvelECI1 - posvelECI2) < 8e-11
-        @test maximum(norm, posvelECI1 - posvelECI3) < 0.17
-        @test maximum(norm, posvelECI2 - posvelECI3) < 0.17
+        # The satellite observations give positions only in all three formats.
+        for states in (posvelECI1, posvelECI2, posvelECI3)
+            @test all(s -> all(isnan, s[4:6]), states[issatellite.(light1)])
+        end
+        for (mask, idxs) in ((issatellite.(light1), 1:3), (isnight.(light1), 1:6))
+            a, b, c = (getindex.(s[mask], Ref(idxs)) for s in (posvelECI1, posvelECI2, posvelECI3))
+            @test maximum(norm, a - b) < 8e-11
+            @test maximum(norm, a - c) < 0.17
+            @test maximum(norm, b - c) < 0.17
+        end
 
         rECI1, rECI2, rECI3 = @. norm(getindex(posvelECI1, $Ref(1:3))),
             norm(getindex(posvelECI2, $Ref(1:3))), norm(getindex(posvelECI3, $Ref(1:3)))
@@ -643,7 +650,7 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
        _optical4_ = parse_optical_ades(ss)
 
        @test maximum(norm, @. obsposECEF(optical4) - obsposECEF(_optical4_)) < eps()
-       @test maximum(norm, @. obsposvelECI(optical4) - obsposvelECI(_optical4_)) < eps()
+       @test isequal(obsposvelECI.(optical4), obsposvelECI.(_optical4_))
     end
 
     using NEOs: OpticalTracklet, OpticalMPC80, OpticalRWO, OpticalADES,

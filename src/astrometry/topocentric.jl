@@ -211,7 +211,8 @@ end
     obsposvelECI(::AbstractOpticalAstrometry; kwargs...)
 
 Return the observer's geocentric cartesian state vector [km, km/sec] in
-Earth-Centered Inertial (ECI) reference frame.
+Earth-Centered Inertial (ECI) reference frame. For a space-based observation
+without a velocity, the last three components are `NaN`.
 
 # Keyword argument
 
@@ -229,8 +230,14 @@ the `SatelliteToolboxTransformations.EopIau1980` type and passing it to the
 obsposvelECI(x::AbstractAstrometryObservation; eop::EOPIAU = EOP_IAU2000A) =
     obsposvelECI(observatory(x), datetime2julian(x); eop)
 
-obsposvelECI(obs::ObservatoryMPC, jd_utc::Number; eop::EOPIAU = EOP_IAU2000A) =
+function obsposvelECI(obs::ObservatoryMPC, jd_utc::Number; eop::EOPIAU = EOP_IAU2000A)
+    if obs.frame in ("ICRF_KM", "ICRF_AU")
+        pos = obs.coords * one(jd_utc)
+        obs.frame == "ICRF_AU" && (pos *= au)
+        return vcat(pos, obs.velocity * one(jd_utc))
+    end
     obsposvelECI(Val(Symbol(obs.frame)), obs.coords, jd_utc; eop)
+end
 
 function obsposvelECI(::Val{:MPC}, coords::SVector{3}, jd_utc::Number;
                       eop::EOPIAU = EOP_IAU2000A)
@@ -248,28 +255,6 @@ function obsposvelECI(::Val{:MPC}, coords::SVector{3}, jd_utc::Number;
     posvelECI = sv_ecef_to_eci(posvelECEF, Val(:ITRF), Val(:GCRF), jd_utc, eop)
 
     return vcat(posvelECI.r, posvelECI.v)
-end
-
-function obsposvelECI(::Val{:ICRF_KM}, coords::SVector{3}, jd_utc::Number;
-                      eop::EOPIAU = EOP_IAU2000A)
-    # One with correct type (and order)
-    zeroU, oneU = zero(jd_utc), one(jd_utc)
-    # Cartesian coordinates of the observer's state vector in GCRF (ECI) frame [km]
-    posECI = coords * oneU
-    velECI = SVector{3, typeof(jd_utc)}(zeroU, zeroU, zeroU)
-
-    return vcat(posECI, velECI)
-end
-
-function obsposvelECI(::Val{:ICRF_AU}, coords::SVector{3}, jd_utc::Number;
-                      eop::EOPIAU = EOP_IAU2000A)
-    # One with correct type (and order)
-    zeroU, oneU = zero(jd_utc), one(jd_utc)
-    # Cartesian coordinates of the observer's state vector in GCRF (ECI) frame [km]
-    posECI = coords * oneU * au
-    velECI = SVector{3, typeof(jd_utc)}(zeroU, zeroU, zeroU)
-
-    return vcat(posECI, velECI)
 end
 
 function obsposvelECI(::Val{:WGS84}, coords::SVector{3}, jd_utc::Number;

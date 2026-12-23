@@ -103,6 +103,7 @@ end
 
 Return the admissible region associated to an optical tracklet. For a list of
 parameters, see the `Minimization over the MOV` section of [`Parameters`](@ref).
+Return the empty region if the observer's velocity is unavailable.
 """
 AdmissibleRegion(x::OpticalTracklet, params::Parameters) = AdmissibleRegion(
     date(x), ra(x), dec(x), vra(x), vdec(x), mag(x), observatory(x), params)
@@ -110,6 +111,7 @@ AdmissibleRegion(x::OpticalTracklet, params::Parameters) = AdmissibleRegion(
 function AdmissibleRegion(date::DateTime, α::T, δ::T, v_α::T, v_δ::T,
                           h::T, observatory::ObservatoryMPC{T},
                           params::Parameters{T}) where {T <: Real}
+    hasvelocity(observatory) || return zero(AdmissibleRegion{T})
     # Unpack parameters
     @unpack eph_su, eph_ea, H_max, slope, a_max = params
     # Topocentric unit vector and partials

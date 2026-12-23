@@ -23,7 +23,8 @@ include("preliminary/bernsteinkhushalani.jl")
 include("jtls.jl")
 
 # Default naive initial conditions for iod
-function iodinitcond(A::AdmissibleRegion)
+function iodinitcond(A::AdmissibleRegion{T}) where {T}
+    iszero(A) && return Tuple{T, T, Symbol}[]
     v_ρ = sum(A.v_ρ_domain) / 2
     return [
         (A.ρ_domain[1], v_ρ, :log),

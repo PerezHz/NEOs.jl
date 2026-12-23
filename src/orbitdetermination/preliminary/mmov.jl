@@ -1,9 +1,13 @@
+zerommovorbit(od::ODProblem{D, T}) where {D, T} =
+    zero(MMOVOrbit{D, T, T, Vector{opticaltype(od)}})
+
 """
     mmov(od, A, ρ, v_ρ, params; kwargs...)
 
 Given an orbit determination problem `od`, find a preliminary orbit via
 the Minimization over the MOV method, starting from point `[ρ, v_ρ]` on
-the admissible region `A`. For a list of parameters, see the `Minimization
+the admissible region `A`. Return a zero `MMOVOrbit` if the region is empty.
+For a list of parameters, see the `Minimization
 over the MOV` section of [`Parameters`](@ref).
 
 # Keyword arguments
@@ -25,6 +29,7 @@ function mmov(
         params::Parameters{T}; i::Int = 1, scale::Symbol = :log, η::T = 25.0,
         μ::T = 0.75, ν::T = 0.9, ϵ::T = 1e-8
     ) where {D, T <: Real, O <: AbstractOpticalVector{T}}
+    iszero(A) && return zerommovorbit(od)
     # Unpack
     Qtol, Mtol = params.lsQtol, params.lsMtol
     @unpack eph_su, mmoviter, mmovorder, mmovmode, mmovQtol, lspenalty, mmovproject,
@@ -161,6 +166,7 @@ function mmov(od::ODProblem, orbit::AbstractOrbit, i::Int, params::Parameters;
               scale::Symbol = :log)
     # Admissible region
     A = AdmissibleRegion(od.tracklets[i], params)
+    iszero(A) && return zerommovorbit(od)
     # Epoch [days since J2000]
     At0 = dtutc2days(A.date)
     # Barycentric cartesian initial condition
@@ -219,6 +225,7 @@ function tsaiod(od::OpticalODProblem{D, T, O}, params::Parameters{T};
         nobs(tracklets[i]) < 2 && continue
         # Admissible region
         A = AdmissibleRegion(tracklets[i], params)
+        iszero(A) && continue
         # List of naive initial conditions
         I0 = initcond(A)
         # Iterate naive initial conditions
