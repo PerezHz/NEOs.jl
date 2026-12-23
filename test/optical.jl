@@ -65,6 +65,23 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         @test cataloguecode(apophis) == 'o'
         @test observatorycode(apophis) == "691"
 
+        @testset "MPC80 record boundaries" begin
+            @test only(parse_optical_mpc80(chomp(apophis_s))).source == apophis_s
+            @test only(parse_optical_mpc80("\ufeff" * replace(apophis_s,
+                "C2004" => "C\u200b2004"))).source == apophis_s
+            satellite = "00433         S2011 10 23.34124006 53 03.495+46 43 06.69               X~7lwF275\r\n" *
+                        "00433         s2011 10 23.3412401 + 4353.0030 -  481.6100 + 1382.3400   ~7lwF275"
+            @test observatory(only(parse_optical_mpc80(satellite))).coords == [4353.003, -481.61, 1382.34]
+            record = "     K10LA8U* x2010 06 15.99332 23 20 51.28 +09 31 15.3                L~0JB7C51\n"
+            for flag in ('X', 'x')
+                observations = parse_optical_mpc80(replace(record, 'x' => flag) * chomp(apophis_s))
+                @test length(observations) == 2
+                @test isdeprecated(last(observations))
+                @test isoutlier(last(observations))
+                @test filter(!isdeprecated, observations) == [apophis]
+            end
+        end
+
         # Custom show
         @test string(apophis) == "99942 α: 61.53367° δ: 16.91794° t: 2004-03-15T02:35:21.696 \
                                   obs: Steward Observatory, Kitt Peak-Spacewatch"
