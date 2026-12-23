@@ -7,6 +7,7 @@ include("observatorympc.jl")
 include("magnitudeband.jl")
 include("topocentric.jl")
 include("sources.jl")
+include("lighttime.jl")
 
 # Optical astrometry
 include("opticalmpc80.jl")
