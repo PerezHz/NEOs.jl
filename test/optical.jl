@@ -195,6 +195,15 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         @test P12rry6.source == P12rry6_s
         @test length(parse_neocp_objects(X85177_s * P12rry6_s)) == 2
 
+        # Extra columns after the arc must not shift the absolute magnitude.
+        padded = only(parse_neocp_objects(X85177.source * "  \r\n"))
+        @test (padded.arc, padded.H, padded.notseen) == (0.03, 19.1, 20.282)
+        wide = only(parse_neocp_objects(replace(X85177_s, " 20.282" => "1000.123")))
+        @test (wide.arc, wide.H, wide.notseen) == (0.03, 19.1, 1000.123)
+        both = only(parse_neocp_objects(replace(P12rry6_s, "  0.599" => " 113.513")))
+        @test (both.arc, both.H, both.notseen) == (1751.96, 18.4, 113.513)
+        @test isempty(parse_neocp_objects(repeat("-", 105)))
+
         # Custom show
         @test string(X85177) == "X85177 α: 235.07700° δ: -6.97660° t: 2025-05-24T14:24:00"
 
@@ -213,6 +222,8 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         # Read/write NEOCPObject file
         filename = joinpath(TEST_DATA, "neocp.txt")
         objects2 = read_neocp_objects(filename)
+        P22bZYt = only(filter(x -> x.desig == "P22bZYt", objects2))
+        @test (P22bZYt.arc, P22bZYt.H, P22bZYt.notseen) == (38.99, 17.2, 113.513)
         @test isa(objects2, Vector{NEOCPObject{Float64}})
         @test issorted(objects2)
         @test allunique(objects2)

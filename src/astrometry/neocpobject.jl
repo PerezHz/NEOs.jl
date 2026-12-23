@@ -81,22 +81,31 @@ end
     function parse_neocp_objects(text::AbstractString)
         # Parse lines
         lines = split(replace(text, "\r\n" => "\n"), '\n', keepempty = false)
-        # Long arcs can exceed their allotted columns and shift H and notseen.
-        width = last(last(NEOCP_OBJECT_COLUMNS))
-        filter!(x -> length(x) >= width, lines)
+        cols = copy(NEOCP_OBJECT_COLUMNS)
+        width = last(cols[end])
+        date_start = first(cols[3])
+        arc_cols, H_cols = cols[end-2], cols[end-1]
+        filter!(x -> length(x) >= width && isdigit(x[date_start]), lines)
         isempty(lines) && return NEOCPObject{Float64}[]
         # Main parse loop
         objects = Vector{NEOCPObject{Float64}}(undef, length(lines))
         for (i, line) in enumerate(lines)
-            extra = length(line) - width
+            # Only digits extending the arc shift H. The last field can also
+            # be wider than usual, or the record may have trailing spaces.
+            extra = 0
+            while extra < length(line) - width && isdigit(line[last(arc_cols) + extra + 1])
+                extra += 1
+            end
+            cols[end-2] = first(arc_cols):(last(arc_cols) + extra)
+            cols[end-1] = H_cols .+ extra
+            cols[end] = (last(H_cols) + extra + 1):lastindex(line)
             $([:(
                 $(name) = neocpparse(
                     $(QuoteNode(name)),
                     $(fieldtype(NEOCPObject{Float64}, name)),
-                    strip(view(line, $(name == :arc ? :($(first(idxs)):($(last(idxs)) + extra)) :
-                                      name in (:H, :notseen) ? :($idxs .+ extra) : idxs)))
+                    strip(view(line, cols[$j]))
                 )
-            ) for (name, idxs) in zip(fieldnames(NEOCPObject{Float64}), NEOCP_OBJECT_COLUMNS)
+            ) for (j, name) in enumerate(fieldnames(NEOCPObject{Float64}))
             if name != :source]...)
             # Source string
             source = string(line)
