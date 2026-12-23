@@ -268,12 +268,13 @@ function updateorbit(orbit::AbstractOrbit{D, T, TaylorN{T}}, lsmethods::Tuple,
     !jtlsproject && return evalfit(orbit)
     # Reference epoch
     t0 = epoch(orbit)
-    # Lest squares fit
+    # Least squares fit
     @unpack fit = orbit
     # Barycentric initial condition
     q0 = orbit()
-    # Geocentric attributable elements
-    attr = cartesian2attributable(q0(fit.x) - params.eph_ea(t0))
+    # Only the Cartesian coordinates enter the admissible region.
+    q0cart = view(q0, 1:6)
+    attr = cartesian2attributable(q0cart(fit.x) - params.eph_ea(t0))
     ρ, v_ρ = attr[5], attr[6]
     h = H_max + 5 * log10(R_EA)
     # Admissible region
@@ -289,12 +290,13 @@ function updateorbit(orbit::AbstractOrbit{D, T, TaylorN{T}}, lsmethods::Tuple,
         q1 = attributable2cartesian(SVector{6, T}(attr[1], attr[2], attr[3],
                 attr[4], ρ, v_ρ)) + params.eph_ea(t0)
         # New deltas and covariance matrix
-        @. fit.x = (q1 - cte(q0)) / scalingfactor(q0)
+        @. fit.x[1:6] = (q1 - cte(q0cart)) / scalingfactor(q0cart)
         for method in lsmethods
             if typeof(method) == fit.routine
                 # The new normal matrix is in the jet transport variables.
                 C = normalmatrix(method, fit.x)
-                fit.Γ .= project(q0[variables(orbit)], fit.x, inv(C))
+                # The orbit already stores just the fitted variables, in fit order.
+                fit.Γ .= project(q0, fit.x, inv(C))
             end
         end
     end
