@@ -13,6 +13,7 @@ get_rwo_optical_columns(x::Symbol) = x == :NEOCC ?
 function is_rwo_two_liner(line::AbstractString, source::Symbol)
     shift = get_rwo_optical_shift(source)
     line[12+shift] == 'S' && return true
+    line[14+shift] in ('X', 'x') && return false
     obscode = view(line, 181+shift:183+shift)
     return obscode == "247" || obscode == "270"
 end
@@ -177,7 +178,7 @@ corr(::OpticalRWO{T}) where {T <: Real} = zero(T)
 
 trackletid(x::OpticalRWO) = ""
 
-isdeprecated(x::OpticalRWO) = x.T == 'X'
+isdeprecated(x::OpticalRWO) = x.T in ('X', 'x')
 isoutlier(x::OpticalRWO) = iszero(x.sel_A)
 
 designation(x::OpticalRWO) = x.design
@@ -251,8 +252,8 @@ end
             ) for (c, name) in enumerate(
                 [n for n in fieldnames(OpticalRWO{Float64}) if n ∉ (:source, :header, :timeofday)]
             )]...)
-            # Two line observations (skip observations with a 'x' note, e.g. 2010 BO127)
-            if istwoliner(observatory) && T != 'x'
+            # Deprecated observations have no second line (e.g. 2010 BO127)
+            if istwoliner(observatory) && T ∉ ('X', 'x')
                 subline = view(line, 199+shift:length(line))
                 if isoccultation(observatory) || issatellite(observatory)
                     frame = subline[35+shift] == '1' ? "ICRF_KM" : "ICRF_AU"

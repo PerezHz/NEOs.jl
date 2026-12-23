@@ -310,6 +310,41 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         # OpticalRWO equality
         @test apophis == apophis
 
+        @testset "Deprecated observations" begin
+            using NEOs: RWOFileReader, is_rwo_two_liner, hascoord
+
+            # 2010 BO127: a deprecated C51 observation followed by a valid one
+            bo127_s = """
+            version =   3
+            errmod  = 'vfcc17'
+            RMSast  =   7.35109E-01
+            END_OF_HEADER
+            ! Object      Obser ============= Date ============= ================== Right Ascension =================  ================= Declination ===================== ==== Magnitude ==== Ast Obs  Residual SEL
+            ! Design      K T N YYYY MM DD.dddddddddd   Accuracy HH MM SS.sss  Accuracy      RMS  F     Bias    Resid sDD MM SS.ss  Accuracy      RMS  F     Bias    Resid Val  B   RMS  Resid Cat Cod       Chi A M
+             2010BO127    O x   2010 01 31.50418       1.000E-05 14 40 58.510  1.454E-01  999.000 F    0.074    0.967 -14 16 36.30  1.000E-01  999.000 F    0.057   -0.692                       L C51      0.00 0 0
+             2010BO127    S S   2010 01 31.967304      1.000E-06 14 42 34.039  1.452E-02    1.000 F    0.074    0.441 -14 29 19.39  1.000E-02    1.000 F    0.057    1.186                       L C51      1.29 1 0
+             2010BO127    S s   2010 01 31.96730 1      -5403.519800000000      -4016.147900000000      -1571.191200000000 C51
+            """
+            for flag in ('X', 'x')
+                text = replace(bo127_s, "O x" => "O $flag")
+                obs = parse_optical_rwo(text)
+                @test length(obs) == 2
+                @test isdeprecated.(obs) == [true, false]
+                @test hascoord.(observatory.(obs)) == [false, true]
+                for W in (UniformWeights, SourceWeights, Veres17)
+                    @test outliers(W(obs)) == [true, false]
+                end
+                # Same for roving observers
+                reader = RWOFileReader(replace(text, "L C51" => "L 247"))
+                @test length(reader.optical) == 2
+                @test !is_rwo_two_liner(reader.optical[1], reader.source)
+            end
+            # A valid observation from a roving observer has two lines
+            line = last(split(replace(bo127_s, "O x" => "O V", "L C51" => "L 247"),
+                              NEOs.NEOCC_OPTICAL_HEADER))
+            @test is_rwo_two_liner(line, :NEOCC)
+        end
+
         # The NEODyS sample includes a repeated observation and is not sorted.
         optical1 = read_optical_rwo(joinpath(TEST_DATA, "433.rwo"))
         filter!(isvalidEros, optical1)
