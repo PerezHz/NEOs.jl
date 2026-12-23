@@ -39,6 +39,10 @@ const TEST_DATA = joinpath(pkgdir(NEOs), "test", "data")
         @test all(unpackdesig.(packedids) .== unpackedids)
         @test all(packdesig.(unpackedids) .== packedids)
 
+        @test unpackdesig("K09B010") == "2009 B1"
+        @test unpackdesig("K88AA30") == "2088 A103"
+        @test unpackdesig("J94P01b") == "1994 P1-B"
+
         # (un)packnum
         # This tests are based on the examples in:
         # https://docs.minorplanetcenter.net/mpc-ops-docs/designations/packed-designations/
