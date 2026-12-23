@@ -187,20 +187,30 @@ function update!(x::AbstractODProblem{D, T},
     return nothing
 end
 
+# Outlier flags may follow the selected observations or the full data set.
+# If the lengths agree, the flags are already in the order of idxs.
 function init_optical_residuals(
         ::Type{U}, od::ODProblem,
         idxs::AbstractVector{Int} = opticalindices(od),
+        outlier_flags::Union{Nothing, AbstractVector{Bool}} = nothing,
     ) where {U <: Number}
-    return init_optical_residuals(U, od.weights, od.debias, idxs)
+    res = init_optical_residuals(U, od.weights, od.debias, idxs)
+    isnothing(outlier_flags) && return res
+    flags = length(outlier_flags) == length(idxs) ? outlier_flags : view(outlier_flags, idxs)
+    for i in eachindex(res)
+        res[i] = setoutlier(res[i], flags[i] || isoutlier(res[i]))
+    end
+    return res
 end
 
 function init_radar_residuals(
         ::Type{U}, od::MixedODProblem,
         idxs::AbstractVector{Int} = radarindices(od),
-        outliers = falses(nradar(od))
+        outliers = falses(length(idxs))
     ) where {U <: Number}
     radar = view(od.radar, idxs)
-    return init_radar_residuals(U, radar, outliers)
+    outlier_flags = length(outliers) == length(idxs) ? outliers : view(outliers, idxs)
+    return init_radar_residuals(U, radar, outlier_flags)
 end
 
 function set_od_order(::Type{T}, varorder::Int, numvars::Int = 6) where {T <: Real}

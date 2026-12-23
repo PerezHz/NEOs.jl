@@ -1168,6 +1168,10 @@ NEOs.isoutlier(x::TestOptical) = x.outlier
         od14 = ODProblem(newtonian!, optical1; weights = c14, debias = ZeroDebiasing)
         @test od14.weights === c14
         @test covariances(od14) == covariances(w14)
+        odbad = ODProblem(newtonian!, optical1[1:3]; weights = cbad, debias = ZeroDebiasing)
+        reordered = [2, 3, 1]
+        @test isoutlier.(NEOs.init_optical_residuals(Float64, odbad, reordered)) == [false, true, true]
+        @test all(isoutlier, NEOs.init_optical_residuals(Float64, odbad, reordered, [true, false, false]))
         @test_throws AssertionError ODProblem(newtonian!, optical1[1:2]; weights = c14,
             debias = ZeroDebiasing)
 

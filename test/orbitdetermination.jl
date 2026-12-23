@@ -1761,6 +1761,17 @@ end
         @test dof(od1) == 6
         @test NEOs.optical(od1) == optical && NEOs.radar(od1) == radar
 
+        @testset "Outlier flags for selected radar observations" begin
+            idxs = [3, 1]
+            flags = falses(nradar(od1))
+            flags[3] = true
+            @test !any(isoutlier, NEOs.init_radar_residuals(Float64, od1, idxs))
+            for outs in (flags, flags[idxs])
+                res = NEOs.init_radar_residuals(Float64, od1, idxs, outs)
+                @test isoutlier.(res) == [true, false]
+            end
+        end
+
         @testset "Adding radar observations" begin
             # Start with only part of the radar arc so JTLS adds the remaining observations.
             partial = ODProblem(newtonian!, optical, radar[1:3])
