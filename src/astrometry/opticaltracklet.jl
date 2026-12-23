@@ -201,7 +201,20 @@ function OpticalTracklet(x::NamedTuple)
     v_α = evalpoly(t_mean, diffcoeffs(ra_coef))
     v_δ = evalpoly(t_mean, diffcoeffs(dec_coef))
 
-    return OpticalTracklet(observatory[i], timeofday[i], d_mean, α, δ, v_α, v_δ,
+    obs = observatory[i]
+    if issatellite(obs) && !hasvelocity(obs)
+        # Use the mean velocity only over a short interval. Even within a
+        # single tracklet a satellite may travel a large part of its orbit.
+        j, k = argmin(date), argmax(date)
+        Δt = datediff(date[k], date[j]) / 1000
+        if 0 < Δt ≤ 30 && all(o -> o.code == obs.code && hascoord(o), observatory)
+            r1 = obsposvelECI(observatory[j], jds[j])[SVector(1, 2, 3)]
+            r2 = obsposvelECI(observatory[k], jds[k])[SVector(1, 2, 3)]
+            velocity = (r2 - r1) / Δt
+            obs = ObservatoryMPC(obs; velocity)
+        end
+    end
+    return OpticalTracklet(obs, timeofday[i], d_mean, α, δ, v_α, v_δ,
                            h, nobs, collect(indices))
 end
 
@@ -237,6 +250,8 @@ For a satellite, start a new tracklet when the time between consecutive
 observations exceeds `satellite_gap`, even if the sequence crosses UTC midnight.
 Reported ADES tracklet identifiers take precedence. Apply the gap separately
 to observations without an identifier.
+If the satellite velocity at the selected observation is unavailable, estimate
+it from the first and last positions only for tracklets spanning at most 30 seconds.
 The reduction is performed via polynomial regression.
 """
 reduce_tracklets

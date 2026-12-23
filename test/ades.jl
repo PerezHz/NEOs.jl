@@ -2,6 +2,52 @@ using NEOs
 using Test
 using NEOs: OpticalADES, parse_optical_ades
 
+@testset "Space-based observer velocities" begin
+    header = "# version=2022\ntrkSub|mode|stn|sys|ctr|pos1|pos2|pos3|vel1|vel2|vel3|obsTime|ra|dec\n"
+    row = "TEST|CCD|C51|ICRF_KM|399|7000|0|0|0.1|7.5|-0.2|2024-01-01T06:10:00Z|12|-5"
+    x = only(parse_optical_ades(header * row))
+    state = [7000, 0, 0, 0.1, 7.5, -0.2]
+    @test obsposvelECI(x) == state
+    xml = """
+    <ades version="2022"><optical>
+      <trkSub>TEST</trkSub><mode>CCD</mode><stn>C51</stn><sys>ICRF_AU</sys><ctr>399</ctr>
+      <pos1>$(7000 / NEOs.au)</pos1><pos2>0</pos2><pos3>0</pos3>
+      <vel1>$(0.1 * NEOs.daysec / NEOs.au)</vel1><vel2>$(7.5 * NEOs.daysec / NEOs.au)</vel2>
+      <vel3>$(-0.2 * NEOs.daysec / NEOs.au)</vel3>
+      <obsTime>2024-01-01T06:10:00Z</obsTime><ra>12</ra><dec>-5</dec>
+    </optical></ades>
+    """
+    @test obsposvelECI(only(parse_optical_ades(xml))) ≈ state
+    trk = only(reduce_tracklets([x]))
+    @test obsposvelECI(trk) == state
+    params = Parameters()
+    A = AdmissibleRegion(trk, params)
+    t = NEOs.dtutc2days(trk.date)
+    @test A.observer ≈ params.eph_ea(t) + NEOs.kmsec2auday(state) - params.eph_su(t)
+
+    # An explicit zero is a measurement. An incomplete velocity is not.
+    for v in ("||", "0.1||-0.2", "0|0|0")
+        y = only(parse_optical_ades(header * replace(row, "0.1|7.5|-0.2" => v)))
+        @test obsposvelECI(y)[1:3] == state[1:3]
+        if v == "0|0|0"
+            @test iszero(obsposvelECI(y)[4:6])
+        else
+            @test all(isnan, obsposvelECI(y)[4:6])
+            @test iszero(AdmissibleRegion(only(reduce_tracklets([y])), params))
+        end
+    end
+
+    # A close pair may supply a mean velocity, but a longer gap must not.
+    firstrow = replace(row, "0.1|7.5|-0.2" => "||")
+    lastrow = replace(firstrow, "7000|0|0" => "7000|75|0", "10:00" => "10:10", "12|-5" => "12.001|-5")
+    pair = parse_optical_ades(header * firstrow * "\n" * lastrow)
+    @test obsposvelECI(only(reduce_tracklets(pair)))[4:6] == [0, 7.5, 0]
+    @test all(o -> all(isnan, obsposvelECI(o)[4:6]), pair)
+    @test obsposvelECI(only(reduce_tracklets([x, last(pair)]))) == state
+    wide = parse_optical_ades(header * firstrow * "\n" * replace(lastrow, "10:10" => "20:00"))
+    @test all(isnan, obsposvelECI(only(reduce_tracklets(wide)))[4:6])
+end
+
 @testset "ADES XML and PSV" begin
     # The first observation has no reported uncertainties. The second block
     # changes the column order and includes a satellite position.

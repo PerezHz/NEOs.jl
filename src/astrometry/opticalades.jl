@@ -242,7 +242,14 @@ end
     if istwoliner(stn)
         frame = isempty(sys) ? stn.frame : sys
         coords = SVector{3, Float64}(pos1, pos2, pos3)
-        stn = ObservatoryMPC(stn; frame, coords)
+        velocity = SVector{3, Float64}(vel1, vel2, vel3)
+        # ADES reports velocities in km/sec or au/day, depending on sys.
+        if frame in ("ICRF_KM", "ICRF_AU") && ctr in (0, 399) && all(isfinite, velocity)
+            frame == "ICRF_AU" && (velocity *= au / daysec)
+            stn = ObservatoryMPC(stn; frame, coords, velocity)
+        else
+            stn = ObservatoryMPC(stn; frame, coords)
+        end
     end
     # Occultation observations
     if mode == "OCC"

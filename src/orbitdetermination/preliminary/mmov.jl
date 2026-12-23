@@ -157,10 +157,11 @@ see the `Minimization over the MOV` section of [`Parameters`](@ref).
 
 - `scale::Symbol`: horizontal scale, either `:log` (default) or `:linear`.
 """
-function mmov(od::ODProblem, orbit::AbstractOrbit, i::Int, params::Parameters;
-              scale::Symbol = :log)
+function mmov(od::ODProblem{D, T}, orbit::AbstractOrbit, i::Int, params::Parameters;
+              scale::Symbol = :log) where {D, T}
     # Admissible region
     A = AdmissibleRegion(od.tracklets[i], params)
+    iszero(A) && return zero(MMOVOrbit{D, T, T, Vector{eltype(od.optical)}})
     # Epoch [days since J2000]
     At0 = dtutc2days(A.date)
     # Barycentric cartesian initial condition
@@ -219,6 +220,7 @@ function tsaiod(od::OpticalODProblem{D, T, O}, params::Parameters{T};
         nobs(tracklets[i]) < 2 && continue
         # Admissible region
         A = AdmissibleRegion(tracklets[i], params)
+        iszero(A) && continue
         # List of naive initial conditions
         I0 = initcond(A)
         # Iterate naive initial conditions

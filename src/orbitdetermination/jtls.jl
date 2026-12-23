@@ -126,7 +126,10 @@ function isjtlsfit(od::OpticalODProblem, q::Vector{<:Number},
     eph(t) = bwdfwdeph(t, bwd, fwd, false, false)
     if checkregions
         for trk in tracklets
+            # Positions alone suffice for the residuals, but not for the range rate.
+            hasvelocity(observatory(trk)) || continue
             A = AdmissibleRegion(trk, params)
+            iszero(A) && return false
             At0 = dtutc2days(A.date)
             q0 = eph(At0)
             ρ, v_ρ = bary2topo(A, q0)
