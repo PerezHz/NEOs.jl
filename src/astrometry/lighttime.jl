@@ -143,10 +143,11 @@ function downleg_geometry!(b::LightTimeBuffer{<:AbstractSeries}, rv_a, r_r, r_s)
 end
 
 # The range vector points from the station to the asteroid on both legs.
-# Its projection onto the transmitter velocity enters with the opposite sign.
+# Increasing the delay moves the asteroid back in time on the down-leg
+# (dρ/dτ = -rate), but moves the station back on the up-leg (dρ/dτ = rate).
 function correctdelay!(b, τ, t, t0, ρ_vec, ρ, v, delay; uplink = false)
     rate = dot3D(ρ_vec, v) / ρ
-    den = uplink ? 1 + rate / clightkms : 1 - rate / clightkms
+    den = uplink ? 1 - rate / clightkms : 1 + rate / clightkms
     τ -= (τ - ρ / clightkms - delay) / den
     return τ, t0 - τ
 end
@@ -160,9 +161,9 @@ function correctdelay!(b::LightTimeBuffer{<:AbstractSeries}, τ, t, t0, ρ_vec, 
         TS.mul!(τ_ρ, c_kms_m1, ρ, ord)
         TS.mul!(τ_v, c_kms_m1, rate, ord)
         if uplink
-            TS.add!(den, 1, τ_v, ord)
-        else
             TS.subst!(den, 1, τ_v, ord)
+        else
+            TS.add!(den, 1, τ_v, ord)
         end
         TS.subst!(numerator, τ, τ_ρ, ord)
         TS.subst!(numerator, numerator, delay, ord)

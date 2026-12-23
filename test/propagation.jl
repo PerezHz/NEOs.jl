@@ -109,6 +109,23 @@ end
 
 @testset "Propagation" begin
 
+    @testset "One light-time correction at constant radial velocity" begin
+        # Without gravitational delay the equation is linear, so one step
+        # must be exact. The moving endpoint is evaluated at time -τ.
+        x = Taylor1(Float64, 1)
+        for b in (nothing, NEOs.LightTimeBuffer(() -> zero(x))), uplink in (false, true)
+            D = isnothing(b) ? 1e8 : 1e8 + x
+            v = 30.0 * one(D)
+            w = uplink ? v : -v
+            τ0 = D / NEOs.clightkms
+            ρ = D + w * τ0
+            z = zero(D)
+            τ, t = NEOs.correctdelay!(b, τ0, -τ0, z, [ρ, z, z], ρ, [v, z, z], z; uplink)
+            @test τ ≈ D / (NEOs.clightkms - w) rtol = 1e-14
+            @test t == -τ
+        end
+    end
+
     @testset "Integration methods" begin
 
         using InteractiveUtils: methodswith
@@ -565,12 +582,14 @@ end
             rb = NEOs.RadarBuffer(q0[1], radar, 10)
             eph = (xva = (sol_bwd, sol_fwd), xvs = params.eph_su, xve = params.eph_ea)
 
-            # Reference values before sharing the light-time iteration. Include
-            # the initial estimate and a single correction, not just convergence.
-            for (niter, angles, echo) in (
-                (0, (526045.09008520, 47930.57255528), (188252021.807837, -100899.62817936)),
-                (1, (526045.08939167, 47930.57269831), (188248034.550608, -100849.09459820)),
-                (5, (526045.08939155, 47930.57269834), (188248038.414928, -100849.11426395)))
+            # For these observations one correction already recovers the
+            # converged values to the precision tested here.
+            for niter in (0, 1, 5)
+                angles, echo = if iszero(niter)
+                    (526045.09008520, 47930.57255528), (188252021.807837, -100899.62817936)
+                else
+                    (526045.08939155, 47930.57269834), (188248038.414928, -100849.11426395)
+                end
                 @test isapproxtuple(compute_radec(optical, ob; niter, eph...), angles; atol = 1e-6)
                 @test isapproxtuple(radar_astrometry(radar, rb; niter, eph...), echo; rtol = 1e-10)
             end
