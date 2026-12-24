@@ -19,6 +19,24 @@ using Test
         _, _, reference = propres(od, q0, jd0, params)
         reference_sets = NEOs.hasradar(od) ? reference : (reference,)
         @test sum(length, reference_sets) == nobs(od)
+        # Changing the optical convention must not change the radar residuals.
+        p = Parameters(params; deflection = DifferentialDeflection())
+        bwd, fwd, res = propres(od, q0, jd0, p)
+        ores = NEOs.hasradar(od) ? res[1] : res
+        x = first(optical)
+        buffer = NEOs.OpticalBuffer(q0[1], x)
+        eph = (xva = (bwd, fwd), xvs = p.eph_su, xve = p.eph_ea)
+        absolute = compute_radec(x, buffer; eph...)
+        differential = compute_radec(x, buffer; eph..., deflection = p.deflection)
+        Δα, Δδ = absolute .- differential
+        @test ra(ores[1]) - ra(reference_sets[1][1]) ≈ Δα * cos(dec(x)) atol = 1e-9
+        @test dec(ores[1]) - dec(reference_sets[1][1]) ≈ Δδ atol = 1e-9
+        inplace = deepcopy(reference)
+        propres!(inplace, od, q0, jd0, p)
+        @test inplace == res
+        if NEOs.hasradar(od)
+            @test res[2] == reference[2]
+        end
         ti, tf = dtutc2jdtdb.(minmaxdates(od))
 
         for jd in (ti - 1, ti, jd0, tf, tf + 1)

@@ -96,6 +96,23 @@ params = Parameters(opticaliter = criterion, radariter = criterion)
 params = Parameters(opticaliter = 5, radariter = 10)
 ```
 
+### Solar deflection
+
+By default, the optical model includes the deflection of light from the
+asteroid by the Sun. Choose the convention according to how the positions
+were reduced, not the name of the reference catalogue.
+
+```@docs
+AbsoluteDeflection
+DifferentialDeflection
+NoDeflection
+```
+
+For example, to fit positions from which the stellar deflection was
+subtracted, use `Parameters(deflection = DifferentialDeflection())`.
+The choice applies to all optical observations in the fit. It does not
+change the light-time solution or radar astrometry.
+
 ### Position and motion
 
 Given the backward and forward propagations `bwd` and `fwd` and the
@@ -104,7 +121,7 @@ at the time and observatory of an optical observation `x`:
 
 ```julia
 prediction = optical_astrometry(x; xva = (bwd, fwd), xve = params.eph_ea,
-    xvs = params.eph_su, niter = params.opticaliter)
+    xvs = params.eph_su, niter = params.opticaliter, deflection = params.deflection)
 α, δ, vα, vδ = prediction  # Angles [arcsec] and rates [arcsec/sec]
 motion = skymotion(prediction)
 motion.east                # vα times the cosine of the predicted declination

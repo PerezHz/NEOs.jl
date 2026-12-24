@@ -98,7 +98,8 @@ See also [`propagate`](@ref) and [`residuals`](@ref).
     in the computation.
 
 The light-time criteria for optical and radar astrometry are given by
-`params.opticaliter` and `params.radariter`, respectively. The order of the Taylor expansions
+`params.opticaliter` and `params.radariter`, respectively. The solar deflection of
+optical positions is set by `params.deflection`. The order of the Taylor expansions
 in [`compute_delay`](@ref) is that of `buffer.radar`, or `params.radarord` if `buffer`
 is `nothing`.
 """
@@ -108,7 +109,7 @@ function propres(
         idxs::AbstractVector{Int} = opticalindices(od)
     ) where {D, T <: Real, U <: Number, V <: Number, O <: AbstractOpticalVector{T}}
     # Unpack parameters
-    @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter = params
+    @unpack coeffstol = params
     # Subset of optical astrometry for propagation and residuals
     optical = view(od.optical, idxs)
     # Bounds covering the astrometry and epoch, and years in each direction
@@ -127,8 +128,8 @@ function propres(
     # O-C residuals
     res = init_optical_residuals(U, od, idxs)
     try
-        residuals!(res, optical, buffer.optical, covariances(od.weights, idxs);
-                   niter = opticaliter, xvs = eph_su, xve = eph_ea, xva = (bwd, fwd))
+        residuals!(res, optical, buffer.optical, covariances(od.weights, idxs),
+                   params, (bwd, fwd))
         return bwd, fwd, res
     catch
         empty!(res)
@@ -143,7 +144,7 @@ function propres(
     ) where {D, T <: Real, U <: Number, V <: Number, O <: AbstractOpticalVector{T},
              R <: AbstractRadarVector{T}}
     # Unpack
-    @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter = params
+    @unpack coeffstol, eph_su, eph_ea, radariter = params
     @unpack dynamics, optical, radar = od
     # Bounds covering the astrometry and epoch, and years in each direction
     t0, tf, _jd0_, nyears_bwd, nyears_fwd = _proprestimes(od, jd0, params)
@@ -161,8 +162,7 @@ function propres(
     # O-C residuals
     res = (init_optical_residuals(U, od), init_radar_residuals(U, od))
     try
-        residuals!(res[1], optical, buffer.optical, covariances(od);
-                   niter = opticaliter, xvs = eph_su, xve = eph_ea, xva = (bwd, fwd))
+        residuals!(res[1], optical, buffer.optical, covariances(od), params, (bwd, fwd))
         residuals!(res[2], radar, buffer.radar; niter = radariter,
                    xvs = eph_su, xve = eph_ea, xva = (bwd, fwd))
         return bwd, fwd, res
@@ -186,7 +186,7 @@ function propres!(
         idxs::AbstractVector{Int} = opticalindices(od)
     )  where {D, T <: Real, U <: Number, V <: Number, O <: AbstractOpticalVector{T}}
     # Unpack parameters
-    @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter = params
+    @unpack coeffstol = params
     # Subset of optical astrometry for propagation and residuals
     optical = view(od.optical, idxs)
     # Bounds covering the astrometry and epoch, and years in each direction
@@ -205,8 +205,8 @@ function propres!(
     end
     # O-C residuals
     try
-        residuals!(res, optical, buffer.optical, covariances(od.weights, idxs);
-                   niter = opticaliter, xvs = eph_su, xve = eph_ea, xva = (bwd, fwd))
+        residuals!(res, optical, buffer.optical, covariances(od.weights, idxs),
+                   params, (bwd, fwd))
         return bwd, fwd
     catch
         empty!(res)
@@ -222,7 +222,7 @@ function propres!(
     )  where {D, T <: Real, U <: Number, V <: Number, O <: AbstractOpticalVector{T},
               R <: AbstractRadarVector{T}}
     # Unpack
-    @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter = params
+    @unpack coeffstol, eph_su, eph_ea, radariter = params
     @unpack dynamics, optical, radar = od
     # Bounds covering the astrometry and epoch, and years in each direction
     t0, tf, _jd0_, nyears_bwd, nyears_fwd = _proprestimes(od, jd0, params)
@@ -241,8 +241,7 @@ function propres!(
     end
     # O-C residuals
     try
-        residuals!(res[1], optical, buffer.optical, covariances(od);
-                   niter = opticaliter, xvs = eph_su, xve = eph_ea, xva = (bwd, fwd))
+        residuals!(res[1], optical, buffer.optical, covariances(od), params, (bwd, fwd))
         residuals!(res[2], radar, buffer.radar; niter = radariter,
                    xvs = eph_su, xve = eph_ea, xva = (bwd, fwd))
         return bwd, fwd

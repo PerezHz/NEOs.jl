@@ -326,7 +326,7 @@ function shiftepoch(orbit::LeastSquaresOrbit{D, T, T, O, R, RR}, jdnew::T,
     # Nongravitational model of the orbit
     params = orbitparams(orbit, params)
     # Unpack
-    @unpack coeffstol, eph_su, eph_ea, opticaliter, radariter, radarord = params
+    @unpack coeffstol, eph_su, eph_ea, radariter, radarord = params
     @unpack dynamics, variables, optical, tracklets, radar = orbit
     # Number of degrees of freedom
     Ndof = dof(orbit)
@@ -344,9 +344,7 @@ function shiftepoch(orbit::LeastSquaresOrbit{D, T, T, O, R, RR}, jdnew::T,
     # O-C residuals
     ores = init_optical_residuals(T, orbit)
     obuffer = [OpticalBuffer(q00[1], x) for x in optical]
-    residuals!(ores, optical, obuffer, covariances(orbit); niter = opticaliter,
-               xvs = eph_su,
-               xve = eph_ea, xva = (bwd, fwd))
+    residuals!(ores, optical, obuffer, covariances(orbit), params, (bwd, fwd))
     if hasradar(orbit)
         rres = init_radar_residuals(T, orbit)
         rbuffer = [RadarBuffer(q00[1], x, radarord) for x in radar]

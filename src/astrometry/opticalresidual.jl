@@ -263,6 +263,8 @@ See also [`OpticalResidual`](@ref) and [`compute_radec`](@ref).
 
 - `niter`: light-time criterion or fixed number of corrections
     (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
+- `deflection`: solar light deflection as in [`compute_radec`](@ref)
+    (default: [`AbsoluteDeflection`](@ref)).
 - `xve`: Earth ephemeris (default: `earthposvel`).
 - `xvs`: Sun ephemeris (default: `sunposvel`).
 - `xva`: asteroid ephemeris.
@@ -318,6 +320,12 @@ function residuals!(res::AbstractVector{OpticalResidual{T, U}},
     end
 
     return nothing
+end
+
+function residuals!(res, optical::AbstractOpticalVector, buffer, Γs, params::Parameters, xva)
+    return residuals!(res, optical, buffer, Γs; niter = params.opticaliter,
+                      deflection = params.deflection, xvs = params.eph_su,
+                      xve = params.eph_ea, xva)
 end
 
 """
