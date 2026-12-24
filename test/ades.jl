@@ -61,6 +61,20 @@ using NEOs: OpticalADES, parse_optical_ades
     @test length(NEOs.iodinitcond(A)) == 4
 end
 
+@testset "Ground-based ADES tracklets without identifiers" begin
+    psv = """
+    # version=2022
+    trkSub|mode|stn|obsTime|ra|dec|trkID
+    TEST|CCD|691|2024-01-01T06:00:00Z|12.00|60.00|
+    TEST|CCD|691|2024-01-01T06:01:00Z|12.02|59.99|
+    TEST|CCD|704|2024-01-01T06:03:00Z|12.08|59.97|
+    TEST|CCD|691|2024-01-01T06:04:00Z|12.09|59.96|explicit
+    TEST|CCD|691|2024-01-02T06:02:00Z|12.16|59.90|
+    """
+    trks = reduce_tracklets(parse_optical_ades(psv))
+    @test NEOs.opticalindices.(trks) == [[1, 2], [3], [4], [5]]
+end
+
 @testset "ADES XML and PSV" begin
     # The first observation has no reported uncertainties. The second block
     # changes the column order and includes a satellite position.

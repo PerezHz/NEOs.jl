@@ -285,12 +285,12 @@ for O in nameof.(subtypes(AbstractOpticalAstrometry))
                 indices = eachindex(optical)
             )
             # Column isolated separates each deprecated observation from the rest.
-            # Preserve reported tracklets. For satellites without an ADES
+            # Preserve reported tracklets. For observations without an ADES
             # tracklet identifier, use the observatory and observing interval.
             if hasfield($O, :trkid) && all(!isempty, df.trkid)
                 gdf = groupby(df, [:trkid, :isolated])
             elseif hasfield($O, :trkid)
-                df.visit = [isempty(id) && issatellite(o) ? (o.code, t) : nothing
+                df.visit = [isempty(id) ? (o.code, t) : nothing
                             for (id, o, t) in zip(df.trkid, df.observatory, df.timeofday)]
                 gdf = groupby(df, [:trkid, :visit, :isolated])
             else
