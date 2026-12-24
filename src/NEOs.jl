@@ -112,6 +112,8 @@ export gaussmetric, gausstriplets, gaussmethod, gaussiod
 export BKFrame, BKOrbit, bary2bk, bk2bary, bklinear, bkmethod
 export AbstractIODMethod, Gauss, BernsteinKhushalani, TooShortArc
 export jtls, initialorbitdetermination, orbitdetermination, linkage
+export AbstractShortArcMethod, AbstractShortArcSolution, ShortArcSolution, ShortArcOrbit,
+       shortarcod, orbits, sampleweights, diagnostics, nominalorbit
 # Impact monitoring
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
        valsecchi_circle

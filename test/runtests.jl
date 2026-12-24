@@ -10,6 +10,7 @@ testfiles = (
     "propres.jl",
     "orbitdetermination.jl",
     "bk.jl",
+    "shortarc.jl",
     "impactmonitoring.jl",
     "recipes.jl",
     "aqua.jl",
