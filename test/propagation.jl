@@ -158,7 +158,7 @@ end
         end
     end
 
-    @testset "Solar deflection at quadrature" begin
+    @testset "Solar deflection" begin
         @test Parameters().deflection == AbsoluteDeflection()
         obs = search_observatory_code("500")
         t = DateTime(2005, 1, 1)
@@ -190,6 +190,22 @@ end
             @test a[1] ≈ rad2arcsec(-1 - slope/(1 + shift^2)) atol = 1e-9
             @test iszero(d)
         end
+
+        # At inferior conjunction only the background star is singular.
+        xva = t -> [au/2, 0., 0., 0., 0., 0.]
+        @test compute_radec(obs, t; eph..., xva) ==
+            compute_radec(obs, t; eph..., xva, deflection = NoDeflection())
+        @test_throws DomainError compute_radec(obs, t; eph..., xva,
+            deflection = DifferentialDeflection())
+        u = [-e/2, au*x, zero(x)]
+        q = r + u
+        geometry = (u, NEOs.euclid3D(u), q, NEOs.euclid3D(q))
+        @test_throws DomainError NEOs.deflected_radec!(buffer, r, e, geometry,
+            DifferentialDeflection())
+        # A nearby line of sight is not singular.
+        xva = t -> [au/2, 0.005au, 0., 0., 0., 0.]
+        @test all(isfinite, compute_radec(obs, t; eph..., xva,
+            deflection = DifferentialDeflection()))
     end
 
     @testset "Right ascension at 90 and 270 degrees" begin

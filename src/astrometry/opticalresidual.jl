@@ -246,7 +246,7 @@ function init_optical_residuals(
 end
 
 """
-    residuals(optical, wsm, dsm; kwargs...) where {T <: Real}
+    residuals(optical, wsm, dsm; xva, xve, xvs, kwargs...)
 
 Compute the observed minus computed residuals for a vector of optical astrometry.
 Corrections due to Earth orientation, LOD and polar motion are computed by default.
@@ -265,12 +265,11 @@ See also [`OpticalResidual`](@ref) and [`compute_radec`](@ref).
     (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `deflection`: solar light deflection as in [`compute_radec`](@ref)
     (default: [`AbsoluteDeflection`](@ref)).
-- `xve`: Earth ephemeris (default: `earthposvel`).
-- `xvs`: Sun ephemeris (default: `sunposvel`).
-- `xva`: asteroid ephemeris.
+- `xve`, `xvs`: dense Earth and Sun ephemerides, e.g. `params.eph_ea` and `params.eph_su`.
+- `xva`: pair of backward and forward asteroid propagations `(bwd, fwd)`.
 
-All ephemeris must take [et seconds since J2000] and return [barycentric position in
-km and velocity in km/sec].
+This method uses the buffered form of [`compute_radec`](@ref). All three
+ephemerides are required and use TDB days since J2000, au and au/day.
 """
 function residuals(
         optical::AbstractOpticalVector{T},

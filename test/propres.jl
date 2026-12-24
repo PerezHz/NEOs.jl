@@ -26,6 +26,7 @@ using Test
         x = first(optical)
         buffer = NEOs.OpticalBuffer(q0[1], x)
         eph = (xva = (bwd, fwd), xvs = p.eph_su, xve = p.eph_ea)
+        @test residuals(optical, od.weights, od.debias; eph..., deflection = p.deflection) == ores
         absolute = compute_radec(x, buffer; eph...)
         differential = compute_radec(x, buffer; eph..., deflection = p.deflection)
         Δα, Δδ = absolute .- differential

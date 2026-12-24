@@ -66,8 +66,8 @@ are considered.
     (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `deflection`: [`AbsoluteDeflection`](@ref) (default),
     [`DifferentialDeflection`](@ref) or [`NoDeflection`](@ref).
-- `xve`: Earth ephemeris (default: `earthposvel`).
-- `xvs`: Sun ephemeris (default: `sunposvel`).
+- `xve`: Earth ephemeris (default without a buffer: `earthposvel`).
+- `xvs`: Sun ephemeris (default without a buffer: `sunposvel`).
 - `xva`: asteroid ephemeris.
 
 Without a buffer, the ephemerides take TDB seconds since J2000 and return
@@ -75,6 +75,11 @@ barycentric states in km and km/sec. With a buffer, `xvs` and `xve` must be
 `DensePropagation2` ephemerides [au, au/day] taking TDB days since J2000, and
 `xva` must be the backward and forward propagations of the asteroid. Taylor
 series returned by this method are overwritten when the buffer is reused.
+
+A `DomainError` is thrown if a solar deflection denominator vanishes to
+working precision. For an asteroid directly between the observer and the
+Sun, only [`DifferentialDeflection`](@ref) is singular, since it also
+computes the deflection of the background star.
 """
 compute_radec(x::AbstractOpticalAstrometry; kwargs...) =
     compute_radec(observatory(x), date(x); kwargs...)
@@ -214,9 +219,17 @@ function deflected_radec!(buffer, E_H_vec, E_H, geometry, deflection = AbsoluteD
     return radec!(buffer, u1_vec, u1_norm)
 end
 
+# At conjunction the dot product of the unit vectors is -1 up to roundoff.
+function check_deflection_denominator(g2)
+    d = cte(cte(g2))
+    d <= 4eps(one(d)) && throw(DomainError(d, "Solar deflection is undefined at conjunction"))
+    return nothing
+end
+
 # ESAA 2014, equation (7.116). For a star at infinity q = u.
 function solar_deflection(u_vec, q_vec, e_vec, g1)
     g2 = 1 + dot3D(q_vec, e_vec)
+    check_deflection_denominator(g2)
     return (g1/g2) * (dot3D(u_vec, q_vec) * e_vec - dot3D(e_vec, u_vec) * q_vec)
 end
 
@@ -239,6 +252,7 @@ function solar_deflection!(buffer, u_vec, q_vec, e_vec, g1)
     for ord in eachindex(g2)
         dot3D!(q_dot_e, q_vec, e_vec, aux1, ord)
         TS.add!(g2, 1, q_dot_e, ord)
+        ord == 0 && check_deflection_denominator(g2)
         # Division of a scalar by a TaylorN accumulates into this coefficient.
         TS.zero!(g1_div_g2, ord)
         TS.div!(g1_div_g2, g1, g2, ord)
