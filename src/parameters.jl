@@ -21,6 +21,33 @@ end
 
 const LightTimeCriterion = Union{Int, LightTimeTolerance}
 
+"""
+    AbsoluteDeflection()
+
+Apply the solar gravitational deflection of light from the asteroid at
+its finite distance. This is the default for optical astrometry.
+"""
+struct AbsoluteDeflection end
+
+"""
+    DifferentialDeflection()
+
+Apply the solar deflection of the asteroid minus that of a source at
+infinity in the same direction. Use for positions reduced by subtracting
+the deflection of the background stars.
+"""
+struct DifferentialDeflection end
+
+"""
+    NoDeflection()
+
+Omit solar deflection of the optical direction, retaining the light-time
+correction, including the gravitational delay.
+"""
+struct NoDeflection end
+
+const OpticalDeflection = Union{AbsoluteDeflection, DifferentialDeflection, NoDeflection}
+
 @doc raw"""
     Parameters([::Parameters{T};] kwargs...) where {T <: Real}
 
@@ -64,6 +91,9 @@ which replaces the parameters above whenever the orbit is evaluated or propagate
 
 - `opticaliter`: light-time criterion or fixed number of corrections in
     `compute_radec` (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
+- `deflection`: solar light deflection for optical astrometry. Choose
+    [`AbsoluteDeflection`](@ref) (default), [`DifferentialDeflection`](@ref)
+    or [`NoDeflection`](@ref).
 - `radariter`: light-time criterion or fixed number of corrections per leg in
     `compute_delay` (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
 - `radarord::Int`: order of Taylor expansions wrt time in `compute_delay`
@@ -146,6 +176,7 @@ which replaces the parameters above whenever the orbit is evaluated or propagate
     eph_ea::DensePropagation2{T, T} = selecteph(sseph, ea)
     # Astrometry
     opticaliter::LightTimeCriterion = LightTimeTolerance()
+    deflection::OpticalDeflection = AbsoluteDeflection()
     radariter::LightTimeCriterion = LightTimeTolerance()
     radarord::Int = 10
     # Gauss' Method

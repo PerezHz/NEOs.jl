@@ -64,8 +64,10 @@ are considered.
 
 - `niter`: light-time criterion or fixed number of corrections
     (default: [`LightTimeTolerance()`](@ref LightTimeTolerance)).
-- `xve`: Earth ephemeris (default: `earthposvel`).
-- `xvs`: Sun ephemeris (default: `sunposvel`).
+- `deflection`: [`AbsoluteDeflection`](@ref) (default),
+    [`DifferentialDeflection`](@ref) or [`NoDeflection`](@ref).
+- `xve`: Earth ephemeris (default without a buffer: `earthposvel`).
+- `xvs`: Sun ephemeris (default without a buffer: `sunposvel`).
 - `xva`: asteroid ephemeris.
 
 Without a buffer, the ephemerides take TDB seconds since J2000 and return
@@ -73,6 +75,11 @@ barycentric states in km and km/sec. With a buffer, `xvs` and `xve` must be
 `DensePropagation2` ephemerides [au, au/day] taking TDB days since J2000, and
 `xva` must be the backward and forward propagations of the asteroid. Taylor
 series returned by this method are overwritten when the buffer is reused.
+
+A `DomainError` is thrown if a solar deflection denominator vanishes to
+working precision. For an asteroid directly between the observer and the
+Sun, only [`DifferentialDeflection`](@ref) is singular, since it also
+computes the deflection of the background star.
 """
 compute_radec(x::AbstractOpticalAstrometry; kwargs...) =
     compute_radec(observatory(x), date(x); kwargs...)
@@ -83,37 +90,39 @@ compute_radec(x::AbstractOpticalAstrometry, buffer::OpticalBuffer; kwargs...) =
 function compute_radec(
         observatory::ObservatoryMPC{T}, t_r_utc::DateTime;
         niter::LightTimeCriterion = LightTimeTolerance(),
+        deflection::OpticalDeflection = AbsoluteDeflection(),
         xvs::SunEph = sunposvel, xve::EarthEph = earthposvel, xva::AstEph
     ) where {T <: Real, SunEph, EarthEph, AstEph}
     t_r = dtutc2et(t_r_utc)
     observer = obsposvelECI(observatory, datetime2julian(t_r_utc))
-    return optical_model!(nothing, t_r, xve(t_r), xvs(t_r), observer, xva, xvs, niter)
+    return optical_model!(nothing, t_r, xve(t_r), xvs(t_r), observer, xva, xvs, niter, deflection)
 end
 
 function compute_radec(
         observatory::ObservatoryMPC{T}, t_r_utc::DateTime, buffer::OpticalBuffer{T, U};
         niter::LightTimeCriterion = LightTimeTolerance(),
+        deflection::OpticalDeflection = AbsoluteDeflection(),
         xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
         xva::NTuple{2, DensePropagation2{T, U}}
     ) where {T <: Real, U <: Number}
     t_r = dtutc2et(t_r_utc)
     earth = auday2kmsec(xve(t_r / daysec))
     sun = auday2kmsec(xvs(t_r / daysec))
-    return optical_model!(buffer, t_r, earth, sun, buffer.observer, xva, xvs, niter)
+    return optical_model!(buffer, t_r, earth, sun, buffer.observer, xva, xvs, niter, deflection)
 end
 
-function optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter)
+function optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter, deflection)
     r_r, E_H_vec, E_H = receiverposition(earth, sun, observer)
     b = isnothing(buffer) ? nothing : buffer.lighttime
     leg = downleg!(b, t_r, r_r, E_H, xva, xvs, niter)
     # Use the final emission time, not the last trial, for the line of sight.
     geometry = downleg_geometry!(b, leg.rv_a, r_r, leg.r_s)
-    return deflected_radec!(buffer, E_H_vec, E_H, geometry)
+    return deflected_radec!(buffer, E_H_vec, E_H, geometry, deflection)
 end
 
 """
-    optical_astrometry(x::AbstractOpticalAstrometry [, buffer]; xva, xve, xvs, niter = LightTimeTolerance())
-    optical_astrometry(observatory, date [, buffer]; xva, xve, xvs, niter = LightTimeTolerance())
+    optical_astrometry(x::AbstractOpticalAstrometry [, buffer]; xva, xve, xvs, kwargs...)
+    optical_astrometry(observatory, date [, buffer]; xva, xve, xvs, kwargs...)
 
 Return astrometric right ascension and declination [arcsec] and their rates
 at reception [arcsec/sec]. The right ascension rate is not multiplied by the
@@ -124,6 +133,7 @@ As in [`radar_astrometry`](@ref), `xve` and `xvs` are dense ephemerides of
 the Earth and Sun [au, au/day], and `xva` is the pair of backward and forward
 propagations of the asteroid. Differentiate the same light-time solution and
 deflection used by [`compute_radec`](@ref) with respect to reception time.
+The keywords `niter` and `deflection` have the same meaning and defaults.
 
 An optional [`OpticalBuffer`](@ref) can be constructed with
 `OpticalBuffer(Taylor1([zero(q), one(q)], 1), x)`, where `q` is a component
@@ -144,6 +154,7 @@ end
 function optical_astrometry(
         obs::ObservatoryMPC{T}, date::DateTime, buffer::OpticalBuffer{T, Taylor1{U}};
         niter::LightTimeCriterion = LightTimeTolerance(),
+        deflection::OpticalDeflection = AbsoluteDeflection(),
         xvs::DensePropagation2{T, T}, xve::DensePropagation2{T, T},
         xva::NTuple{2, DensePropagation2{T, U}}
     ) where {T <: Real, U <: Number}
@@ -160,7 +171,7 @@ function optical_astrometry(
     earth, sun = b.r_a, b.r_s
     evaleph!(earth, t_r, xve, b.auxh)
     evaleph!(sun, t_r, xvs, b.auxh)
-    α, δ = optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter)
+    α, δ = optical_model!(buffer, t_r, earth, sun, observer, xva, xvs, niter, deflection)
     return α[0], δ[0], α[1], δ[1]
 end
 
@@ -194,47 +205,54 @@ rightascension(x::AbstractSeries, y::AbstractSeries) =
 
 # Gravitational deflection of light (Explanatory Supplement to the
 # Astronomical Almanac, 2014, section 7.4.1.4) and angles in arcsec.
-function deflected_radec!(buffer, E_H_vec, E_H, geometry)
-    U_vec, U_norm, Q_vec, Q_norm = geometry
-    isnothing(buffer) || copyto!(losvector(buffer), U_vec)
-    u_vec = U_vec / U_norm
-    q_vec = Q_vec / Q_norm
-    e_vec = E_H_vec / E_H
+function deflected_radec!(buffer, E_H_vec, E_H, geometry, deflection = AbsoluteDeflection())
+    U_vec, U_norm = geometry
+    # Observer covariance uses the original line of sight, before deflection.
+    if !isnothing(buffer) && losvector(buffer) !== U_vec
+        copyto!(losvector(buffer), U_vec)
+    end
+    deflection isa NoDeflection && return radec!(buffer, U_vec, U_norm)
     # See ESAA 2014, equation (7.115)
+    e_vec = E_H_vec / E_H
     g1 = g1coeff / (E_H / au)
-    g2 = 1 + dot3D(q_vec, e_vec)
-    # See ESAA 2014, equation (7.116)
-    u1_vec = U_norm * ( u_vec + (g1/g2) * ( dot3D(u_vec, q_vec) * e_vec -
-        dot3D(e_vec, u_vec) * q_vec ) )
-    u1_norm = euclid3D(u1_vec)
-
-    # Compute right ascension, declination angles
-    α_rad = rightascension(u1_vec[1], u1_vec[2])
-    δ_rad = asin(u1_vec[3]/u1_norm) # declination (rad)
-
-    δ_as = rad2arcsec(δ_rad)
-    α_as = rad2arcsec(α_rad)
-
-    return α_as, δ_as # right ascension, declination both in arcsec
+    u1_vec, u1_norm = deflected_direction!(buffer, geometry, e_vec, g1, deflection)
+    return radec!(buffer, u1_vec, u1_norm)
 end
 
-function deflected_radec!(buffer::OpticalBuffer{T, U}, E_H_vec, E_H,
-                          geometry) where {T, U <: AbstractSeries}
+# At conjunction the dot product of the unit vectors is -1 up to roundoff.
+function check_deflection_denominator(g2)
+    d = cte(cte(g2))
+    d <= 4eps(one(d)) && throw(DomainError(d, "Solar deflection is undefined at conjunction"))
+    return nothing
+end
+
+# ESAA 2014, equation (7.116). For a star at infinity q = u.
+function solar_deflection(u_vec, q_vec, e_vec, g1)
+    g2 = 1 + dot3D(q_vec, e_vec)
+    check_deflection_denominator(g2)
+    return (g1/g2) * (dot3D(u_vec, q_vec) * e_vec - dot3D(e_vec, u_vec) * q_vec)
+end
+
+function deflected_direction!(buffer, geometry, e_vec, g1, deflection)
     U_vec, U_norm, Q_vec, Q_norm = geometry
-    aux1, aux2 = buffer.lighttime.aux1, buffer.lighttime.aux2
-    q_dot_e, g2, u_dot_q, e_dot_u, g1_div_g2, u1_norm, ratio, α_aux,
-        u13_div_u1_norm, δ_aux, α_rad, δ_rad, δ_as, α_as = buffer.v0
-    u_vec, q_vec, u_dot_q_e_vec, e_dot_u_q_vec, uqe_minus_euq, g12_uqe_vec,
-        _u1_vec_, u1_vec = buffer.v1
-    e_vec = E_H_vec / E_H
-    g1 = g1coeff / (E_H / au)
-    for ord in eachindex(U_norm)
-        for i in 1:3
-            TS.div!(u_vec[i], U_vec[i], U_norm, ord)
-            TS.div!(q_vec[i], Q_vec[i], Q_norm, ord)
-        end
+    u_vec = U_vec / U_norm
+    q_vec = Q_vec / Q_norm
+    u1_vec = u_vec + solar_deflection(u_vec, q_vec, e_vec, g1)
+    if deflection isa DifferentialDeflection
+        u1_vec -= solar_deflection(u_vec, u_vec, e_vec, g1)
+    end
+    u1_vec = U_norm * u1_vec
+    return u1_vec, euclid3D(u1_vec)
+end
+
+function solar_deflection!(buffer, u_vec, q_vec, e_vec, g1)
+    aux1 = buffer.lighttime.aux1
+    q_dot_e, g2, u_dot_q, e_dot_u, g1_div_g2 = buffer.v0
+    u_dot_q_e_vec, e_dot_u_q_vec, uqe_minus_euq, g12_uqe_vec = view(buffer.v1, 3:6)
+    for ord in eachindex(g2)
         dot3D!(q_dot_e, q_vec, e_vec, aux1, ord)
         TS.add!(g2, 1, q_dot_e, ord)
+        ord == 0 && check_deflection_denominator(g2)
         # Division of a scalar by a TaylorN accumulates into this coefficient.
         TS.zero!(g1_div_g2, ord)
         TS.div!(g1_div_g2, g1, g2, ord)
@@ -248,16 +266,53 @@ function deflected_radec!(buffer::OpticalBuffer{T, U}, E_H_vec, E_H,
             TS.subst!(uqe_minus_euq[i], u_dot_q_e_vec[i], e_dot_u_q_vec[i], ord)
             TS.zero!(g12_uqe_vec[i], ord)
             TS.mul!(g12_uqe_vec[i], g1_div_g2, uqe_minus_euq[i], ord)
-            TS.add!(_u1_vec_[i], u_vec[i], g12_uqe_vec[i], ord)
+        end
+    end
+    return g12_uqe_vec
+end
+
+function deflected_direction!(buffer::OpticalBuffer{T, U}, geometry, e_vec, g1,
+                              deflection) where {T, U <: AbstractSeries}
+    U_vec, U_norm, Q_vec, Q_norm = geometry
+    aux1, aux2 = buffer.lighttime.aux1, buffer.lighttime.aux2
+    u1_norm = buffer.v0[6]
+    u_vec, q_vec = buffer.v1
+    _u1_vec_, u1_vec = buffer.v1[7], buffer.v1[8]
+    for ord in eachindex(U_norm), i in 1:3
+        TS.div!(u_vec[i], U_vec[i], U_norm, ord)
+        TS.div!(q_vec[i], Q_vec[i], Q_norm, ord)
+    end
+    shift = solar_deflection!(buffer, u_vec, q_vec, e_vec, g1)
+    for ord in eachindex(U_norm), i in 1:3
+        TS.add!(_u1_vec_[i], u_vec[i], shift[i], ord)
+    end
+    if deflection isa DifferentialDeflection
+        shift = solar_deflection!(buffer, u_vec, u_vec, e_vec, g1)
+        for ord in eachindex(U_norm), i in 1:3
+            TS.subst!(_u1_vec_[i], _u1_vec_[i], shift[i], ord)
+        end
+    end
+    for ord in eachindex(U_norm)
+        for i in 1:3
             TS.zero!(u1_vec[i], ord)
             TS.mul!(u1_vec[i], U_norm, _u1_vec_[i], ord)
         end
         euclid3D!(u1_norm, u1_vec, aux1, aux2, ord)
     end
 
+    return u1_vec, u1_norm
+end
+
+function radec!(buffer, u1_vec, u1_norm)
+    x, y, z = u1_vec
+    return rad2arcsec(rightascension(x, y)), rad2arcsec(asin(z/u1_norm))
+end
+
+function radec!(buffer::OpticalBuffer{T, U}, u1_vec, u1_norm) where {T, U <: AbstractSeries}
+    ratio, α_aux, u13_div_u1_norm, δ_aux, α_rad, δ_rad, δ_as, α_as = view(buffer.v0, 7:14)
     x, y, z = u1_vec
     num, den, scale = swapaxes(x, y) ? (x, y, -onerad) : (y, x, onerad)
-    for ord in eachindex(U_norm)
+    for ord in eachindex(u1_norm)
         TS.div!(ratio, num, den, ord)
         TS.div!(u13_div_u1_norm, z, u1_norm, ord)
         TS.atan!(α_rad, ratio, α_aux, ord)

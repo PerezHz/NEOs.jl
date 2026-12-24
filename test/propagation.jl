@@ -72,10 +72,16 @@ function opticalmotiontests(x, q0, bwd, fwd, params)
     @test optical_astrometry(x; eph...) == prediction
     fixed = optical_astrometry(x, buffer; niter = 5, eph...)
     @test all(isapprox.(prediction, fixed; rtol = TAYLORIZED_RTOL))
-    @test isapproxtuple(prediction, compute_radec(x; callbacks...); atol = 1e-7)
-    before = compute_radec(observatory(x), t - Second(5); callbacks...)
-    after = compute_radec(observatory(x), t + Second(5); callbacks...)
-    @test isapproxtuple(prediction[3:4], (after .- before) ./ 10; atol = 1e-7)
+    for deflection in (DifferentialDeflection(), NoDeflection(), AbsoluteDeflection())
+        motion = optical_astrometry(x, buffer; eph..., deflection)
+        if deflection isa AbsoluteDeflection
+            @test motion == prediction
+        end
+        @test isapproxtuple(motion, compute_radec(x; callbacks..., deflection); atol = 1e-7)
+        before = compute_radec(observatory(x), t - Second(5); callbacks..., deflection)
+        after = compute_radec(observatory(x), t + Second(5); callbacks..., deflection)
+        @test isapproxtuple(motion[3:4], (after .- before) ./ 10; atol = 1e-7)
+    end
 
     site = observatory(first(read_optical_ades(joinpath(TEST_DATA, "satellite.xml"))))
     unknown = optical_astrometry(site, t; eph...)
@@ -150,6 +156,56 @@ end
             @test calls[] == count + 2 # Initial and final asteroid positions
             @test leg.τ ≈ ref.τ atol = criterion.atol
         end
+    end
+
+    @testset "Solar deflection" begin
+        @test Parameters().deflection == AbsoluteDeflection()
+        obs = search_observatory_code("500")
+        t = DateTime(2005, 1, 1)
+        # At 1 au from the Sun and 1 au from the target the observer sees
+        # a right angle. The heliocentric target direction is at 45 degrees.
+        eph = (xvs = t -> zeros(6), xve = t -> [au, 0., 0., 0., 0., 0.],
+               xva = t -> [au, au, 0., 0., 0., 0.])
+        star = NEOs.g1coeff
+        target = star / (1 + sqrt(2))
+        @test compute_radec(obs, t; eph...) ==
+            compute_radec(obs, t; eph..., deflection = AbsoluteDeflection())
+        # Displace the target by x au along the Sun-observer axis. At x = 0
+        # the derivatives of the two shifts are -target/sqrt(2) and -star.
+        x = Taylor1(Float64, 1)
+        e = au * one(x)
+        r = [e, zero(x), zero(x)]
+        u = [au*x, e, zero(x)]
+        q = r + u
+        geometry = (u, NEOs.euclid3D(u), q, NEOs.euclid3D(q))
+        buffer = NEOs.OpticalBuffer(x, obs, t)
+        for (deflection, shift, slope) in ((AbsoluteDeflection(), target, -target/sqrt(2)),
+                (DifferentialDeflection(), target - star, star - target/sqrt(2)),
+                (NoDeflection(), 0.0, 0.0))
+            α, δ = compute_radec(obs, t; eph..., deflection)
+            @test α ≈ 90 * 3600 - rad2arcsec(atan(shift)) atol = 1e-9
+            @test iszero(δ)
+            a, d = NEOs.deflected_radec!(buffer, r, e, geometry, deflection)
+            @test a[0] ≈ α atol = 1e-9
+            @test a[1] ≈ rad2arcsec(-1 - slope/(1 + shift^2)) atol = 1e-9
+            @test iszero(d)
+        end
+
+        # At inferior conjunction only the background star is singular.
+        xva = t -> [au/2, 0., 0., 0., 0., 0.]
+        @test compute_radec(obs, t; eph..., xva) ==
+            compute_radec(obs, t; eph..., xva, deflection = NoDeflection())
+        @test_throws DomainError compute_radec(obs, t; eph..., xva,
+            deflection = DifferentialDeflection())
+        u = [-e/2, au*x, zero(x)]
+        q = r + u
+        geometry = (u, NEOs.euclid3D(u), q, NEOs.euclid3D(q))
+        @test_throws DomainError NEOs.deflected_radec!(buffer, r, e, geometry,
+            DifferentialDeflection())
+        # A nearby line of sight is not singular.
+        xva = t -> [au/2, 0.005au, 0., 0., 0., 0.]
+        @test all(isfinite, compute_radec(obs, t; eph..., xva,
+            deflection = DifferentialDeflection()))
     end
 
     @testset "Right ascension at 90 and 270 degrees" begin
