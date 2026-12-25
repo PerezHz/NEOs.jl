@@ -119,6 +119,9 @@ end
     @test sum(x.chi2 for x in orbits(a)) / opts.samples ≈ 4 atol = 1.5
     @test maximum(sampleweights(a)) ≈ 1 / opts.samples rtol = 1e-6
     @test allunique(x.range for x in a.payload.origins)
+    sky = predictsky(a, observatory(first(obs)), [date(last(obs))], Parameters(sr))
+    regions = skycontours(sky; draws = 1024, rng = Xoshiro(42))
+    @test 0 < regions.areas[1] < regions.areas[2]
     for x in a.payload.origins
         c = a.payload.raster.cells[x.cell]
         @test c.left <= x.range <= c.right && c.bottom <= x.rate <= c.top

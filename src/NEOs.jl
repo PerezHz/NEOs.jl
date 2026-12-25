@@ -117,6 +117,7 @@ export AbstractShortArcMethod, AbstractShortArcSolution, ShortArcSolution, Short
        shortarcod, orbits, sampleweights, diagnostics, nominalorbit
 export AbstractNominalSelector, NoNominal, MinimumChiSquare, NearestSkyMedian,
        MinimumExpectedLoss, SelectionContext, selectnominal, predictsky
+export skycontours
 export MOVGrid, ManifoldOfVariations, ConfidenceSet, MOVSurface
 export SystematicRanging, FlatRangePrior
 # Impact monitoring

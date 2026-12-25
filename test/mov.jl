@@ -330,6 +330,10 @@ end
     @test sky.data[1,1] != sky.data[2,1]
     one = predictsky(sol, station, times[1:1], params; conditional_draws = n, rng = Xoshiro(5))
     @test one.data[:,1] == sky.data[:,1]
+    @test_throws ArgumentError skycontours(sky)
+    regions = skycontours(sky, 2; draws = 1024, rng = Xoshiro(9))
+    @test regions.time == times[2]
+    @test 0 < regions.areas[1] < regions.areas[2]
     @test (orbits(sol), sampleweights(sol), nominalorbit(sol)) == before
 
     # A singular conditional covariance must not redistribute the node's mass.
@@ -341,6 +345,7 @@ end
     @test all(ismissing, partial.data[1:n,:])
     @test partial.missing_mass ≈ fill(first(sampleweights(sol)), length(times))
     @test partial.data[n+1:end,:] == sky.data[n+1:end,:]
+    @test_throws ArgumentError skycontours(partial, 1)
 
     # Independently transport the first pair to the common solution epoch.
     node = first(sol.payload.nodes)

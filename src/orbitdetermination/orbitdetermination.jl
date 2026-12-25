@@ -26,6 +26,7 @@ include("shortarc/geometry.jl")
 include("shortarc/fit.jl")
 include("shortarc/prediction.jl")
 include("shortarc/selection.jl")
+include("shortarc/contours.jl")
 include("shortarc/mov.jl")
 include("shortarc/systematicranging.jl")
 

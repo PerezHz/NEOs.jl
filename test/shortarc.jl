@@ -1,6 +1,7 @@
 module TestShortArc
 
 using Test, NEOs, LinearAlgebra, Dates
+using Random: Xoshiro
 
 # Outside packages can supply their own sampling methods.
 struct FixedSample <: AbstractShortArcMethod end
@@ -15,6 +16,50 @@ end
 const obs = read_optical_mpc80(joinpath(@__DIR__, "data", "2024BX1.txt"))[1:4]
 const params = Parameters()
 const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
+
+@testset "Sky probability contours" begin
+    # Coincident predictions give a single spherical kernel of known width.
+    sky = (; data = fill((ra = 0., dec = 0.), 8, 1), masses = fill(1/8, 8),
+             observer = observatory(first(obs)), times = [date(first(obs))])
+    c = skycontours(sky; rng = Xoshiro(456))
+    @test c.time == only(sky.times)
+    @test c.observer == sky.observer
+    @test c.levels == [0.68, 0.95]
+    @test c.areas ≈ -2π * (0.01/60)^2 .* log1p.(-c.levels) rtol = 0.03
+    @test c(0.01/3600, 0) ≈ 1-exp(-0.5) atol = 0.01
+    @test c(0, 0) == c(360, 0) == 0
+    @test c(0.01/3600, 0) == c(-0.01/3600, 0)
+    @test c(180, 0) == 1
+    @test_throws ArgumentError c(0, 91)
+
+    # Two disjoint patches with the same width and unequal masses. The
+    # more probable patch alone contains 68%, but not 95%.
+    two = merge(sky, (; masses = repeat([0.225, 0.025]; inner = 4)))
+    two.data[5:8,1] .= Ref((ra = 170., dec = 90.))
+    d = skycontours(two; draws = 8192, rng = Xoshiro(1))
+    @test d(0, 0) < 0.68
+    @test 0.68 < d(0, 90) == d(195, 90) < 0.95
+    @test d(0, 45) > 0.95
+    @test c(0, 90) == 1
+    @test_throws ArgumentError skycontours(merge(two, (; masses = nothing)))
+    @test_throws ArgumentError skycontours(two; levels = (0., 1.))
+    @test_throws ArgumentError skycontours(two; draws = 0)
+    @test_throws ArgumentError skycontours(two; maxkernels = 3)
+    @test_throws ArgumentError skycontours(merge(two, (; masses = [1.; zeros(7)])))
+
+    # Resampling must preserve the weights and order of the input.
+    many = merge(sky, (; data = reshape([(ra = mod(x, 360), dec = 0.)
+                 for x in range(-0.001, 0.001; length = 100)], :, 1), masses = fill(0.01, 100)))
+    before = copy(many.data), copy(many.masses)
+    opts = (; draws = 4096, maxkernels = 16, levels = (0.9,))
+    a = skycontours(many; opts..., rng = Xoshiro(1))
+    b = skycontours(many; opts..., levels = 0.9, rng = Xoshiro(1))
+    @test a.levels == b.levels == [0.9]
+    @test a.areas == b.areas
+    @test a(0, 0) == b(360, 0) < 0.9
+    @test length(a.kernels) == 16
+    @test (many.data, many.masses) == before
+end
 
 @testset "Short-arc solutions" begin
     sol = shortarcod(od, params, FixedSample())

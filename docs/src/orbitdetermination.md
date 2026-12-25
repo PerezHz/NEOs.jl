@@ -315,6 +315,49 @@ truncates a likely solution. A small edge mass does not rule out an
 unresolved mode. For predictions, allow enough backward propagation
 time for light to travel from the most distant members.
 
+### Sky probability contours
+
+Use `skycontours` on the weighted predictions from either method.
+For the MOV, include the conditional draws when calling `predictsky`.
+Systematic ranging already includes them by default. Choose a receiving
+epoch by column index, or omit the index for a single epoch.
+
+```julia
+using Random: Xoshiro
+
+c = skycontours(sky, 1; levels = (0.68, 0.95), rng = Xoshiro(42))
+c.time, c.observer
+c.areas                       # square arcminutes, in the order of c.levels
+
+# At the time and station of a follow-up observation:
+rank = c(rad2deg(ra(obs)), rad2deg(dec(obs)))
+inside95 = rank < 0.95
+```
+
+The value at a position is the estimated probability at **higher** density,
+not the probability of the position itself. For example, a rank of 0.80 is
+outside the 68% region but inside the 95% region. This is a prediction for
+the specified orbit distribution, not a guarantee of follow-up coverage.
+Unweighted confidence sets and missing predictions with positive mass are
+not accepted.
+
+To plot the boundaries, evaluate the same function on a grid in degrees.
+For example, with Plots.jl and a field straddling zero right ascension:
+
+```julia
+α = range(-0.5, 0.5; length = 301)
+δ = range(14.5, 15.5; length = 301)
+contour(α, δ, c.(α', δ); levels = c.levels, xflip = true)
+```
+
+The density is estimated on the unit sphere, so a region may have several
+disconnected parts. Each kernel has half the chord width enclosing at least
+four rows and 1% of the probability, limited to 0.01 arcseconds through
+5 degrees. Large ensembles are reduced by stratified sampling. Areas are
+estimated by integrating inverse density over draws inside each contour,
+independently of the plotting grid. Check sensitivity to `rng`, `draws` and
+`maxkernels` for sparse predictions or positions close to a boundary.
+
 ## References
 ```@bibliography
 Pages = ["orbitdetermination.md"]
