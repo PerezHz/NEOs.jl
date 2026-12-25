@@ -300,6 +300,14 @@ minimum, with the local standard deviations multiplied by 1.5. The other
 25% still sample the original proposal. Check `diagnostics(sol).local_proposal`
 to see whether this correction was used.
 
+If the local correction fails and only one coarse range column was
+selected, the sampler tries fitting the range rate at each coarse range.
+It requires a tenfold likelihood improvement over the coarse grid and
+a narrow correlation extending beyond the refined interval. In this case
+75% of draws follow the fitted rates within the supported columns, and
+25% still use the original proposal. Check `diagnostics(sol).rate_proposal`
+to see whether this fallback was used.
+
 At each proposed point the sampler refits the angles and divides the
 profile density by the full mixture density. The angular coordinates
 are then drawn from the conditional Gaussian. Use `sampleweights(sol)`

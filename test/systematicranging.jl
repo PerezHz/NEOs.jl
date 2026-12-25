@@ -147,7 +147,9 @@ end
     a = shortarcod(problem, SystematicRanging(; opts..., grid = coarse); rng = Xoshiro(42))
     b = shortarcod(problem, SystematicRanging(; opts..., grid = fine); rng = Xoshiro(42))
     @test diagnostics(a).local_proposal
+    @test !diagnostics(a).rate_proposal
     @test !diagnostics(b).local_proposal
+    @test !diagnostics(b).rate_proposal
     @test diagnostics(a).accepted == opts.samples
     r = a.payload.raster
     @test r.best - r.proposal.chi2 > 2log(10)
@@ -183,6 +185,47 @@ end
     @test !isempty(orbits(sol))
     @test all(points[x.id].range == p.range && points[x.id].density == p.density
               for (x,p) in zip(orbits(sol), sol.payload.origins))
+end
+
+@testset "Unresolved range-rate correlation" begin
+    # The 17 K88 positions of Sar2897 admit a long, narrow range of solutions.
+    # Only one coarse column survives, but a dense rate profile puts about
+    # a quarter of the probability below the refined range interval.
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "Sar2897.txt"))
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    method = SystematicRanging(grid = MOVGrid(size = (24, 24), adaptive = true),
+                               samples = 256, conditional = false)
+    params = Parameters(method; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+    sol = shortarcod(problem, params, method; rng = Xoshiro(42), nominal = AutomaticNominal())
+    r, points = sol.payload.raster, sol.payload.origins
+    @test sol.nominal.status == :one_tracklet
+    @test diagnostics(sol).accepted == method.samples
+    @test diagnostics(sol).effective > method.samples / 2
+    @test diagnostics(sol).rate_proposal
+    @test !diagnostics(sol).local_proposal
+    lower = exp10(r.refined[1])
+    @test sum(w for (p,w) in zip(points, sampleweights(sol)) if p.range < lower) ≈ 0.25 atol = 0.1
+
+    # Both components must use the same mixture density, including the
+    # physical width of each logarithmic range bin.
+    d = r.proposal.dist
+    masses = diff([0.; d.cdf])
+    @test sum(masses) ≈ 1
+    for p in points
+        c = r.cells[p.cell]
+        density = 0.25 * r.probs[p.cell] / c.area
+        for (mass, interval, line) in zip(masses, d.ranges, d.lines)
+            a, b = extrema(interval)
+            a <= p.range < b || continue
+            σ = 1.5 * line.sigma
+            z = (p.rate - line(p.range)) / σ
+            density += 0.75 * mass * exp(-z^2 / 2) / ((b-a) * σ * sqrt(2π))
+        end
+        @test p.density ≈ density
+    end
+    logw = [x.loglikelihood - log(p.density) for (x,p) in zip(orbits(sol), points)]
+    w = exp.(logw .- maximum(logw))
+    @test sampleweights(sol) ≈ w ./ sum(w)
 end
 
 @testset "Continuous ranging" begin

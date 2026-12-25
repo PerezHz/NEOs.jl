@@ -176,20 +176,29 @@ function correctrange(work, ctx, A, seed, domain, maxiter; bound = false)
 end
 
 # The minimum in rate at each range is a line in physical (ρ, vρ) coordinates.
-function movridge(fit, bounds, grid::MOVGrid, chi, candidates)
+function rateridge(fit)
     x, y = eachcol(rangejacobian(fit))
     d = dot(y, y)
     isfinite(d) && d > 0 || return nothing
-    σ = inv(sqrt(d))
     slope = -dot(y, x) / d
     r, v = fit.z[5], fit.z[6] - dot(y, fit.residuals) / d
+    isfinite(slope) && isfinite(v) || return nothing
+    return MOVRidge(r, v, slope, inv(sqrt(d)))
+end
+
+function movridge(fit, bounds, grid::MOVGrid, chi, candidates)
+    line = rateridge(fit)
+    isnothing(line) && return nothing
+    return movridge(line, bounds, grid, chi, candidates)
+end
+
+function movridge(line::MOVRidge, bounds, grid::MOVGrid, chi, candidates)
     a, b, lo, hi = bounds
     span = grid.scale == :log ? exp10(b) - exp10(a) : b - a
-    isfinite(slope) && lo <= v <= hi || return nothing
-    min(hi - lo, abs(slope) * span) > 2chi * σ || return nothing
-    line = MOVRidge(r, v, slope, σ)
+    lo <= line.rate <= hi || return nothing
+    min(hi - lo, abs(line.slope) * span) > 2chi * line.sigma || return nothing
     # One local slope need not describe a curved or disconnected set.
-    all(q -> abs(q.z[6] - line(q.z[5])) <= chi * σ, candidates) || return nothing
+    all(q -> abs(q.z[6] - line(q.z[5])) <= chi * line.sigma, candidates) || return nothing
     return line
 end
 

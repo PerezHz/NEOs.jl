@@ -18,7 +18,11 @@ boundness after refitting. With adaptive sampling, fixed
 weights and a flat prior, also try a local correction of the best fitted
 node. If the likelihood increases at least tenfold, draw 75% of the points
 from a Gaussian about the corrected minimum and 25% from the original
-proposal. Use `broad = 1` for uniform proposals alone.
+proposal. If this correction fails and only one coarse range column was
+selected, try fitting the rate at each range. Use the same mixture to
+follow a narrow correlation extending beyond the refined interval if
+the likelihood improves at least tenfold over the coarse grid.
+Use `broad = 1` for uniform proposals alone.
 
 Use `:rejection` for uniform proposals with acceptance probability
 exp(-χ²/2) under fixed Gaussian
@@ -118,6 +122,82 @@ function localrangeproposal(work, ctx, A, method, seed)
     return (; dist, fraction = 0.75, chi2 = fit.S, seed = seed.orbit.id)
 end
 
+# Within each column draw uniformly in physical range and follow the
+# fitted rate at that range, with the same broadening as the local fit.
+struct RateProposal{T}
+    ranges::Vector{Uniform{T}}
+    lines::Vector{MOVRidge{T}}
+    cdf::Vector{T}
+end
+
+function Base.rand(rng::AbstractRNG, p::RateProposal)
+    i = searchsortedlast(p.cdf, rand(rng)) + 1
+    r = rand(rng, p.ranges[i])
+    line = p.lines[i]
+    return r, rand(rng, Normal(line(r), 1.5 * line.sigma))
+end
+
+function pdf(p::RateProposal, x::AbstractVector)
+    r, v = x
+    for (i, interval) in enumerate(p.ranges)
+        minimum(interval) <= r < maximum(interval) || continue
+        line = p.lines[i]
+        mass = i == 1 ? p.cdf[i] : p.cdf[i] - p.cdf[i-1]
+        return mass * pdf(interval, r) * pdf(Normal(line(r), 1.5 * line.sigma), v)
+    end
+    return zero(r)
+end
+
+# Correct only the rate. Refit the angles at each step, as in correctrange.
+function fitrate!(buffer, ctx, A, method, seed)
+    r, v = seed.z[5:6]
+    lo, hi = method.domain.vρ
+    for _ in 1:method.maxiter
+        fit = fitattributable!(buffer, ctx, A, r, v; maxiter = method.maxiter)
+        fit isa Symbol && return nothing
+        line = rateridge(fit)
+        isnothing(line) && return nothing
+        lo < line.rate < hi || return nothing
+        if abs(line.rate - v) <= 1e-3 * line.sigma
+            method.bound && !rangebound(fit.state, ctx) && return nothing
+            j = ceil(Int, (v-lo) / (hi-lo) * method.grid.size[2])
+            return (; seed.i, j, fit.z, fit.S, line, id = seed.orbit.id)
+        end
+        v = line.rate
+    end
+    return nothing
+end
+
+function rateproposal(work, ctx, A, method, seeds, cells, box, refined, best, nchunks, mapchunks)
+    chunks = Iterators.partition(seeds, cld(length(seeds), nchunks))
+    results = mapchunks(chunks) do chunk
+        buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
+        [fitrate!(buffer, ctx, A, method, seed) for seed in chunk]
+    end
+    fits = filter(!isnothing, reduce(vcat, results))
+    isempty(fits) && return nothing
+    seed = argmin(x -> x.S, fits)
+    best - seed.S >= 2log(10) || return nothing
+    filter!(x -> x.S <= seed.S + method.chi^2, fits)
+    length(fits) >= 2 || return nothing
+    grid = method.grid
+    a, b = grid.scale == :log ? exp10.(refined[1:2]) : refined[1:2]
+    any(x -> !(a <= x.z[5] <= b), fits) || return nothing
+    bounds = refinedbounds(box, fits, grid)
+    isnothing(movridge(seed.line, bounds, grid, method.chi, fits)) && return nothing
+
+    # Integrate the Gaussian approximation in rate over each range bin.
+    # This changes only the proposal, not the target density.
+    ranges = [Uniform(cells[x.id].left, cells[x.id].right) for x in fits]
+    masses = [(maximum(r) - minimum(r)) * x.line.sigma * exp((seed.S - x.S)/2)
+              for (x, r) in zip(fits, ranges)]
+    cumulative = cumsum(masses)
+    isfinite(last(cumulative)) && last(cumulative) > 0 || return nothing
+    cumulative ./= last(cumulative)
+    dist = RateProposal(ranges, [x.line for x in fits], cumulative)
+    return (; dist, fraction = 0.75, chi2 = seed.S, seed = seed.id)
+end
+
 function rangingraster(ctx, A, method, work, failures, nchunks, mapchunks)
     grid, domain = method.grid, method.domain
     r = grid.scale == :log ? log10.(domain.ρ) : domain.ρ
@@ -129,11 +209,25 @@ function rangingraster(ctx, A, method, work, failures, nchunks, mapchunks)
     active = trues(length(cells))
     ridge = nothing
     refined = nothing
+    adaptive = grid.adaptive && method.sampler == :importance && method.broad < 1 &&
+        method.prior == domain && length(ctx.idxs) >= 3 &&
+        all(i -> isnothing(poscov(ctx.od.optical[i])), ctx.idxs)
+    seeds = empty(nodes)
     if grid.refine && !isempty(nodes)
         supported = filter(x -> isfinite(rangeprofile(x, ctx, method).score), nodes)
         isempty(supported) && (supported = nodes)
         seed = argmin(x -> x.orbit.chi2, supported)
         candidates = filter(x -> x.orbit.chi2 <= seed.orbit.chi2 + method.chi^2, supported)
+        if adaptive && seed.orbit.chi2 > 2log(10) && all(x -> x.i == seed.i, candidates)
+            # Keep one starting point per column before replacing coarse cells.
+            for x in nodes
+                if isempty(seeds) || last(seeds).i != x.i
+                    push!(seeds, x)
+                elseif x.orbit.chi2 < last(seeds).orbit.chi2
+                    seeds[end] = x
+                end
+            end
+        end
         refined = refinedbounds(box, candidates, grid)
         if grid.adaptive && length(ctx.idxs) >= 3
             ridge = rangingridge(work, ctx, A, seed, OpticalGaussian(), method, refined, candidates)
@@ -184,11 +278,13 @@ function rangingraster(ctx, A, method, work, failures, nchunks, mapchunks)
     best = minimum((x.orbit.chi2 for (x, p) in zip(nodes, profile) if p.bound); init = Inf)
     unbound = minimum((x.orbit.chi2 for (x, p) in zip(nodes, profile) if !p.bound); init = Inf)
     proposal = nothing
-    if grid.adaptive && method.sampler == :importance && method.broad < 1 &&
-       method.prior == domain && length(ctx.idxs) >= 3 && isfinite(peak) &&
-       all(i -> isnothing(poscov(ctx.od.optical[i])), ctx.idxs)
+    if adaptive && isfinite(peak)
         idx = argmax(i -> profile[i].score, eachindex(profile))
         proposal = localrangeproposal(work, ctx, A, method, nodes[idx])
+        if isnothing(proposal) && !isempty(seeds)
+            proposal = rateproposal(work, ctx, A, method, seeds, cells, box, refined,
+                                    seed.orbit.chi2, nchunks, mapchunks)
+        end
     end
     return (; nodes, masses, cells, probs, refined, ridge, edge, best, unbound, proposal)
 end
@@ -356,7 +452,8 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Sy
     info = (; status, measure, method, timing_sigma, mask = ctx.idxs, anchor = trk,
              trials, accepted, outside, rejected, effective, exhausted, failures, gridfailures,
              edge_mass = raster.edge, prefers_unbound = raster.unbound < raster.best,
-             local_proposal = !isnothing(raster.proposal),
+             local_proposal = !isnothing(raster.proposal) && raster.proposal.dist isa MvNormal,
+             rate_proposal = !isnothing(raster.proposal) && raster.proposal.dist isa RateProposal,
              bwdoffset = ctx.params.bwdoffset)
     sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload = (; raster, origins))
     return withnominal(sol, nominal, context)

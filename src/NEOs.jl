@@ -3,6 +3,7 @@ module NEOs
 import Base: RefValue, isless, show, string, getindex, in, zero,
        iszero, isnan, summary, firstindex, lastindex, first, last, wait, isdeprecated
 import Dates: datetime2julian
+import Distributions: pdf
 import LinearAlgebra: issuccess
 import PlanetaryEphemeris as PE
 import PlanetaryEphemeris: semimajoraxis, eccentricity, inclination, argperi, longascnode,
@@ -21,7 +22,7 @@ using AstroMOID: wisric_moid
 using DataFrames: AsTable, DataFrame, nrow, groupby, combine
 using Dates: epochms2datetime
 using DelimitedFiles: readdlm
-using Distributions: Chisq, MvNormal, Normal, Uniform, cdf, pdf, quantile
+using Distributions: Chisq, MvNormal, Normal, Uniform, cdf, quantile
 using Healpix: Resolution, ang2pixRing
 using HORIZONS: smb_spk
 using LinearAlgebra: inv!
@@ -37,7 +38,7 @@ using PlanetaryEphemeris: au, su, ea, mo, yr, RE, Rx, Ry, Rz, R_sun, α_p_sun,
       allocate_c2t_jpl_de440
 using Preferences: @load_preference, @set_preferences!
 using QuadGK: quadgk
-using Random: default_rng, randn!
+using Random: AbstractRNG, default_rng, randn!
 using Roots: Bisection, find_zero, find_zeros
 using SatelliteToolboxTransformations: DCM, EARTH_ANGULAR_SPEED, EopIau1980, EopIau2000A,
       GCRF, ITRF, J2000, JD_J2000, OrbitStateVector, PEF, TIRS, T_ECIs, T_ECIs_IAU_2006,
