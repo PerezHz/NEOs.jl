@@ -69,44 +69,17 @@ function rangeprofile(node, ctx, method)
     return (; score, bound)
 end
 
-# A narrow minimum can fall between grid points, even after refinement.
 # Correct only the proposal, leaving the raster and target density intact.
 function localrangeproposal(work, ctx, A, method, seed)
-    gain = 2log(10)
-    seed.orbit.chi2 > gain || return nothing
-    buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
-    maxiter = method.maxiter
-    fit = fitattributable!(buffer, ctx, A, seed.z[5], seed.z[6]; initial = seed.z[1:4], maxiter)
-    fit isa Symbol && return nothing
-    for _ in 1:maxiter
-        J = rangejacobian(fit)
-        all(isfinite, J) || return nothing
-        F = qr(J)
-        rank(F.R) == 2 || return nothing
-        step = F \ fit.residuals
-        if norm(F.R * step) <= 1e-4
-            seed.orbit.chi2 - fit.S >= gain || return nothing
-            # Broaden the local linear approximation along both axes.
-            R = 1.5 * inv(UpperTriangular(F.R))
-            Σ = Symmetric(R * R')
-            all(isfinite, Σ) && isposdef(Σ) || return nothing
-            dist = MvNormal(collect(fit.z[5:6]), Σ)
-            return (; dist, fraction = 0.75, chi2 = fit.S, seed = seed.orbit.id)
-        end
-        previous = fit.S
-        for k in 0:8
-            s = fit.z[5:6] - step / 2^k
-            insupport(method.domain, s, ctx) || continue
-            trial = fitattributable!(buffer, ctx, A, s[1], s[2]; maxiter)
-            trial isa Symbol && continue
-            trial.S < previous || continue
-            method.bound && !rangebound(trial.state, ctx) && continue
-            fit = trial
-            break
-        end
-        fit.S < previous || return nothing
-    end
-    return nothing
+    correction = correctrange(work, ctx, A, seed, method.domain, method.maxiter; bound = method.bound)
+    isnothing(correction) && return nothing
+    @unpack fit, R = correction
+    # Broaden the local linear approximation along both axes.
+    R = 1.5 * R
+    Σ = Symmetric(R * R')
+    all(isfinite, Σ) && isposdef(Σ) || return nothing
+    dist = MvNormal(collect(fit.z[5:6]), Σ)
+    return (; dist, fraction = 0.75, chi2 = fit.S, seed = seed.orbit.id)
 end
 
 function rangingraster(ctx, A, method, work, failures, nchunks, mapchunks)

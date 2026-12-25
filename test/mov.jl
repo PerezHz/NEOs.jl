@@ -249,6 +249,27 @@ end
     @test sampleweights(split) == sampleweights(sol)
 end
 
+@testset "Minimum between MOV columns" begin
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "2024BX1.txt"))[1:14]
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    m = ManifoldOfVariations(grid = MOVGrid(size = (12, 12), adaptive = true),
+                              measure = MOVSurface())
+    sol = shortarcod(problem, Parameters(m; threads = false), m)
+    info = diagnostics(sol)
+    @test info.recentered
+    @test info.minimum_chi2 < 1
+    @test all(x -> x.pass == 4 && x.area > 0, sol.payload.nodes)
+    @test all(x -> x.chi2 <= info.minimum_chi2 + m.chi^2, orbits(sol))
+    @test info.effective ≈ inv(sum(abs2, sampleweights(sol)))
+    @test allunique(x.id for x in orbits(sol))
+
+    # Concentrating both axes must not remove the tails or change the area.
+    grid = MOVGrid(size = (12, 12), scale = :linear)
+    ridge = NEOs.MOVRidge(0.01, 0.0, 0.3, 1e-5)
+    cells = NEOs.movcells(nothing, grid, (0., 2., -1., 1.), ridge; range_sigma = 1e-6)
+    @test sum(x.area for x in cells) ≈ 4
+end
+
 @testset "Refinement retains coarse minima" begin
     # A very small grid puts the best nearby fit between refined nodes.
     grid = MOVGrid(size = (3, 3))

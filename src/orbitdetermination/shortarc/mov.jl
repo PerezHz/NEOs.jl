@@ -12,7 +12,9 @@ Refine each component of the admissible region independently.
 Set `adaptive = true` to follow a narrow range and range-rate correlation
 in the second pass, using at most `prod(size)` cells per component.
 For a poorly sampled rectangular grid with `MOVSurface()` weights, this
-also allows one local pass with half as many cells along each axis.
+also allows a local pass with half as many cells along each axis.
+If a continuous correction improves the likelihood at least tenfold,
+try centering the grid on the corrected minimum of a single component.
 """
 struct MOVGrid
     size::Tuple{Int, Int}
@@ -84,10 +86,23 @@ end
 
 (line::MOVRidge)(r) = line.rate + line.slope * (r - line.range)
 
-function movcells(A, grid::MOVGrid, bounds, ridge = nothing)
+# Concentrate the interior edges without cutting off either tail.
+function concentratedges!(edges, center, sigma, shift = 0)
+    lo, hi = first(edges), last(edges)
+    c, s = clamp(center, lo, hi), 2sigma
+    u0, u1 = atan((lo - c) / s), atan((hi - c) / s)
+    n = length(edges) - 1
+    for i in 1:n-1
+        edges[i+1] = c + s * tan(u0 + (u1 - u0) * (i + shift) / n)
+    end
+    return edges
+end
+
+function movcells(A, grid::MOVGrid, bounds, ridge = nothing; range_sigma = nothing)
     nx, ny = grid.size
     a, b, lo, hi = bounds
-    xs = Base.range(a, b, length = nx + 1)
+    xs = collect(Base.range(a, b, length = nx + 1))
+    isnothing(range_sigma) || concentratedges!(xs, ridge.range, range_sigma)
     ys = collect(Base.range(lo, hi, length = ny + 1))
     ρ(x) = grid.scale == :log ? exp10(x) : x
     cells = NamedTuple{(:i, :j, :range, :rate, :area, :left, :right, :bottom, :top),
@@ -100,17 +115,13 @@ function movcells(A, grid::MOVGrid, bounds, ridge = nothing)
             # Concentrate cells near the fitted rate without cutting off the
             # tails. Stagger the interior edges by a golden-ratio step so
             # successive columns do not sample the same offsets from the line.
-            c = clamp(ridge(r), lo, hi)
-            s = 2ridge.sigma
-            u0, u1 = atan((lo - c) / s), atan((hi - c) / s)
             shift = mod(i * Base.MathConstants.golden, 1) - 0.5
-            for j in 1:ny-1
-                ys[j+1] = c + s * tan(u0 + (u1 - u0) * (j + shift) / ny)
-            end
+            concentratedges!(ys, ridge(r), ridge.sigma, shift)
         end
         # Clip each column at its physical rate limits. Integrate dρ using
         # physical cell edges, including for a logarithmic range axis.
         left, right = ρ(xs[i]), ρ(xs[i+1])
+        left < right || continue
         for j in 1:ny
             u, v = max(ys[j], first(rates)), min(ys[j+1], last(rates))
             u < v || continue
@@ -125,6 +136,43 @@ end
 function rangejacobian(fit)
     B = fit.jacobian
     return @views B[:,5:6] + B[:,1:4] * fit.sensitivity
+end
+
+insupport(A::AdmissibleRegion, s, ctx) = s in A
+
+# A narrow minimum can fall between grid points, even after refinement.
+function correctrange(work, ctx, A, seed, domain, maxiter; bound = false)
+    gain = 2log(10)
+    seed.orbit.chi2 > gain || return nothing
+    buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
+    fit = fitattributable!(buffer, ctx, A, seed.z[5], seed.z[6]; initial = seed.z[1:4], maxiter)
+    fit isa Symbol && return nothing
+    for _ in 1:maxiter
+        J = rangejacobian(fit)
+        all(isfinite, J) || return nothing
+        F = qr(J)
+        rank(F.R) == 2 || return nothing
+        step = F \ fit.residuals
+        if norm(F.R * step) <= 1e-4
+            seed.orbit.chi2 - fit.S >= gain || return nothing
+            R = inv(UpperTriangular(F.R))
+            all(isfinite, R) || return nothing
+            return (; fit, R)
+        end
+        previous = fit.S
+        for k in 0:8
+            s = fit.z[5:6] - step / 2^k
+            insupport(domain, s, ctx) || continue
+            trial = fitattributable!(buffer, ctx, A, s[1], s[2]; maxiter)
+            trial isa Symbol && continue
+            trial.S < previous || continue
+            bound && !rangebound(trial.state, ctx) && continue
+            fit = trial
+            break
+        end
+        fit.S < previous || return nothing
+    end
+    return nothing
 end
 
 # The minimum in rate at each range is a line in physical (ρ, vρ) coordinates.
@@ -167,6 +215,17 @@ function movweights(nodes)
     all(isfinite, logs) || return nothing, nothing
     weights = exp.(logs .- maximum(logs))
     return weights, sum(weights)^2 / sum(abs2, weights)
+end
+
+# Replace the quadrature, never add a second copy of the same area.
+function refinedsurface!(trial, best, effective, chi)
+    isempty(trial) && return nothing
+    minimum_chi2 = minimum(x -> x.orbit.chi2, trial)
+    minimum_chi2 <= best || return nothing
+    filter!(x -> x.orbit.chi2 <= minimum_chi2 + chi^2, trial)
+    w, n = movweights(trial)
+    (isnothing(n) || n <= effective) && return nothing
+    return trial, w, n, minimum_chi2
 end
 
 struct MOVNode{T <: Real}
@@ -375,15 +434,35 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Ma
             trial = empty(nodes)
             movpass!(trial, failures, work, ctx, A, method, likelihood, [component => box],
                      3, nchunks, mapchunks; sampling)
-            minimum_chi2 = minimum(x -> x.orbit.chi2, trial; init = T(Inf))
-            if minimum_chi2 <= best
-                filter!(x -> x.orbit.chi2 <= minimum_chi2 + method.chi^2, trial)
-                w, n = movweights(trial)
-                if !isnothing(n) && n > effective
-                    # Replace the old cells rather than counting their area twice.
-                    nodes, weights, effective, best = trial, w, n, minimum_chi2
-                    localized = true
-                end
+            surface = refinedsurface!(trial, best, effective, method.chi)
+            if !isnothing(surface)
+                nodes, weights, effective, best = surface
+                localized = true
+            end
+        end
+    end
+    # A narrow minimum may lie between columns even after local refinement.
+    # Use the marginal range error and the conditional rate error in physical
+    # units. Replace the quadrature only if it resolves a better minimum.
+    recentered = false
+    if method.grid.adaptive && !isnothing(effective) && likelihood isa OpticalGaussian &&
+       numberofcomponents(A) == 1 && minimum(method.grid.size) >= 4
+        seed = argmin(x -> x.orbit.chi2, Iterators.flatten((nodes, minima)))
+        correction = correctrange(work, ctx, A, seed, A, method.maxiter)
+        if !isnothing(correction)
+            @unpack fit, R = correction
+            x, y = eachcol(rangejacobian(fit))
+            line = MOVRidge(fit.z[5], fit.z[6], -dot(x, y) / dot(y, y), inv(norm(y)))
+            grid = MOVGrid(size = method.grid.size .÷ 2, scale = :linear)
+            cells = movcells(A, grid, movbounds(A, 1, grid), line; range_sigma = norm(R[1,:]))
+            trial = empty(nodes)
+            fitcells!(trial, failures, work, ctx, A, method, likelihood, cells,
+                      3prod(method.grid.size), grid.size[2], 1, 4, nchunks, mapchunks)
+            surface = refinedsurface!(trial, fit.S + 1, effective, method.chi)
+            if !isnothing(surface)
+                nodes, weights, effective, best = surface
+                empty!(minima)
+                recentered = true
             end
         end
     end
@@ -397,7 +476,8 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Ma
         isempty(failures) && isnothing(warning) && !missed_minimum ? :success : :partial
     adapted = sort!(collect(keys(ridges)))
     info = (; status, measure, method, likelihood, timing_sigma, mask = ctx.idxs, anchor = ctx.anchor, effective,
-             failures, warning, missed_minimum, adapted, localized, minimum_chi2 = best, bwdoffset = ctx.params.bwdoffset)
+             failures, warning, missed_minimum, adapted, localized, recentered,
+             minimum_chi2 = best, bwdoffset = ctx.params.bwdoffset)
     payload = (; nodes, coarse, region = A)
     sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload)
     return withnominal(sol, nominal, context)
