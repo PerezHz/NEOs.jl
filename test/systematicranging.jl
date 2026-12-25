@@ -53,6 +53,50 @@ const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
     @test diagnostics(shortarcod(single, method)).status == :no_solution
 end
 
+@testset "Sampling across the escape boundary" begin
+    # With two observations the likelihood is constant. An unbound center
+    # next to a bound fit should receive half its proposal density, but no
+    # raster mass. Cells farther away retain only the uniform component.
+    box = FlatRangePrior(domain.ρ, (-0.04, 0.04))
+    g = MOVGrid(size = (4, 8), scale = :linear, refine = false)
+    m = SystematicRanging(grid = g, domain = box, conditional = false, samples = 128)
+    sol = shortarcod(pair, m; rng = Xoshiro(42))
+    r = sol.payload.raster
+    ctx = NEOs.ShortArcContext(pair, Parameters(m))
+    bound = [NEOs.rangebound(x.orbit.state, ctx) for x in r.nodes]
+    @test length(r.nodes) == prod(g.size)
+    @test r.masses ≈ bound ./ count(bound) rtol = 1e-6
+    weights = Float64.(bound)
+    supported = r.nodes[bound]
+    for (i, x) in enumerate(r.nodes)
+        bound[i] && continue
+        if any(y -> abs(x.i - y.i) <= 1 && abs(x.j - y.j) <= 1, supported)
+            weights[i] = 0.5
+        end
+    end
+    @test all(in(weights), (0.0, 0.5, 1.0))
+    expected = (1 - m.broad) .* weights ./ sum(weights) .+ m.broad / length(weights)
+    @test r.probs ≈ expected rtol = 1e-6
+    @test diagnostics(sol).accepted == m.samples
+    @test all(x -> NEOs.rangebound(x.state, ctx), orbits(sol))
+    @test any(p -> weights[p.cell] == 0.5, sol.payload.origins)
+    w = [inv(p.density) for p in sol.payload.origins]
+    @test sampleweights(sol) ≈ w ./ sum(w) rtol = 1e-6
+
+    # A fine cell touches two coarse cells, one at a corner. Cap the
+    # density, not the mass, and use the area of each proposed cell.
+    g = MOVGrid(size = (2, 2), scale = :linear)
+    cells = vcat(NEOs.movcells(nothing, g, (0., 4., -1., 1.)),
+                 NEOs.movcells(nothing, g, (0., 2., -1., 0.)))
+    nodes = [(; pass, orbit = (; id)) for (pass, id) in ((1, 3), (1, 4), (2, 8))]
+    profile = [(; bound = false, score = -Inf, logdensity = log(10.)),
+               (; bound = false, score = -Inf, logdensity = log(1.)),
+               (; bound = true, score = log(4.), logdensity = log(4.))]
+    logs = [-Inf, -Inf, log(2.)]
+    NEOs.boundaryproposals!(logs, cells, nodes, profile)
+    @test exp.(logs) ≈ [4., 1., 2.]
+end
+
 @testset "Automatic nominal orbit" begin
     @test_throws ArgumentError AutomaticNominal(max_range_fraction = 0)
     @test_throws ArgumentError AutomaticNominal(max_range_fraction = Inf)

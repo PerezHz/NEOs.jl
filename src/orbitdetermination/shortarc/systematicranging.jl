@@ -12,7 +12,9 @@ and semimajor axis limits of the admissible region do not apply.
 Use a 48 by 48 adaptive [`MOVGrid`](@ref) by default. The `chi` threshold
 controls refinement only. For `:importance`, draw continuous points from
 the raster mixed with a fraction `broad` of uniform proposals, refit each
-point and correct for the proposal density. With adaptive sampling, fixed
+point and correct for the proposal density. When `bound = true`, also sample
+cells with unbound centers next to bound fits, testing each draw for
+boundness after refitting. With adaptive sampling, fixed
 weights and a flat prior, also try a local correction of the best fitted
 node. If the likelihood increases at least tenfold, draw 75% of the points
 from a Gaussian about the corrected minimum and 25% from the original
@@ -65,8 +67,42 @@ end
 function rangeprofile(node, ctx, method)
     bound = rangebound(node.orbit.state, ctx)
     lp = logprior(method.prior, (node.z[5], node.z[6]), ctx)
-    score = method.bound && !bound ? -Inf : node.orbit.loglikelihood + lp
-    return (; score, bound)
+    logdensity = node.orbit.loglikelihood + lp
+    score = method.bound && !bound ? -Inf : logdensity
+    return (; score, bound, logdensity)
+end
+
+# A cell centered on an unbound fit can straddle the escape boundary.
+# For the proposal only, use half the smaller of its density and the
+# largest density of a touching bound cell. Only extend one cell out.
+function boundaryproposals!(logs, cells, nodes, profile)
+    # Within each pass both range edges are ordered. Use physical edges
+    # across the coarse and fine grids, including staggered rate intervals.
+    dr = 16eps(maximum(c -> c.right, cells))
+    dv = 16eps(maximum(c -> max(abs(c.bottom), abs(c.top)), cells))
+    for pass in 1:2
+        idxs = findall(i -> nodes[i].pass == pass && isfinite(profile[i].score),
+                       eachindex(nodes))
+        isempty(idxs) && continue
+        left = [cells[nodes[i].orbit.id].left for i in idxs]
+        right = [cells[nodes[i].orbit.id].right for i in idxs]
+        for (i, p) in enumerate(profile)
+            (p.bound || !isfinite(p.logdensity)) && continue
+            c = cells[nodes[i].orbit.id]
+            lo = searchsortedfirst(right, c.left - dr)
+            hi = searchsortedlast(left, c.right + dr)
+            best = -Inf
+            for k in lo:hi
+                j = idxs[k]
+                t = cells[nodes[j].orbit.id]
+                max(c.bottom, t.bottom) <= min(c.top, t.top) + dv || continue
+                best = max(best, profile[j].score)
+            end
+            isfinite(best) || continue
+            logs[i] = max(logs[i], min(p.logdensity, best) + log(c.area / 2))
+        end
+    end
+    return logs
 end
 
 # Correct only the proposal, leaving the raster and target density intact.
@@ -126,8 +162,14 @@ function rangingraster(ctx, A, method, work, failures, nchunks, mapchunks)
     probs = [active[k] ? c.area : 0.0 for (k, c) in enumerate(cells)]
     probs ./= sum(probs)
     if isfinite(peak)
+        weights = masses
+        if method.bound && method.sampler == :importance && method.broad < 1
+            weights = boundaryproposals!(logs, cells, nodes, profile)
+            weights .= exp.(weights .- maximum(weights))
+            weights ./= sum(weights)
+        end
         probs .*= method.broad
-        for (x, w) in zip(nodes, masses)
+        for (x, w) in zip(nodes, weights)
             probs[x.orbit.id] += (1 - method.broad) * w
         end
     end
