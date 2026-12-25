@@ -1,6 +1,6 @@
 module TestScout
 using Test
-include("capture.jl")
+include("archive.jl")
 
 @testset "Scout observation revisions" begin
     lines = readlines(joinpath(@__DIR__, "../../../test/data/2024BX1.txt"); keep=true)
@@ -28,6 +28,38 @@ include("capture.jl")
     wrong = JSON.parse(response)
     wrong.eph[1].data[1][1] = 2
     @test_throws ErrorException checkproduct(JSON.json(wrong), rev)
+
+    mktempdir() do dir
+        summary = JSON.json((; signature, count=1, data=[object]))
+        detail = JSON.json((; signature, object..., fileMPC=obs, orbits))
+        queries = [summary, detail, summary]
+        getnext(q) = popfirst!(queries)
+        path = only(pollscout(dir; fetch=getnext))
+        @test read(`gzip -dc $(joinpath(path,"scout.json.gz"))`, String) == detail
+        @test JSON.parsefile(joinpath(path,"manifest.json")).hash == rev.hash
+        @test only(pollscout(dir; fetch=getnext)) == path
+        @test isempty(queries)
+        next = merge(object, (; lastRun="2024-01-20 22:13"))
+        @test_throws ErrorException scoutproduct(dir,next;fetch=q->detail)
+        @test_throws ErrorException scoutproduct(dir,next;fetch=q->JSON.json(
+            (; signature, next..., fileMPC=obs, orbits=merge(orbits,(; count=2)))))
+        bad = scoutproduct(dir,merge(next,(; arc="4.5"));
+            fetch=q->JSON.json((; signature, next..., arc="4.5", fileMPC=obs, orbits)))
+        @test !JSON.parsefile(joinpath(bad,"manifest.json")).matched
+        short = merge(next,(; nObs=3))
+        bad = scoutproduct(dir,short;fetch=q->JSON.json((; signature, short..., fileMPC=obs, orbits)))
+        @test !JSON.parsefile(joinpath(bad,"manifest.json")).matched
+        @test length(readdir(joinpath(dir,"matched",id))) == 1
+        xml = """<ades version="2022"><optical><provID>2024 BX1</provID>
+        <trkID>000000000001</trkID><mode>CCD</mode><stn>K88</stn>
+        <obsTime>2024-01-20T21:48:27.360Z</obsTime><ra>116.619417</ra>
+        <dec>45.391194</dec><astCat>Gaia2</astCat></optical></ades>"""
+        mpc(_, ; format, kwargs...) = JSON.json([Dict(format=>format=="XML" ? xml : lines[1])])
+        legacy = legacyproduct(dir,id,"cartesian","000000000001";fetch=mpc)
+        @test JSON.parsefile(joinpath(legacy,"manifest.json")).matched
+        stale = legacyproduct(dir,id,"cartesian","000000000002";fetch=mpc)
+        @test !JSON.parsefile(joinpath(stale,"manifest.json")).matched
+    end
 
     mktempdir() do dir
         fetch(q) = haskey(q,"file") ? raw : response

@@ -4,6 +4,40 @@ Run from the repository root. Capture is opt-in and serial. Use an archive
 outside the checkout. Do not redistribute live snapshots without checking
 the terms of the [NASA/JPL CNEOS Scout API](https://ssd-api.jpl.nasa.gov/doc/scout.html).
 
+## Collecting observations and orbits
+
+Run independent fetch-only jobs under the archive owner's account. For
+example, with absolute paths in JULIA, REPO and ARCHIVE and an existing
+private archive directory, the Scout crontab entry is:
+
+```cron
+*/5 * * * * umask 077; flock -n "$ARCHIVE/scout.lock" "$JULIA" --project="$REPO" "$REPO/scripts/validation/scout/archive.jl" scout "$ARCHIVE/scout"
+```
+
+One summary request per pass, then one serial object request for each
+unseen designation, lastRun, count and arc. Optional last argument: one
+designation. Each raw response includes fileMPC and the sampled orbits.
+Updates with the same summary key between polls can be missed. A count
+or arc discrepancy is stored under review rather than matched. Matching
+does not establish which weights or rejection mask JPL used.
+
+In the existing legacy collector, keep its schedule and original fetch
+of the Cartesian file and trkid sidecar. For each new, complete pair run:
+
+```sh
+flock "$ARCHIVE/legacy.lock" "$JULIA" --project="$REPO" "$REPO/scripts/validation/scout/archive.jl" legacy "$ARCHIVE/legacy" "$DESIG" "$CARTESIAN_FILE" "$TRKIDS"
+```
+
+Pass the sidecar value, not the filename. This step fetches ADES XML and
+OBS80 independently, checking IDs, stations, times and positions. It does
+not generate an orbit or run a fit. Only compare matched snapshots with
+the same MPC80 fingerprint in manifest.json, not nearest timestamps.
+Hashes in the manifest cover the uncompressed contents. Do not run a
+second Scout fetch in the legacy job. Keep the heavier station-specific
+capture below for dedicated ephemeris comparisons.
+
+## Station-specific capture
+
 ```sh
 julia --project=. scripts/validation/scout/test_capture.jl
 julia --project=. scripts/validation/scout/capture.jl summary

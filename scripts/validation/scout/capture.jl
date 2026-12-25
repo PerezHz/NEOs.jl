@@ -43,35 +43,37 @@ function revision(text, id)
              start=round(maximum(date, obs), Second))
 end
 
+function sampleids(cols, rows, required, count)
+    all(in(cols), required) || error("Incomplete fields")
+    0 < count == length(rows) <= 1000 && all(row -> length(row) == length(cols), rows) ||
+        error("Incomplete sample table")
+    length(unique(cols)) == length(cols) || error("Ambiguous table fields")
+    j = findfirst(==("idx"), cols)
+    for i in findall(in(required), cols), row in rows
+        x = tryparse(Float64, string(row[i]))
+        !isnothing(x) && isfinite(x) || error("Invalid value for $(cols[i])")
+    end
+    values = Set(row[j] for row in rows)
+    length(values) == count || error("Invalid sample IDs")
+    return values
+end
+
+orbitids(o) = sampleids(o.fields, o.data, ("idx","qr","ec","inc","epoch","tp","om","w"),
+                        parse(Int, string(o.count)))
+
 function checkproduct(text, rev)
     d = payload(text)
     o = d.object
     (o.objectName, o.lastRun, parse(Int,string(o.nObs))) == (rev.id, rev.run, rev.n) ||
         error("Scout run changed during capture")
     get(o, "arc", rev.arc) == rev.arc || error("Scout arc changed during capture")
-    fields = d.orbits.fields
     skyfields = d["data-fields"]
-    count = parse(Int, string(d.orbits.count))
-    0 < count == length(d.orbits.data) == parse(Int,string(d["orbit-count"])) <= 1000 ||
-        error("Inconsistent sample counts")
-    function ids(cols, rows, required)
-        all(in(cols), required) || error("Incomplete fields")
-        length(rows) == count && all(row -> length(row) == length(cols), rows) ||
-            error("Incomplete sample table")
-        length(unique(cols)) == length(cols) || error("Ambiguous table fields")
-        j = findfirst(==("idx"), cols)
-        for i in findall(in(required), cols), row in rows
-            x = tryparse(Float64, string(row[i]))
-            !isnothing(x) && isfinite(x) || error("Invalid value for $(cols[i])")
-        end
-        values = Set(row[j] for row in rows)
-        length(values) == count || error("Invalid sample IDs")
-        return values
-    end
-    indices = ids(fields, d.orbits.data, ("idx","qr","ec","inc","epoch","tp","om","w"))
+    indices = orbitids(d.orbits)
+    count = parse(Int,string(d["orbit-count"]))
+    count == length(indices) || error("Inconsistent sample counts")
     times = DateTime[]
     for e in d.eph
-        ids(skyfields, e.data, ("idx","ra","dec","rate","pa","neo","re","rs")) == indices ||
+        sampleids(skyfields, e.data, ("idx","ra","dec","rate","pa","neo","re","rs"), count) == indices ||
             error("Unmatched ephemeris samples")
         for x in (e.median.ra, e.median.dec, e["sigma-pos"])
             isfinite(parse(Float64, string(x))) || error("Invalid sky summary")
