@@ -90,11 +90,11 @@ function movcells(A, grid::MOVGrid, bounds, ridge = nothing)
     xs = Base.range(a, b, length = nx + 1)
     ys = collect(Base.range(lo, hi, length = ny + 1))
     ρ(x) = grid.scale == :log ? exp10(x) : x
-    cells = NamedTuple{(:i, :j, :range, :rate, :area),
-                       Tuple{Int, Int, typeof(a), typeof(a), typeof(a)}}[]
+    cells = NamedTuple{(:i, :j, :range, :rate, :area, :left, :right, :bottom, :top),
+                       Tuple{Int, Int, Vararg{typeof(a),7}}}[]
     for i in 1:nx
         r = ρ((xs[i] + xs[i+1]) / 2)
-        rates = rangerates(A, r)
+        rates = isnothing(A) ? (lo, hi) : rangerates(A, r)
         length(rates) == 2 || continue
         if !isnothing(ridge)
             # Concentrate cells near the fitted rate without cutting off the
@@ -110,22 +110,26 @@ function movcells(A, grid::MOVGrid, bounds, ridge = nothing)
         end
         # Clip each column at its physical rate limits. Integrate dρ using
         # physical cell edges, including for a logarithmic range axis.
-        width = ρ(xs[i+1]) - ρ(xs[i])
+        left, right = ρ(xs[i]), ρ(xs[i+1])
         for j in 1:ny
             u, v = max(ys[j], first(rates)), min(ys[j+1], last(rates))
             u < v || continue
-            push!(cells, (; i, j, range = r, rate = (u + v) / 2, area = width * (v - u)))
+            push!(cells, (; i, j, range = r, rate = (u + v) / 2, area = (right-left) * (v-u),
+                            left, right, bottom = u, top = v))
         end
     end
     return cells
 end
 
-# Linearize the fitted residuals, not the residuals at fixed angles. The
-# minimum in rate at each range is a line in physical (ρ, vρ) coordinates.
-function movridge(fit, bounds, grid::MOVGrid, chi, candidates)
+# Linearize the fitted residuals, not the residuals at fixed angles.
+function rangejacobian(fit)
     B = fit.jacobian
-    J = @views B[:,5:6] + B[:,1:4] * fit.sensitivity
-    x, y = eachcol(J)
+    return @views B[:,5:6] + B[:,1:4] * fit.sensitivity
+end
+
+# The minimum in rate at each range is a line in physical (ρ, vρ) coordinates.
+function movridge(fit, bounds, grid::MOVGrid, chi, candidates)
+    x, y = eachcol(rangejacobian(fit))
     d = dot(y, y)
     isfinite(d) && d > 0 || return nothing
     σ = inv(sqrt(d))
@@ -177,45 +181,95 @@ struct MOVNode{T <: Real}
     area::T
 end
 
+function rangingcontext(od, params, anchor, timing_sigma, nchunks)
+    nchunks > 0 || throw(ArgumentError("Expected a positive number of chunks"))
+    if !isnothing(timing_sigma)
+        w, timing_sigma = timingweights(od, timing_sigma)
+        od = ODProblem(od.dynamics, od.optical, od.tracklets, nothing, w, od.debias, od.satellite_gap)
+    end
+    ctx = ShortArcContext(od, params; anchor)
+    return ctx, timing_sigma
+end
+
+function rangingbuffer(ctx, A, ρmax, likelihood, mapchunks)
+    @unpack od, params = ctx
+    offset = params.bwdoffset + ρmax / c_au_per_day
+    p = Parameters(params; bwdoffset = offset)
+    if mapchunks !== map && likelihood isa OpticalGaussian
+        # Send the workers only the applied catalogue corrections and the
+        # part of the ephemerides needed to fit the observations.
+        if od.debias isa Union{Eggl20, Farnocchia15}
+            od = ODProblem(od.dynamics, od.optical, od.tracklets, nothing, od.weights,
+                           SourceDebiasing(debias(od.debias)), od.satellite_gap)
+        end
+        t0, tf = dtutc2days.(minmaxdates(view(od.optical, ctx.idxs)))
+        tlim = (t0 - p.bwdoffset, tf + p.fwdoffset)
+        p = Parameters(p; eph_su = EphemerisEvaluationBuffer(p.eph_su, tlim, p.order).eph,
+                          eph_ea = EphemerisEvaluationBuffer(p.eph_ea, tlim, p.order).eph)
+    end
+    ctx = ShortArcContext(od, p, ctx.anchor, ctx.jd, ctx.idxs)
+    work = mapchunks === map ? AttributableBuffer(ctx, A) : nothing
+    return ctx, work
+end
+
+function rangingridge(work, ctx, A, seed, likelihood, method, box, candidates)
+    # Recover just this Jacobian instead of storing one per cell.
+    buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
+    z = seed.z
+    fit = fitattributable!(buffer, ctx, A, z[5], z[6]; initial = z[1:4],
+                           likelihood, maxiter = method.maxiter)
+    fit isa Symbol && return nothing
+    return movridge(fit, box, method.grid, method.chi, candidates)
+end
+
+function ridgegrid(grid, ridge)
+    if !isnothing(ridge)
+        # Spend more of the same cell budget along the ridge. Both axes
+        # still increase in resolution as the input grid is refined.
+        ny = min(grid.size[2], max(8, ceil(Int, sqrt(2grid.size[2]))))
+        grid = MOVGrid(size = (prod(grid.size) ÷ ny, ny), scale = grid.scale)
+    end
+    return grid
+end
+
+function fitcells!(nodes::Vector{MOVNode{T}}, failures, work, ctx, A, method, likelihood,
+                   cells, offset, stride, component, pass, nchunks, mapchunks) where {T}
+    isempty(cells) && return
+    chunks = Iterators.partition(cells, cld(length(cells), nchunks))
+    results = mapchunks(chunks) do chunk
+        # Keep one buffer across passes locally, or one per remote batch.
+        buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
+        fitted = MOVNode{T}[]
+        failed = Dict{Symbol,Int}()
+        for cell in chunk
+            fit = fitattributable!(buffer, ctx, A, cell.range, cell.rate;
+                                   likelihood, maxiter = method.maxiter)
+            if fit isa Symbol
+                failed[fit] = get(failed, fit, 0) + 1
+                continue
+            end
+            id = offset + (cell.i-1)*stride + cell.j
+            orbit = ShortArcOrbit(id, fit.state, fit.S, fit.l)
+            push!(fitted, MOVNode(orbit, fit.z, fit.covariance, fit.sensitivity,
+                                  component, pass, cell.i, cell.j, cell.area))
+        end
+        return fitted, failed
+    end
+    for (fitted, failed) in results
+        append!(nodes, fitted)
+        mergewith!(+, failures, failed)
+    end
+end
+
 function movpass!(nodes::Vector{MOVNode{T}}, failures, work, ctx, A, method, likelihood,
                   boxes, pass, nchunks, mapchunks; ridges = nothing, sampling = method.grid) where {T}
     for (component, bounds) in boxes
-        grid = sampling
         ridge = isnothing(ridges) ? nothing : get(ridges, component, nothing)
-        if !isnothing(ridge)
-            # Spend more of the same cell budget along the ridge. Both axes
-            # still increase in resolution as the input grid is refined.
-            ny = min(grid.size[2], max(8, ceil(Int, sqrt(2grid.size[2]))))
-            grid = MOVGrid(size = (prod(grid.size) ÷ ny, ny), scale = grid.scale)
-        end
-        stride = grid.size[2]
+        grid = ridgegrid(sampling, ridge)
         cells = movcells(A, grid, bounds, ridge)
-        isempty(cells) && continue
-        chunks = Iterators.partition(cells, cld(length(cells), nchunks))
-        results = mapchunks(chunks) do chunk
-            # Keep one buffer across passes locally, or one per remote batch.
-            buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
-            fitted = MOVNode{T}[]
-            failed = Dict{Symbol,Int}()
-            for cell in chunk
-                fit = fitattributable!(buffer, ctx, A, cell.range, cell.rate;
-                                       likelihood, maxiter = method.maxiter)
-                if fit isa Symbol
-                    failed[fit] = get(failed, fit, 0) + 1
-                    continue
-                end
-                id = ((pass-1)*numberofcomponents(A) + component-1)*prod(method.grid.size) +
-                    (cell.i-1)*stride + cell.j
-                orbit = ShortArcOrbit(id, fit.state, fit.S, fit.l)
-                push!(fitted, MOVNode(orbit, fit.z, fit.covariance, fit.sensitivity,
-                                      component, pass, cell.i, cell.j, cell.area))
-            end
-            return fitted, failed
-        end
-        for (fitted, failed) in results
-            append!(nodes, fitted)
-            mergewith!(+, failures, failed)
-        end
+        offset = ((pass-1)*numberofcomponents(A) + component-1)*prod(method.grid.size)
+        fitcells!(nodes, failures, work, ctx, A, method, likelihood, cells, offset,
+                  grid.size[2], component, pass, nchunks, mapchunks)
     end
 end
 
@@ -248,12 +302,7 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Ma
                     anchor = nothing, likelihood = OpticalGaussian(), timing_sigma = nothing,
                     nominal = NoNominal(), context = nothing,
                     nchunks::Int = 1, mapchunks = map) where {D,T}
-    nchunks > 0 || throw(ArgumentError("Expected a positive number of chunks"))
-    if !isnothing(timing_sigma)
-        w, timing_sigma = timingweights(od, timing_sigma)
-        od = ODProblem(od.dynamics, od.optical, od.tracklets, nothing, w, od.debias, od.satellite_gap)
-    end
-    ctx = ShortArcContext(od, params; anchor)
+    ctx, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
     A = isnothing(ctx.anchor) ? zero(AdmissibleRegion{T}) : AdmissibleRegion(ctx.anchor, params)
     nodes = MOVNode{T}[]
     minima = empty(nodes)
@@ -264,22 +313,7 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Ma
     if iszero(A)
         failures[isnothing(ctx.anchor) ? :anchor : :region] = 1
     else
-        offset = params.bwdoffset + last(rangedomain(A)) / c_au_per_day
-        p = Parameters(params; bwdoffset = offset)
-        if mapchunks !== map && likelihood isa OpticalGaussian
-            # Send the workers only the applied catalogue corrections and the
-            # part of the ephemerides needed to fit the observations.
-            if od.debias isa Union{Eggl20, Farnocchia15}
-                od = ODProblem(od.dynamics, od.optical, od.tracklets, nothing, od.weights,
-                               SourceDebiasing(debias(od.debias)), od.satellite_gap)
-            end
-            t0, tf = dtutc2days.(minmaxdates(view(od.optical, ctx.idxs)))
-            tlim = (t0 - p.bwdoffset, tf + p.fwdoffset)
-            p = Parameters(p; eph_su = EphemerisEvaluationBuffer(p.eph_su, tlim, p.order).eph,
-                              eph_ea = EphemerisEvaluationBuffer(p.eph_ea, tlim, p.order).eph)
-        end
-        ctx = ShortArcContext(od, p, ctx.anchor, ctx.jd, ctx.idxs)
-        work = mapchunks === map ? AttributableBuffer(ctx, A) : nothing
+        ctx, work = rangingbuffer(ctx, A, last(rangedomain(A)), likelihood, mapchunks)
         boxes = [i => movbounds(A, i, method.grid) for i in 1:numberofcomponents(A)]
         movpass!(nodes, failures, work, ctx, A, method, likelihood, boxes, 1, nchunks, mapchunks)
         if !isempty(nodes)
@@ -296,13 +330,7 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Ma
                     box = refinedbounds(bounds, candidates, method.grid)
                     push!(refined, component => box)
                     if method.grid.adaptive && length(ctx.idxs) >= 3
-                        # Recover just this Jacobian instead of storing one per cell.
-                        buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
-                        z = seed.z
-                        fit = fitattributable!(buffer, ctx, A, z[5], z[6]; initial = z[1:4],
-                                               likelihood, maxiter = method.maxiter)
-                        fit isa Symbol && continue
-                        line = movridge(fit, box, method.grid, method.chi, candidates)
+                        line = rangingridge(work, ctx, A, seed, likelihood, method, box, candidates)
                         isnothing(line) || (ridges[component] = line)
                     end
                 end
@@ -372,7 +400,11 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Ma
              failures, warning, missed_minimum, adapted, localized, minimum_chi2 = best, bwdoffset = ctx.params.bwdoffset)
     payload = (; nodes, coarse, region = A)
     sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload)
+    return withnominal(sol, nominal, context)
+end
+
+function withnominal(sol, nominal, context)
     nominal isa NoNominal && return sol
     choice = selectnominal(sol, nominal, context)
-    return ShortArcSolution(sol.dynamics, sol.jd, samples, sol.masses, info, payload, choice)
+    return ShortArcSolution(sol.dynamics, sol.jd, sol.samples, sol.masses, sol.info, sol.payload, choice)
 end

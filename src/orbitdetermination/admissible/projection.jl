@@ -79,15 +79,17 @@ end
 Convert attributable elements `attr` to barycentric cartesian
 coordinates. The admissible region fixes the reference epoch.
 """
-function attr2bary(A::AdmissibleRegion, attr::AbstractVector)
+attr2bary(A::AdmissibleRegion, attr::AbstractVector) = attr2bary(A.observer, A.sun, attr)
+
+function attr2bary(observer, sun, attr::AbstractVector)
     # Unfold
     α, δ, v_α, v_δ, ρ, v_ρ = attr
     # Line of sight vectors
     ρ_unit, ρ_α, ρ_δ = topounitpdv(α, δ)
     # Barycentric position
-    r = A.observer[1:3] + ρ * ρ_unit + A.sun[1:3]
+    r = observer[1:3] + ρ * ρ_unit + sun[1:3]
     # Barycentric velocity
-    v = A.observer[4:6] + v_ρ * ρ_unit + ρ * v_α * ρ_α + ρ * v_δ * ρ_δ + A.sun[4:6]
+    v = observer[4:6] + v_ρ * ρ_unit + ρ * v_α * ρ_α + ρ * v_δ * ρ_δ + sun[4:6]
     # Barycentric state vector
     return vcat(r, v)
 end

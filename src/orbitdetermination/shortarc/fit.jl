@@ -1,3 +1,15 @@
+# Systematic ranging needs the anchor geometry even when the admissible
+# region is empty. Do not apply the MOV magnitude and semimajor axis limits.
+struct RangingFrame{T}
+    anchor::OpticalTracklet{T}
+    observer::Vector{T}
+    sun::Vector{T}
+    bwdoffset::T
+end
+
+date(A::RangingFrame) = date(A.anchor)
+attr2bary(A::RangingFrame, z::AbstractVector) = attr2bary(A.observer, A.sun, z)
+
 # Work space shared by the nodes of a range and range-rate grid.
 struct AttributableBuffer{T, B}
     dz::Vector{TaylorN{T}}
@@ -5,7 +17,7 @@ struct AttributableBuffer{T, B}
     buffer::B
 end
 
-function AttributableBuffer(ctx, A::AdmissibleRegion{T}) where {T}
+function AttributableBuffer(ctx, A::Union{AdmissibleRegion{T}, RangingFrame{T}}) where {T}
     @unpack od, params, idxs = ctx
     set_od_order(T, 1)
     dz = [TaylorN(T, i, order = 1) for i in 1:6]
@@ -23,13 +35,22 @@ Return the state at the common epoch, the conditional covariance and the
 Gauss-Newton derivatives with respect to physical range and range rate.
 The corrections minimize chi-square with weights frozen at each iteration.
 """
-function fitattributable!(work, ctx, A::AdmissibleRegion{T}, ρ, vρ;
-                          initial = (A.ra, A.dec, A.vra, A.vdec), maxiter = 10,
+function fitattributable!(work, ctx, A::Union{AdmissibleRegion{T}, RangingFrame{T}}, ρ, vρ;
+                          initial = nothing, maxiter = 10,
                           likelihood = OpticalGaussian()) where {T}
     @unpack od, params, idxs = ctx
     @unpack dz, res, buffer = work
     maxiter > 0 || throw(ArgumentError("Expected at least one iteration"))
     ρ > 0 && isfinite(ρ) && isfinite(vρ) || return :domain
+    if A isa RangingFrame
+        # Reserve the full interval in the buffer, but only integrate the
+        # extra light time required at this range.
+        params = Parameters(params; bwdoffset = A.bwdoffset + ρ / c_au_per_day)
+    end
+    if isnothing(initial)
+        trk = A isa RangingFrame ? A.anchor : A
+        initial = (trk.ra, trk.dec, trk.vra, trk.vdec)
+    end
     length(initial) == 4 || throw(DimensionMismatch("Expected four angles and rates"))
     z = T[initial..., ρ, vρ]
     previous = copy(z)

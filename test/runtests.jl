@@ -12,6 +12,7 @@ testfiles = (
     "bk.jl",
     "shortarc.jl",
     "mov.jl",
+    "systematicranging.jl",
     "impactmonitoring.jl",
     "recipes.jl",
     "aqua.jl",

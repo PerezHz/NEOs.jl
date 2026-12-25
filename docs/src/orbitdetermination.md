@@ -273,6 +273,48 @@ Single positions have no measured rate. This option does not shift times
 or model systematic clock errors. Leave it off (the default) if positional
 uncertainties already include timing errors.
 
+### Systematic ranging
+
+Following [Farnocchia2015b](@cite), fit the four angular coordinates
+on a grid of range and range rate. Unlike the MOV surface measure, the
+profile density uses the likelihood at the fit times the range-plane
+prior. The default prior is flat in physical range and range rate, even
+when the range axis is logarithmic. Heliocentrically unbound fits have
+zero weight by default. This test is applied before perturbing the angles.
+
+```julia
+using Random: Xoshiro
+
+domain = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))  # au, au/day
+method = SystematicRanging(; domain, samples = 1000)
+sol = shortarcod(od, method; rng = Xoshiro(42))
+diagnostics(sol)
+```
+
+The default importance sampler mixes the raster probabilities with a
+uniform proposal over the entire rectangle. With an adaptive grid, fixed
+weights and the default flat prior, it also tries to improve the best
+supported fit in range and range rate. If the profile likelihood increases
+at least tenfold, it draws 75% of proposals from a Gaussian around this
+minimum, with the local standard deviations multiplied by 1.5. The other
+25% still sample the original proposal. Check `diagnostics(sol).local_proposal`
+to see whether this correction was used.
+
+At each proposed point the sampler refits the angles and divides the
+profile density by the full mixture density. The angular coordinates
+are then drawn from the conditional Gaussian. Use `sampleweights(sol)`
+and call `predictsky` without additional conditional draws. Each orbit's
+reported chi-square is evaluated after the draw, not used to weight it again.
+
+Use `sampler = :raster` to return just the fitted nodes, or
+`sampler = :rejection` for uniform proposals with fixed observation
+weights. The latter can exhaust `maxtrials` on a narrow distribution.
+Check `diagnostics(sol)` for failures, effective sample size and the
+probability in outermost raster cells. Increase the domain if the grid
+truncates a likely solution. A small edge mass does not rule out an
+unresolved mode. For predictions, allow enough backward propagation
+time for light to travel from the most distant members.
+
 ## References
 ```@bibliography
 Pages = ["orbitdetermination.md"]

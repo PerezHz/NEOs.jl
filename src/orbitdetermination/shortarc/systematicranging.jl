@@ -1,0 +1,346 @@
+"""
+    SystematicRanging(; grid, domain, prior = domain, bound = true, sampler = :importance,
+                      samples = 1000, maxtrials = 10samples, conditional = true,
+                      broad = 0.02, chi = 5, maxiter = 10)
+
+Fit the four angular coordinates at fixed topocentric range and range rate.
+The default prior is uniform per au and au/day on
+`FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))`. By default assign zero mass
+to heliocentrically unbound *fits*, before drawing the angles. The magnitude
+and semimajor axis limits of the admissible region do not apply.
+
+Use a 48 by 48 adaptive [`MOVGrid`](@ref) by default. The `chi` threshold
+controls refinement only. For `:importance`, draw continuous points from
+the raster mixed with a fraction `broad` of uniform proposals, refit each
+point and correct for the proposal density. With adaptive sampling, fixed
+weights and a flat prior, also try a local correction of the best fitted
+node. If the likelihood increases at least tenfold, draw 75% of the points
+from a Gaussian about the corrected minimum and 25% from the original
+proposal. Use `broad = 1` for uniform proposals alone.
+
+Use `:rejection` for uniform proposals with acceptance probability
+exp(-χ²/2) under fixed Gaussian
+weights and the flat prior. Both methods draw conditional Gaussian angular
+errors unless `conditional = false`. Use `:raster` for the weighted fitted
+nodes alone. No surface or conditional covariance determinant is applied.
+"""
+struct SystematicRanging{P} <: AbstractShortArcMethod
+    grid::MOVGrid
+    domain::FlatRangePrior{Float64}
+    prior::P
+    bound::Bool
+    sampler::Symbol
+    samples::Int
+    maxtrials::Int
+    conditional::Bool
+    broad::Float64
+    chi::Float64
+    maxiter::Int
+    function SystematicRanging(; grid = MOVGrid(size = (48, 48), adaptive = true),
+                               domain = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05)),
+                               prior = domain, bound = true, sampler = :importance,
+                               samples::Int = 1000, maxtrials::Int = 10samples,
+                               conditional = true, broad = 0.02, chi = 5, maxiter::Int = 10)
+        sampler in (:importance, :rejection, :raster) || throw(ArgumentError("Unknown sampler"))
+        sampler == :rejection && prior != domain &&
+            throw(ArgumentError("Rejection requires a flat prior on the search domain"))
+        grid.scale == :log && first(domain.ρ) <= 0 &&
+            throw(ArgumentError("Logarithmic ranges must be positive"))
+        0 < broad <= 1 && 0 < samples <= maxtrials ||
+            throw(ArgumentError("Invalid sample count or uniform fraction"))
+        isfinite(chi) && chi > 0 && maxiter > 0 || throw(ArgumentError("Invalid fit limits"))
+        new{typeof(prior)}(grid, domain, prior, bound, sampler, samples, maxtrials,
+                           conditional, broad, chi, maxiter)
+    end
+end
+
+Parameters(::SystematicRanging; kwargs...) = Parameters(ManifoldOfVariations(); kwargs...)
+
+# Test the fitted state at the common epoch, not the initial angular guess.
+function rangebound(state, ctx)
+    x = state .- ctx.params.eph_su(ctx.jd - JD_J2000)
+    return norm(view(x, 1:3)) * sum(abs2, view(x, 4:6)) < 2μ_S
+end
+
+function rangeprofile(node, ctx, method)
+    bound = rangebound(node.orbit.state, ctx)
+    lp = logprior(method.prior, (node.z[5], node.z[6]), ctx)
+    score = method.bound && !bound ? -Inf : node.orbit.loglikelihood + lp
+    return (; score, bound)
+end
+
+# A narrow minimum can fall between grid points, even after refinement.
+# Correct only the proposal, leaving the raster and target density intact.
+function localrangeproposal(work, ctx, A, method, seed)
+    gain = 2log(10)
+    seed.orbit.chi2 > gain || return nothing
+    buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
+    maxiter = method.maxiter
+    fit = fitattributable!(buffer, ctx, A, seed.z[5], seed.z[6]; initial = seed.z[1:4], maxiter)
+    fit isa Symbol && return nothing
+    for _ in 1:maxiter
+        J = rangejacobian(fit)
+        all(isfinite, J) || return nothing
+        F = qr(J)
+        rank(F.R) == 2 || return nothing
+        step = F \ fit.residuals
+        if norm(F.R * step) <= 1e-4
+            seed.orbit.chi2 - fit.S >= gain || return nothing
+            # Broaden the local linear approximation along both axes.
+            R = 1.5 * inv(UpperTriangular(F.R))
+            Σ = Symmetric(R * R')
+            all(isfinite, Σ) && isposdef(Σ) || return nothing
+            dist = MvNormal(collect(fit.z[5:6]), Σ)
+            return (; dist, fraction = 0.75, chi2 = fit.S, seed = seed.orbit.id)
+        end
+        previous = fit.S
+        for k in 0:8
+            s = fit.z[5:6] - step / 2^k
+            insupport(method.domain, s, ctx) || continue
+            trial = fitattributable!(buffer, ctx, A, s[1], s[2]; maxiter)
+            trial isa Symbol && continue
+            trial.S < previous || continue
+            method.bound && !rangebound(trial.state, ctx) && continue
+            fit = trial
+            break
+        end
+        fit.S < previous || return nothing
+    end
+    return nothing
+end
+
+function rangingraster(ctx, A, method, work, failures, nchunks, mapchunks)
+    grid, domain = method.grid, method.domain
+    r = grid.scale == :log ? log10.(domain.ρ) : domain.ρ
+    box = (r..., domain.vρ...)
+    cells = movcells(nothing, grid, box)
+    nodes = MOVNode{typeof(ctx.jd)}[]
+    fitcells!(nodes, failures, work, ctx, A, method, OpticalGaussian(), cells, 0,
+              grid.size[2], 1, 1, nchunks, mapchunks)
+    active = trues(length(cells))
+    ridge = nothing
+    refined = nothing
+    if grid.refine && !isempty(nodes)
+        supported = filter(x -> isfinite(rangeprofile(x, ctx, method).score), nodes)
+        isempty(supported) && (supported = nodes)
+        seed = argmin(x -> x.orbit.chi2, supported)
+        candidates = filter(x -> x.orbit.chi2 <= seed.orbit.chi2 + method.chi^2, supported)
+        refined = refinedbounds(box, candidates, grid)
+        if grid.adaptive && length(ctx.idxs) >= 3
+            ridge = rangingridge(work, ctx, A, seed, OpticalGaussian(), method, refined, candidates)
+        end
+        finegrid = ridgegrid(grid, ridge)
+        fine = movcells(nothing, finegrid, refined, ridge)
+        # Replace whole coarse cells, retaining the tails outside the zoom.
+        # Keep the original IDs so each fit indexes its physical cell.
+        a, b, lo, hi = refined
+        for (k, c) in enumerate(cells)
+            u = grid.scale == :log ? log10(c.range) : c.range
+            active[k] = !(a <= u <= b && lo <= c.rate <= hi)
+        end
+        filter!(x -> active[x.orbit.id], nodes)
+        fitcells!(nodes, failures, work, ctx, A, method, OpticalGaussian(), fine, length(cells),
+                  finegrid.size[2], 1, 2, nchunks, mapchunks)
+        append!(active, trues(length(fine)))
+        append!(cells, fine)
+    end
+    profile = [rangeprofile(x, ctx, method) for x in nodes]
+    logs = [p.score + log(x.area) for (x, p) in zip(nodes, profile)]
+    peak = maximum(logs; init = -Inf)
+    masses = isfinite(peak) ? exp.(logs .- peak) : zeros(length(nodes))
+    isfinite(peak) && (masses ./= sum(masses))
+    # Even cells with a failed fit at the center can contain valid orbits.
+    probs = [active[k] ? c.area : 0.0 for (k, c) in enumerate(cells)]
+    probs ./= sum(probs)
+    if isfinite(peak)
+        probs .*= method.broad
+        for (x, w) in zip(nodes, masses)
+            probs[x.orbit.id] += (1 - method.broad) * w
+        end
+    end
+    edge = 0.0
+    for (x, w) in zip(nodes, masses)
+        c = cells[x.orbit.id]
+        if c.left ≈ first(domain.ρ) || c.right ≈ last(domain.ρ) ||
+           c.bottom ≈ first(domain.vρ) || c.top ≈ last(domain.vρ)
+            edge += w
+        end
+    end
+    best = minimum((x.orbit.chi2 for (x, p) in zip(nodes, profile) if p.bound); init = Inf)
+    unbound = minimum((x.orbit.chi2 for (x, p) in zip(nodes, profile) if !p.bound); init = Inf)
+    proposal = nothing
+    if grid.adaptive && method.sampler == :importance && method.broad < 1 &&
+       method.prior == domain && length(ctx.idxs) >= 3 && isfinite(peak) &&
+       all(i -> isnothing(poscov(ctx.od.optical[i])), ctx.idxs)
+        idx = argmax(i -> profile[i].score, eachindex(profile))
+        proposal = localrangeproposal(work, ctx, A, method, nodes[idx])
+    end
+    return (; nodes, masses, cells, probs, refined, ridge, edge, best, unbound, proposal)
+end
+
+# Draw uniformly in physical cells, also for a logarithmic grid. Use the
+# full proposal density regardless of which component supplied the point.
+function rangeproposals(rng, method, raster, n)
+    @unpack cells, probs, proposal = raster
+    cdf = cumsum(probs)
+    cdf[end] = 1
+    return map(1:n) do i
+        if !isnothing(proposal) && rand(rng) < proposal.fraction
+            ρ, vρ = rand(rng, proposal.dist)
+            k = findfirst(eachindex(cells)) do j
+                c = cells[j]
+                probs[j] > 0 && c.left <= ρ < c.right && c.bottom <= vρ < c.top
+            end
+            # Count draws outside the rectangle instead of truncating and
+            # renormalizing just the Gaussian part of the mixture.
+            isnothing(k) && return (; i, j = 1, range = ρ, rate = vρ, area = 0.,
+                                      cell = 0, density = 0.)
+            area = cells[k].area
+            density = probs[k] / area
+        else
+            if method.sampler == :rejection
+                a, b = method.domain.ρ
+                u, v = method.domain.vρ
+                k, density = 0, inv((b-a)*(v-u))
+            else
+                k = searchsortedlast(cdf, rand(rng)) + 1
+                c = cells[k]
+                a, b, u, v = c.left, c.right, c.bottom, c.top
+                density = probs[k] / c.area
+            end
+            ρ, vρ = a + (b-a)*rand(rng), u + (v-u)*rand(rng)
+            area = (b-a)*(v-u)
+        end
+        if !isnothing(proposal)
+            @unpack dist, fraction = proposal
+            density = (1 - fraction) * density + fraction * pdf(dist, [ρ, vρ])
+        end
+        return (; i, j = 1, range = ρ, rate = vρ, area, cell = k, density)
+    end
+end
+
+# Rescore the perturbed orbit for nominal selection and reporting only.
+# Its likelihood is not a second factor in the range-plane weights.
+function scatterorbit!(rng, node, ctx, A, res, buffer)
+    @unpack od, params, idxs = ctx
+    F = cholesky(Symmetric(node.covariance); check = false)
+    issuccess(F) || return :covariance
+    z = collect(node.z)
+    z[1:4] .+= F.L * randn(rng, 4)
+    all(isfinite, z) && abs(z[2]) < π/2 || return :domain
+    jd = dtutc2jdtdb(date(A)) - z[5] / c_au_per_day
+    bwd, fwd = propres!(res, od, attr2bary(A, z), jd, params; buffer, idxs)
+    l = loglikelihood(OpticalGaussian(), res, ctx)
+    if !isfinite(l)
+        empty!(res)
+        append!(res, init_optical_residuals(typeof(jd), od, idxs))
+        return :propagation
+    end
+    state = bwdfwdeph(ctx.jd - JD_J2000, bwd, fwd, false, false)
+    all(isfinite, state) || return :propagation
+    return ShortArcOrbit(node.orbit.id, state, sum(chi2, res), l)
+end
+
+function rangesample(rng, ctx, A, method, raster, work, failures, nchunks, mapchunks)
+    T = typeof(ctx.jd)
+    samples = ShortArcOrbit{T}[]
+    logweights = T[]
+    origins = NamedTuple{(:range, :rate, :cell, :density), Tuple{T,T,Int,T}}[]
+    idxs = ctx.idxs
+    res = init_optical_residuals(T, ctx.od, idxs)
+    buffer = PropresBuffer(ctx.od, zeros(T, 6), dtutc2jdtdb(date(A)), idxs, ctx.params)
+    trials = outside = rejected = 0
+    while length(samples) < method.samples && trials < method.maxtrials
+        n = min(method.samples - length(samples), method.maxtrials - trials)
+        points = rangeproposals(rng, method, raster, n)
+        valid = isnothing(raster.proposal) ? points : view(points, findall(p -> p.cell > 0, points))
+        outside += n - length(valid)
+        fits = empty(raster.nodes)
+        fitcells!(fits, failures, work, ctx, A, method, OpticalGaussian(), valid, trials,
+                  1, 1, 0, nchunks, mapchunks)
+        for x in fits
+            point = points[x.i]
+            profile = rangeprofile(x, ctx, method)
+            if !isfinite(profile.score)
+                outside += 1
+                continue
+            end
+            if method.sampler == :rejection
+                # With fixed weights the normalization is constant and
+                # exp(-χ²/2) ≤ 1 everywhere, not only at the grid nodes.
+                if log(rand(rng)) > -x.orbit.chi2 / 2
+                    rejected += 1
+                    continue
+                end
+                w = zero(T)
+            else
+                w = profile.score - log(point.density)
+            end
+            orbit = method.conditional ? scatterorbit!(rng, x, ctx, A, res, buffer) : x.orbit
+            if orbit isa Symbol
+                failures[orbit] = get(failures, orbit, 0) + 1
+                continue
+            end
+            push!(samples, orbit)
+            push!(logweights, w)
+            push!(origins, (; point.range, point.rate, point.cell, point.density))
+        end
+        trials += n
+    end
+    weights = isempty(samples) ? nothing : exp.(logweights .- maximum(logweights))
+    return (; samples, weights, origins, trials, outside, rejected)
+end
+
+"""
+    shortarcod(od, method::SystematicRanging; kwargs...)
+    shortarcod(od, params, method::SystematicRanging; kwargs...)
+
+Fit an optical short arc by systematic ranging. Pass a seeded `rng` for
+reproducibility. The anchor, timing uncertainties, nominal selection and
+batching options are the same as for [`ManifoldOfVariations`](@ref).
+Inspect `sol.payload.raster` for the fitted nodes and their normalized
+masses. The returned orbits already include any conditional draws.
+"""
+shortarcod(od::OpticalODProblem, method::SystematicRanging; kwargs...) =
+    shortarcod(od, Parameters(method), method; kwargs...)
+
+function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::SystematicRanging;
+                    anchor = nothing, timing_sigma = nothing, rng = default_rng(),
+                    nominal = NoNominal(), context = nothing,
+                    nchunks::Int = 1, mapchunks = map) where {D,T}
+    ctx, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
+    measure = :range_profile
+    trk = ctx.anchor
+    if isnothing(trk)
+        info = (; status = :no_solution, measure, method, failures = Dict(:anchor => 1))
+        return ShortArcSolution(od.dynamics, ctx.jd, ShortArcOrbit{T}[], info)
+    end
+    if method.sampler == :rejection && any(i -> !isnothing(poscov(od.optical[i])), ctx.idxs)
+        throw(ArgumentError("Rejection requires fixed observation weights"))
+    end
+    A = RangingFrame(trk, observerstates(date(trk), observatory(trk), params)..., params.bwdoffset)
+    ctx, work = rangingbuffer(ctx, A, last(method.domain.ρ), OpticalGaussian(), mapchunks)
+    gridfailures, failures = Dict{Symbol,Int}(), Dict{Symbol,Int}()
+    raster = rangingraster(ctx, A, method, work, gridfailures, nchunks, mapchunks)
+    if method.sampler == :raster
+        samples = ShortArcOrbit{T}[x.orbit for (x, w) in zip(raster.nodes, raster.masses) if w > 0]
+        weights = isempty(samples) ? nothing : filter(>(0), raster.masses)
+        trials, outside, rejected = count(>(0), raster.probs), 0, 0
+        origins = nothing
+    else
+        draws = rangesample(rng, ctx, A, method, raster, work, failures, nchunks, mapchunks)
+        @unpack samples, weights, origins, trials, outside, rejected = draws
+    end
+    accepted = length(samples)
+    effective = isnothing(weights) ? nothing : sum(weights)^2 / sum(abs2, weights)
+    exhausted = method.sampler != :raster && accepted < method.samples
+    status = isempty(samples) ? :no_solution :
+        exhausted || !isempty(failures) || !isempty(gridfailures) ? :partial : :success
+    info = (; status, measure, method, timing_sigma, mask = ctx.idxs, anchor = trk,
+             trials, accepted, outside, rejected, effective, exhausted, failures, gridfailures,
+             edge_mass = raster.edge, prefers_unbound = raster.unbound < raster.best,
+             local_proposal = !isnothing(raster.proposal),
+             bwdoffset = ctx.params.bwdoffset)
+    sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload = (; raster, origins))
+    return withnominal(sol, nominal, context)
+end
