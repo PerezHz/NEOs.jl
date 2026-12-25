@@ -115,7 +115,7 @@ export AbstractIODMethod, Gauss, BernsteinKhushalani, TooShortArc
 export jtls, initialorbitdetermination, orbitdetermination, linkage
 export AbstractShortArcMethod, AbstractShortArcSolution, ShortArcSolution, ShortArcOrbit,
        shortarcod, orbits, sampleweights, diagnostics, nominalorbit
-export AbstractNominalSelector, NoNominal, MinimumChiSquare, NearestSkyMedian,
+export AbstractNominalSelector, NoNominal, AutomaticNominal, MinimumChiSquare, NearestSkyMedian,
        MinimumExpectedLoss, SelectionContext, selectnominal, predictsky
 export skycontours
 export MOVGrid, ManifoldOfVariations, ConfidenceSet, MOVSurface

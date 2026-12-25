@@ -53,6 +53,45 @@ const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
     @test diagnostics(shortarcod(single, method)).status == :no_solution
 end
 
+@testset "Automatic nominal orbit" begin
+    @test_throws ArgumentError AutomaticNominal(max_range_fraction = 0)
+    @test_throws ArgumentError AutomaticNominal(max_range_fraction = Inf)
+    m = SystematicRanging(domain = FlatRangePrior((0.0003, 0.0015), (-0.02, 0.02)),
+        sampler = :raster, grid = MOVGrid(size = (6, 6), adaptive = true))
+    p = Parameters(m; threads = false)
+    rule = AutomaticNominal()
+    for (problem, reason) in ((pair, :degrees_of_freedom), (od, :one_tracklet))
+        s = shortarcod(problem, p, m; nominal = rule)
+        @test !isempty(orbits(s))
+        @test isnothing(nominalorbit(s))
+        @test s.nominal.status == reason
+    end
+    single = ODProblem(newtonian!, obs[1:1]; debias = ZeroDebiasing)
+    @test shortarcod(single, p, m; nominal = rule).nominal.status == :no_members
+    mov = ManifoldOfVariations(; grid)
+    @test shortarcod(od, p, mov; nominal = rule).nominal.status == :one_tracklet
+
+    # Add independent parallax from G34 without using later observations.
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "2024BX1.txt"))[1:22]
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    sol = shortarcod(problem, p, m; nominal = rule)
+    h = nominalorbit(sol)
+    @test sol.nominal.status == :success
+    @test h isa LeastSquaresOrbit
+    @test epoch(h) + NEOs.JD_J2000 ≈ epoch(sol) atol = 1e-9 rtol = 0
+    @test all(!NEOs.isoutlier, h.ores)
+    @test isposdef(Symmetric(NEOs.covariance(h)))
+    x = h()[1:3] - p.eph_ea(epoch(h))[1:3]
+    @test sol.nominal.score ≈ sqrt(dot(x, NEOs.covariance(h)[1:3, 1:3], x)) / dot(x, x)
+    @test 0 < sol.nominal.score < 0.01
+    strict = AutomaticNominal(max_range_fraction = 1e-5)
+    other = shortarcod(problem, p, m; nominal = strict)
+    @test other.nominal.status == :uncertain_range
+    @test isnothing(nominalorbit(other))
+    @test orbits(other) == orbits(sol)
+    @test sampleweights(other) == sampleweights(sol)
+end
+
 @testset "Narrow range minimum" begin
     # The first eight positions of 2024 BX1 constrain a minimum between
     # the cells of a coarse grid. The finer grid already samples it.

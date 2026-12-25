@@ -315,6 +315,29 @@ truncates a likely solution. A small edge mass does not rule out an
 unresolved mode. For predictions, allow enough backward propagation
 time for light to travel from the most distant members.
 
+### Automatic nominal orbit
+
+Pass `nominal = AutomaticNominal()` to either ranging method to try a
+six-parameter least-squares fit at the common epoch, without rejecting
+observations. For example:
+
+```julia
+sol = shortarcod(od, method; nominal = AutomaticNominal(), rng = Xoshiro(42))
+orbit = nominalorbit(sol)
+sol.nominal.status, sol.nominal.score
+```
+
+The example uses systematic ranging. Omit `rng` for the manifold of
+variations. The fitted orbit is available only for at least two tracklets,
+positive residual degrees of freedom, a bound heliocentric solution,
+an acceptable chi-square and a positive-definite covariance. The score is
+the formal fractional geocentric range uncertainty, when available.
+The default limit of 0.1 is a heuristic, not a coverage guarantee.
+Recheck the decision at each update. A local solution can miss another
+mode or become nonlinear during propagation. `predictsky(sol, ...)` always
+uses the original ensemble, even if a nominal orbit is available.
+Check `isempty(orbits(sol))` before making predictions.
+
 ### Sky probability contours
 
 Use `skycontours` on the weighted predictions from either method.

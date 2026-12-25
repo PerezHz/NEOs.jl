@@ -362,6 +362,7 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Ma
                     nominal = NoNominal(), context = nothing,
                     nchunks::Int = 1, mapchunks = map) where {D,T}
     ctx, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
+    nominal isa AutomaticNominal && (context = ctx)
     A = isnothing(ctx.anchor) ? zero(AdmissibleRegion{T}) : AdmissibleRegion(ctx.anchor, params)
     nodes = MOVNode{T}[]
     minima = empty(nodes)

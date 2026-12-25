@@ -282,11 +282,13 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Sy
                     nominal = NoNominal(), context = nothing,
                     nchunks::Int = 1, mapchunks = map) where {D,T}
     ctx, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
+    nominal isa AutomaticNominal && (context = ctx)
     measure = :range_profile
     trk = ctx.anchor
     if isnothing(trk)
         info = (; status = :no_solution, measure, method, failures = Dict(:anchor => 1))
-        return ShortArcSolution(od.dynamics, ctx.jd, ShortArcOrbit{T}[], info)
+        sol = ShortArcSolution(od.dynamics, ctx.jd, ShortArcOrbit{T}[], info)
+        return nominal isa AutomaticNominal ? withnominal(sol, nominal, context) : sol
     end
     if method.sampler == :rejection && any(i -> !isnothing(poscov(od.optical[i])), ctx.idxs)
         throw(ArgumentError("Rejection requires fixed observation weights"))

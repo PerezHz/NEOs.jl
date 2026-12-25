@@ -29,6 +29,7 @@ include("shortarc/selection.jl")
 include("shortarc/contours.jl")
 include("shortarc/mov.jl")
 include("shortarc/systematicranging.jl")
+include("shortarc/automatic.jl")
 
 # Default naive initial conditions for iod
 function iodinitcond(A::AdmissibleRegion{T}) where {T}
