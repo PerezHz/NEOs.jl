@@ -41,11 +41,13 @@ function predictsky(sol::ShortArcSolution, observer::ObservatoryMPC,
     Point = NamedTuple{fields, NTuple{6,T}}
     data = Matrix{Union{Missing,Point}}(missing, length(ids), length(times))
     buffers = [OpticalBuffer(Taylor1([zero(T),one(T)], 1), observer, t) for t in times]
-    tlim = (lo - JD_J2000 - params.bwdoffset, hi - JD_J2000 + params.fwdoffset)
+    # Include emission times for the full range searched during the fit.
+    offset = max(params.bwdoffset, get(diagnostics(sol), :bwdoffset, params.bwdoffset))
+    tlim = (lo - JD_J2000 - offset, hi - JD_J2000 + params.fwdoffset)
     work = isempty(samples) ? nothing :
         PropagationBuffer(sol.dynamics, collect(first(samples).state), epoch(sol), tlim, params)
     function predict!(i, q, jd)
-        left = min(t0 - jd, zero(T)) - params.bwdoffset
+        left = min(t0 - jd, zero(T)) - offset
         right = max(tf - jd, zero(T)) + params.fwdoffset
         bwd = _propagate(sol.dynamics, q, jd, left / yr, work, params)
         fwd = _propagate(sol.dynamics, q, jd, right / yr, work, params)

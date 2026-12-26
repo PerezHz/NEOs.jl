@@ -151,6 +151,16 @@ end
     @test min(components.near, components.far) > 0
     @test components.near ≈ sum(r.masses[near])
     @test components.far ≈ sum(r.masses[.!near])
+
+    # Reusing the original parameters must still cover the light time of
+    # the distant component at the first observation.
+    ctx = NEOs.ShortArcContext(problem, p)
+    distant = argmax(x -> norm(x.state[1:3]), orbits(sol))
+    @test NEOs.loglikelihood(NEOs.OpticalGaussian(), distant.state, ctx) ≈
+          distant.loglikelihood atol = 1e-5
+    sky = predictsky(sol, observatory(first(data)), [date(first(data))], p)
+    @test only(sky.missing_mass) == 0
+    @test maximum(x -> x.topocentric, sky.data) > 40
 end
 
 @testset "Narrow range minimum" begin

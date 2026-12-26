@@ -72,16 +72,14 @@ end
 # The observations, their weights and the reference epoch are the same as
 # for ranging. Do not reject a tracklet to make a local solution acceptable.
 function shortarccorrection(ctx, seed::ShortArcOrbit{T}) where {T}
-    @unpack od, jd, params, idxs = ctx
+    @unpack od, jd, idxs = ctx
     set_od_order(T, 1)
     variables = collect(1:6)
     scale = T(1e-6)
     dq = [scale * TaylorN(T, i, order = 1) for i in variables]
     q = collect(seed.state)
     previous = copy(q)
-    # Allow for light travel time beyond the default short-arc offsets.
-    ρ = norm(q[1:3] - params.eph_ea(jd - JD_J2000)[1:3])
-    params = Parameters(params; bwdoffset = params.bwdoffset + ρ / c_au_per_day)
+    params = lighttimeparams(ctx, q)
     buffer = PropresBuffer(od, dq, jd, params)
     res = init_optical_residuals(TaylorN{T}, od)
     best = T(Inf)

@@ -107,10 +107,17 @@ function loglikelihood(::OpticalGaussian, res::AbstractVector{<:OpticalResidual}
     return isfinite(l) ? l : -Inf
 end
 
+# A state at the common epoch may require more light time than the
+# short-arc propagation offset allows.
+function lighttimeparams(ctx::ShortArcContext, state)
+    ρ = norm(state[1:3] - ctx.params.eph_ea(ctx.jd - JD_J2000)[1:3])
+    return Parameters(ctx.params; bwdoffset = ctx.params.bwdoffset + ρ / c_au_per_day)
+end
+
 function loglikelihood(model, state::AbstractVector{<:Real}, ctx::ShortArcContext)
     length(state) == 6 || throw(DimensionMismatch("Expected a six-dimensional state"))
     all(isfinite, state) || return -Inf
-    _, _, res = propres(ctx.od, collect(state), ctx.jd, ctx.params; idxs = ctx.idxs)
+    _, _, res = propres(ctx.od, collect(state), ctx.jd, lighttimeparams(ctx, state); idxs = ctx.idxs)
     return loglikelihood(model, res, ctx)
 end
 
