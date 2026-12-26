@@ -83,6 +83,39 @@ end
     @test isnothing(sampleweights(failure))
 end
 
+@testset "Geocentric ranging for satellite observations" begin
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "2020NB1.txt"))[1:8]
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    # The first C51 pair supplies a velocity. The remaining observations
+    # are singletons, including one from F51.
+    @test NEOs.ShortArcContext(problem, params).anchor === first(problem.tracklets)
+    for i in 1:2
+        setoutlier!(problem.weights, i, true)
+    end
+    @test isnothing(NEOs.ShortArcContext(problem, params).anchor)
+    setoutlier!(problem.weights, 8, true)
+    ctx = NEOs.ShortArcContext(problem, params)
+    @test ctx.anchor.indices == ctx.idxs == 3:7
+    @test observatory(ctx.anchor).code == "500"
+    @test_throws ArgumentError NEOs.ShortArcContext(problem, params; anchor = 2)
+
+    grid = MOVGrid(size = (6, 6), scale = :linear, refine = false)
+    for method in (ManifoldOfVariations(; grid), SystematicRanging(; grid, sampler = :raster))
+        p = Parameters(method)
+        sol = shortarcod(problem, p, method)
+        @test !isempty(orbits(sol))
+        @test diagnostics(sol).anchor == ctx.anchor
+        @test diagnostics(sol).mask == 3:7
+        best = argmin(x -> x.chi2, orbits(sol))
+        # Rescore from the actual spacecraft, not the geocenter.
+        model = NEOs.OpticalGaussian()
+        @test NEOs.loglikelihood(model, best.state, ctx) ≈ best.loglikelihood atol = 1e-5
+    end
+    @test all(o -> observatory(o).code == "C51", problem.optical[3:7])
+    @test nobs.(problem.tracklets) == [2, 1, 1, 1, 1, 1, 1]
+    @test isnothing(NEOs.ShortArcContext(ODProblem(newtonian!, data[3:3]), params).anchor)
+end
+
 @testset "Short-arc geometry and observation model" begin
     ctx = NEOs.ShortArcContext(od, params)
     @test ctx.anchor == first(od.tracklets)

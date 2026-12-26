@@ -188,6 +188,12 @@ The four-dimensional conditional covariance is not a covariance of the
 full orbit. The samples are barycentric equatorial states [au, au/day] at
 `sol.jd` [JD TDB]. The input outlier flags are held fixed throughout.
 
+If no tracklet provides an observer velocity and the accepted observations
+come from one satellite at distinct times without reported velocities, both
+ranging methods use the geocenter for range and range rate. The fit still
+uses each reported satellite position. An explicit `anchor` disables this
+fallback.
+
 The default result is a confidence set, not a probability distribution.
 `sampleweights(sol)` and `nominalorbit(sol)` both return `nothing` unless
 requested. With `measure = MOVSurface()` each weight is proportional to
