@@ -21,7 +21,10 @@ from a Gaussian about the corrected minimum and 25% from the original
 proposal. If this correction fails and only one coarse range column was
 selected, try fitting the rate at each range. Use the same mixture to
 follow a narrow correlation extending beyond the refined interval if
-the likelihood improves at least tenfold over the coarse grid.
+the likelihood improves at least tenfold over the coarse grid. If neither
+proposal applies, also use the Gaussian when the likelihood improves and
+the best cell spans more than `2chi` local standard deviations in both
+range and range rate.
 Use `broad = 1` for uniform proposals alone.
 
 Use `:rejection` for uniform proposals with acceptance probability
@@ -110,9 +113,7 @@ function boundaryproposals!(logs, cells, nodes, profile)
 end
 
 # Correct only the proposal, leaving the raster and target density intact.
-function localrangeproposal(work, ctx, A, method, seed)
-    correction = correctrange(work, ctx, A, seed, method.domain, method.maxiter; bound = method.bound)
-    isnothing(correction) && return nothing
+function localrangeproposal(correction, seed)
     @unpack fit, R = correction
     # Broaden the local linear approximation along both axes.
     R = 1.5 * R
@@ -280,10 +281,25 @@ function rangingraster(ctx, A, method, work, failures, nchunks, mapchunks)
     proposal = nothing
     if adaptive && isfinite(peak)
         idx = argmax(i -> profile[i].score, eachindex(profile))
-        proposal = localrangeproposal(work, ctx, A, method, nodes[idx])
+        node = nodes[idx]
+        correction = correctrange(work, ctx, A, node, domain, method.maxiter;
+                                  bound = method.bound, gain = 0)
+        if !isnothing(correction) && node.orbit.chi2 - correction.fit.S >= 2log(10)
+            proposal = localrangeproposal(correction, node)
+        end
         if isnothing(proposal) && !isempty(seeds)
             proposal = rateproposal(work, ctx, A, method, seeds, cells, box, refined,
                                     seed.orbit.chi2, nchunks, mapchunks)
+        end
+        # A cell centered near a narrow minimum can have little likelihood
+        # gain. Compare physical widths with the unbroadened marginal errors.
+        if isnothing(proposal) && !isnothing(correction) && correction.fit.S < node.orbit.chi2
+            c = cells[node.orbit.id]
+            R = correction.R
+            if c.right - c.left > 2method.chi * norm(R[1,:]) &&
+               c.top - c.bottom > 2method.chi * norm(R[2,:])
+                proposal = localrangeproposal(correction, node)
+            end
         end
     end
     return (; nodes, masses, cells, probs, refined, ridge, edge, best, unbound, proposal)

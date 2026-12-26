@@ -187,6 +187,29 @@ end
               for (x,p) in zip(orbits(sol), sol.payload.origins))
 end
 
+@testset "Narrow minimum near a grid point" begin
+    # Center a small grid near the P22mJxw minimum. Resolving either
+    # coordinate should turn off the extra Gaussian proposal.
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "P22mJxw.txt"))
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    g = MOVGrid(size = (5, 6), scale = :linear, adaptive = true)
+    for (dr, dv, narrow) in ((0.025, 0.0024, true), (0.025, 0.0003, false),
+                             (0.0025, 0.0024, false))
+        box = FlatRangePrior((0.111-dr, 0.111+dr), (0.00006-dv, 0.00006+dv))
+        m = SystematicRanging(grid = g, domain = box, samples = 64, conditional = false)
+        p = Parameters(m; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+        sol = shortarcod(problem, p, m; rng = Xoshiro(42))
+        @test diagnostics(sol).local_proposal == narrow
+        @test !diagnostics(sol).rate_proposal
+        @test diagnostics(sol).accepted == m.samples
+        if narrow
+            r = sol.payload.raster
+            @test 0 < r.best - r.proposal.chi2 < 2log(10)
+            @test diagnostics(sol).effective > m.samples / 3
+        end
+    end
+end
+
 @testset "Unresolved range-rate correlation" begin
     # The 17 K88 positions of Sar2897 admit a long, narrow range of solutions.
     # Only one coarse column survives, but a dense rate profile puts about

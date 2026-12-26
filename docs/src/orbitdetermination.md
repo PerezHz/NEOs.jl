@@ -308,6 +308,12 @@ a narrow correlation extending beyond the refined interval. In this case
 25% still use the original proposal. Check `diagnostics(sol).rate_proposal`
 to see whether this fallback was used.
 
+If neither proposal applies, the sampler also uses the Gaussian when
+the likelihood improves but the best cell spans more than `2chi` local
+standard deviations in both range and range rate (ten by default).
+This catches narrow minima close to a grid point. The comparison uses
+physical cell widths and the marginal errors before broadening.
+
 At each proposed point the sampler refits the angles and divides the
 profile density by the full mixture density. The angular coordinates
 are then drawn from the conditional Gaussian. Use `sampleweights(sol)`
