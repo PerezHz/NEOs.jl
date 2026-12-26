@@ -80,13 +80,12 @@ function shortarccorrection(ctx, seed::ShortArcOrbit{T}) where {T}
     q = collect(seed.state)
     previous = copy(q)
     params = lighttimeparams(ctx, q)
-    buffer = PropresBuffer(od, dq, jd, params)
-    res = init_optical_residuals(TaylorN{T}, od)
+    buffer = PropresBuffer(od, dq, jd, idxs, params)
+    res = init_optical_residuals(TaylorN{T}, od, idxs)
     best = T(Inf)
     for _ in 1:32
-        bwd, fwd = propres!(res, od, q .+ dq, jd, params; buffer)
-        isempty(res) && return nothing
-        findall(!isoutlier, res) == idxs || return nothing
+        bwd, fwd = propres!(res, od, q .+ dq, jd, params; buffer, idxs)
+        (isempty(res) || any(isoutlier, res)) && return nothing
         V = normalized_residuals(res)
         v = cte.(V)
         cost = norm(v)
@@ -108,8 +107,14 @@ function shortarccorrection(ctx, seed::ShortArcOrbit{T}) where {T}
             x = q[1:3] - params.eph_ea(jd - JD_J2000)[1:3]
             fraction = norm(R[1:3,:]' * x) / dot(x, x)
             fit = LeastSquaresFit(true, zeros(T, 6), C, DifferentialCorrections{T})
+            # Tracklet indices must refer to the astrometry stored in the orbit.
+            optical, tracklets = od.optical, od.tracklets
+            if length(idxs) != noptical(od)
+                optical = optical[idxs]
+                tracklets = reduce_tracklets(optical; satellite_gap = od.satellite_gap)
+            end
             orbit = evalfit(LeastSquaresOrbit(od.dynamics, variables, MarsdenModel(params, variables),
-                od.optical, od.tracklets, nothing, CustomWeights(od.weights), bwd, fwd, res,
+                optical, tracklets, nothing, CustomWeights(od.weights, idxs), bwd, fwd, res,
                 nothing, fit, reshape(q, 6, 1), [nrms(res, fit)]))
             return (; orbit, fraction, chi2 = cost^2, bound = rangebound(q, ctx))
         end

@@ -134,6 +134,24 @@ end
     @test isnothing(nominalorbit(other))
     @test orbits(other) == orbits(sol)
     @test sampleweights(other) == sampleweights(sol)
+
+    # A masked observation years earlier must not extend the propagation
+    # interval of the six-parameter correction.
+    old = first(read_optical_mpc80(joinpath(@__DIR__, "data", "2005TM173.txt")))
+    masked = ODProblem(newtonian!, vcat(old, data); debias = ZeroDebiasing)
+    setoutlier!(masked.weights, 1, true)
+    same = shortarcod(masked, p, m; nominal = rule)
+    @test diagnostics(same).mask == 2:23
+    @test orbits(same) == orbits(sol)
+    @test sampleweights(same) == sampleweights(sol)
+    @test same.nominal.status == :success
+    fit = nominalorbit(same)
+    @test fit() ≈ h()
+    @test NEOs.covariance(fit) ≈ NEOs.covariance(h)
+    @test fit.optical == data
+    @test length(fit.ores) == length(data)
+    @test covariances(fit) == covariances(h)
+    @test NEOs.opticalindices.(fit.tracklets) == NEOs.opticalindices.(h.tracklets)
 end
 
 @testset "Disconnected raster samples" begin
