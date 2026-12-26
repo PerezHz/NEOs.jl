@@ -70,6 +70,7 @@ end
     for w in ([2.0, 1.0], [1e308, 5e307])
         s = shortarcod(od, params, FixedSample(); weights = w)
         @test sampleweights(s) ≈ [2/3, 1/3]
+        @test isnothing(NEOs.rangecomponents(s, params))
     end
     for w in ([0, 0], [-1, 1], [NaN, 1])
         @test_throws ArgumentError shortarcod(od, params, FixedSample(); weights = w)

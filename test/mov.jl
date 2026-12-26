@@ -103,6 +103,7 @@ end
     ridge = shortarcod(pair, params, mov)
     @test !isempty(orbits(ridge))
     @test isnothing(sampleweights(ridge))
+    @test isnothing(NEOs.rangecomponents(ridge, params))
     @test diagnostics(ridge).warning == :too_few_observations
 
     tw = read_optical_mpc80(joinpath(@__DIR__, "data", "895907.txt"))[1:3]
@@ -111,6 +112,10 @@ end
     A = sol.payload.region
     @test sort(unique(x.component for x in sol.payload.nodes)) == [1, 2]
     @test all(x -> x.pass == 2 && (x.z[5], x.z[6]) in A, sol.payload.nodes)
+    components = NEOs.rangecomponents(sol, params)
+    near = [x.component == 1 for x in sol.payload.nodes]
+    @test components.near ≈ sum(sampleweights(sol)[near])
+    @test components.far ≈ sum(sampleweights(sol)[.!near])
     @test allunique(x.id for x in orbits(sol))
     @test sum(sampleweights(sol)) ≈ 1
     @test nominalorbit(sol).chi2 == minimum(x -> x.chi2, orbits(sol))

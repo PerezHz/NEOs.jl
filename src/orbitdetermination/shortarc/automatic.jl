@@ -7,9 +7,11 @@ Require at least two tracklets, positive residual degrees of freedom, an
 acceptable chi-square at the configured significance, negative heliocentric
 energy and a positive-definite covariance. The formal geocentric range
 uncertainty divided by range must be below `max_range_fraction`.
+If each of two disconnected admissible range intervals carries at least
+5% of the sample weight, keep the ensemble instead (`:multiple_ranges`).
 
-This is a local precision check, not a test of unimodality or a guarantee
-of linear predictions at later epochs. Reconsider it on each new arc.
+This does not rule out several modes within one interval or guarantee
+linear predictions at later epochs. Reconsider it on each new arc.
 Inspect `sol.nominal.status` and `sol.nominal.score` for the decision and
 range fraction. [`nominalorbit`](@ref) returns a `LeastSquaresOrbit` or `nothing`.
 """
@@ -20,6 +22,51 @@ struct AutomaticNominal <: AbstractNominalSelector
             throw(ArgumentError("Expected a positive fractional range uncertainty"))
         return new(max_range_fraction)
     end
+end
+
+# For systematic ranging use the angles fitted to the entire arc, not
+# just the anchor tracklet. Only the heliocentric escape boundary matters.
+function rangingintervals(sol::ShortArcSolution, params::Parameters{T}) where {T}
+    hasproperty(sol.payload, :region) && return rangedomain(sol.payload.region)
+    hasproperty(sol.payload, :raster) || return T[]
+    nodes = sol.payload.raster.nodes
+    isempty(nodes) && return T[]
+    anchor = diagnostics(sol).anchor
+    z = argmin(x -> x.orbit.chi2, nodes).z
+    A = AdmissibleRegion(date(anchor), z[1:4]..., T(NaN), observatory(anchor),
+                         Parameters(params; a_max = T(Inf)))
+    return rangedomain(A)
+end
+
+function rangecomponents(sol::ShortArcSolution, params::Parameters)
+    weights = sampleweights(sol)
+    (isnothing(weights) || isnothing(sol.payload)) && return nothing
+    method = get(diagnostics(sol), :method, nothing)
+    method isa Union{ManifoldOfVariations, SystematicRanging} || return nothing
+    method isa SystematicRanging && !method.bound && return nothing
+    intervals = rangingintervals(sol, params)
+    length(intervals) == 4 && intervals[2] < intervals[3] || return nothing
+    method isa SystematicRanging && intervals[3] >= last(method.domain.ρ) && return nothing
+    split = (intervals[2] + intervals[3]) / 2
+    # Draws and MOV nodes are in sample order. Raster sampling keeps only
+    # positive-mass nodes, identified by their original cell indices.
+    p = sol.payload
+    near = far = zero(split)
+    for (i, w) in enumerate(weights)
+        ρ = if method isa ManifoldOfVariations
+            p.nodes[i].z[5]
+        elseif isnothing(p.origins)
+            p.raster.cells[orbits(sol)[i].id].range
+        else
+            p.origins[i].range
+        end
+        if ρ < split
+            near += w
+        else
+            far += w
+        end
+    end
+    return (; split, near, far)
 end
 
 # The observations, their weights and the reference epoch are the same as
@@ -104,6 +151,12 @@ function selectnominal(sol::ShortArcSolution, rule::AutomaticNominal, ctx::Short
     status = !best.bound ? :unbound :
         cdf(Chisq(ndof), best.chi2) > ctx.params.significance ? :poor_fit :
         !(best.fraction < rule.max_range_fraction) ? :uncertain_range : :success
+    if status == :success
+        components = rangecomponents(sol, ctx.params)
+        if !isnothing(components) && min(components.near, components.far) >= 0.05
+            status = :multiple_ranges
+        end
+    end
     if status != :success
         return NominalSelection(status, nothing, :none, rule, best.fraction, epoch(sol))
     end

@@ -136,6 +136,23 @@ end
     @test sampleweights(other) == sampleweights(sol)
 end
 
+@testset "Disconnected raster samples" begin
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "2025NE671.txt"))[7:10]
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    method = SystematicRanging(sampler = :raster, grid = MOVGrid(size = (24, 12), scale = :log),
+                               domain = FlatRangePrior((0.001, 100.0), (-0.01, 0.01)))
+    p = Parameters(method; threads = false)
+    sol = shortarcod(problem, p, method)
+    r = sol.payload.raster
+    components = NEOs.rangecomponents(sol, p)
+    # Zero-mass nodes are omitted from the sample, not from the raster.
+    @test length(orbits(sol)) < length(r.nodes)
+    near = [x.z[5] < components.split for x in r.nodes]
+    @test min(components.near, components.far) > 0
+    @test components.near ≈ sum(r.masses[near])
+    @test components.far ≈ sum(r.masses[.!near])
+end
+
 @testset "Narrow range minimum" begin
     # The first eight positions of 2024 BX1 constrain a minimum between
     # the cells of a coarse grid. The finer grid already samples it,
