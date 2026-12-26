@@ -141,7 +141,8 @@ end
 insupport(A::AdmissibleRegion, s, ctx) = s in A
 
 # A narrow minimum can fall between grid points, even after refinement.
-function correctrange(work, ctx, A, seed, domain, maxiter; bound = false, gain = 2log(10))
+function correctrange(work, ctx, A, seed, domain, maxiter; bound = false, gain = 2log(10),
+                      tol = 1e-4)
     seed.orbit.chi2 > gain || return nothing
     buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
     fit = fitattributable!(buffer, ctx, A, seed.z[5], seed.z[6]; initial = seed.z[1:4], maxiter)
@@ -152,7 +153,7 @@ function correctrange(work, ctx, A, seed, domain, maxiter; bound = false, gain =
         F = qr(J)
         rank(F.R) == 2 || return nothing
         step = F \ fit.residuals
-        if norm(F.R * step) <= 1e-4
+        if norm(F.R * step) <= tol
             seed.orbit.chi2 - fit.S >= gain || return nothing
             R = inv(UpperTriangular(F.R))
             all(isfinite, R) || return nothing

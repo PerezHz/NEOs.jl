@@ -138,7 +138,8 @@ end
 
 @testset "Narrow range minimum" begin
     # The first eight positions of 2024 BX1 constrain a minimum between
-    # the cells of a coarse grid. The finer grid already samples it.
+    # the cells of a coarse grid. The finer grid already samples it,
+    # but the fitted range remains well determined.
     problem = ODProblem(newtonian!, bx1; debias = ZeroDebiasing)
     box = FlatRangePrior((0.0001, 0.003), (-0.02, 0.02))
     opts = (; domain = box, samples = 32, conditional = false)
@@ -148,12 +149,14 @@ end
     b = shortarcod(problem, SystematicRanging(; opts..., grid = fine); rng = Xoshiro(42))
     @test diagnostics(a).local_proposal
     @test !diagnostics(a).rate_proposal
-    @test !diagnostics(b).local_proposal
+    @test diagnostics(b).local_proposal
     @test !diagnostics(b).rate_proposal
     @test diagnostics(a).accepted == opts.samples
     r = a.payload.raster
     @test r.best - r.proposal.chi2 > 2log(10)
     @test r.proposal.chi2 < b.payload.raster.best < 1
+    dist = b.payload.raster.proposal.dist
+    @test sqrt(cov(dist)[1,1]) / 1.5 < 0.1 * mean(dist)[1]
     @test minimum(x -> x.chi2, orbits(a)) < r.best
     # Check the density independently for points from both components.
     μ, C = mean(r.proposal.dist), cov(r.proposal.dist)
@@ -187,26 +190,52 @@ end
               for (x,p) in zip(orbits(sol), sol.payload.origins))
 end
 
+@testset "Small range correction" begin
+    # The best grid point for CEKNVQ2 leads to a step of about 0.0005
+    # sigma. Another line search can fail to decrease chi-square.
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "CEKNVQ2.txt"))
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    # Center a small grid on the range and rate of the original seed.
+    ρ, vρ = 0.02173943, 0.00338542
+    box = FlatRangePrior((ρ-0.006, ρ+0.006), (vρ-0.0015, vρ+0.0015))
+    g = MOVGrid(size = (3, 3), scale = :linear, adaptive = true)
+    m = SystematicRanging(grid = g, domain = box, samples = 32, conditional = false)
+    p = Parameters(m; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+    sol = shortarcod(problem, p, m; rng = Xoshiro(42))
+    @test diagnostics(sol).local_proposal
+    @test sol.payload.raster.proposal.chi2 ≈ 11.21 atol = 0.01
+    @test diagnostics(sol).effective > m.samples / 3
+end
+
 @testset "Narrow minimum near a grid point" begin
-    # Center a small grid near the P22mJxw minimum. Resolving either
-    # coordinate should turn off the extra Gaussian proposal.
+    # The fitted range of P22mJxw is precise even when the grid resolves
+    # one of the two coordinates and the likelihood gain is small.
     data = read_optical_mpc80(joinpath(@__DIR__, "data", "P22mJxw.txt"))
     problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
     g = MOVGrid(size = (5, 6), scale = :linear, adaptive = true)
-    for (dr, dv, narrow) in ((0.025, 0.0024, true), (0.025, 0.0003, false),
-                             (0.0025, 0.0024, false))
+    for (dr, dv) in ((0.025, 0.0024), (0.025, 0.0003), (0.0025, 0.0024))
         box = FlatRangePrior((0.111-dr, 0.111+dr), (0.00006-dv, 0.00006+dv))
         m = SystematicRanging(grid = g, domain = box, samples = 64, conditional = false)
         p = Parameters(m; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
         sol = shortarcod(problem, p, m; rng = Xoshiro(42))
-        @test diagnostics(sol).local_proposal == narrow
+        @test diagnostics(sol).local_proposal
         @test !diagnostics(sol).rate_proposal
         @test diagnostics(sol).accepted == m.samples
-        if narrow
-            r = sol.payload.raster
-            @test 0 < r.best - r.proposal.chi2 < 2log(10)
-            @test diagnostics(sol).effective > m.samples / 3
-        end
+        r = sol.payload.raster
+        @test 0 < r.best - r.proposal.chi2 < 2log(10)
+        @test diagnostics(sol).effective > m.samples / 3
+    end
+
+    # Scale the same errors to either side of the 10% limit. The
+    # proposal is broadened by 1.5 only after testing the fitted error.
+    box = FlatRangePrior((0.086, 0.136), (-0.00234, 0.00246))
+    m = SystematicRanging(grid = g, domain = box, samples = 16, conditional = false)
+    for (scale, tight) in ((25, true), (35, false))
+        weights = CustomWeights(scale^2 .* covariances(problem))
+        scaled = ODProblem(newtonian!, data; weights, debias = ZeroDebiasing)
+        sol = shortarcod(scaled, m; rng = Xoshiro(42))
+        @test diagnostics(sol).local_proposal == tight
+        @test !diagnostics(sol).rate_proposal
     end
 end
 
