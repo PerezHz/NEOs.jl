@@ -159,6 +159,120 @@ nothing # hide
         linewidth = 2, N = 1_000, projection = :xy)
     ```
 
+## Short arcs
+
+When the observed arc does not determine a unique orbit, use
+`shortarcod` to fit a set of orbits. For example, given an optical
+`ODProblem` named `od`:
+
+```julia
+using NEOs, Dates
+
+grid = MOVGrid(size = (16, 16), scale = :log)
+method = ManifoldOfVariations(; grid)
+params = Parameters(method)
+sol = shortarcod(od, params, method)
+info = diagnostics(sol)
+if !isempty(orbits(sol))
+    choice = selectnominal(sol, MinimumChiSquare())
+    state = nominalorbit(choice).state
+    times = [maximum(date, od.optical) + Hour(h) for h in (1, 3, 6)]
+    sky = predictsky(sol, search_observatory_code("500"), times, params)
+end
+```
+
+The manifold of variations [Spoto2018](@cite) is sampled separately on
+each component of the admissible region. At fixed range and range rate,
+the fit corrects RA, Dec and their rates using first-order jet transport.
+The four-dimensional conditional covariance is not a covariance of the
+full orbit. The samples are barycentric equatorial states [au, au/day] at
+`sol.jd` [JD TDB]. The input outlier flags are held fixed throughout.
+
+The default result is a confidence set, not a probability distribution.
+`sampleweights(sol)` and `nominalorbit(sol)` both return `nothing` unless
+requested. With `measure = MOVSurface()` each weight is proportional to
+the Gaussian likelihood times the area of its cell on the fitted surface
+in rad, rad/day, au and au/day. The area factor is
+``\sqrt{\det(I + D^\mathsf{T}D)}\,d\rho\,d\dot\rho``, where ``D`` is
+the Gauss-Newton derivative of the four fitted coordinates with respect to
+range and range rate. These weights describe only the retained cells.
+For a pair of observations or range-dependent observation errors the
+result remains a confidence set. Inspect `info.warning`, `info.failures`
+and `info.missed_minimum` and repeat at higher resolution before drawing
+conclusions. A coarse grid can miss a narrow family even with a low
+minimum chi-square. If refinement misses the best coarse fit of a
+component, `info.missed_minimum` is true. The fit remains available to
+`MinimumChiSquare()` but carries no additional probability mass because
+the refined grid already accounts for its area.
+
+For a narrow correlation between range and range rate, try
+`MOVGrid(size = (48, 48), adaptive = true)`. The first pass is unchanged.
+For each component the second pass estimates the slope and width of the
+correlation from the derivatives of the fitted residuals at the best
+coarse node. It uses more range columns and concentrates the rate cells
+near the estimated line, keeping the same bounds and at most the requested
+number of cells. The weights use the physical widths of the new cells.
+If the correlation is weak or the line misses other retained coarse nodes,
+the component keeps its rectangular grid. `diagnostics(sol).adapted` lists
+the components sampled along a correlation.
+
+With `adaptive = true` and `MOVSurface()`, a single rectangular component
+with fewer than 10 effective samples can receive one more pass. This
+uses half as many cells along each axis over a smaller box, provided both
+spacings decrease and the second pass retained the minimum. The new cells
+replace the previous ones only if the effective sample size increases
+without increasing the minimum chi-square. In that case
+`diagnostics(sol).localized` is true. Neither refinement can recover
+a component missed entirely by the first pass.
+
+The propagation settings matter for nearby objects. In particular,
+`coeffstol` limits the Taylor coefficients, not the error in the predicted
+position. It can exclude short-distance solutions with large higher
+derivatives. For the manifold of variations, `shortarcod(od, method)` uses
+`Parameters(method)`, with `coeffstol = Inf` and both propagation offsets
+set to 0.007 days. This removes the bound on finite coefficients without
+changing the integrator tolerance. To override these settings, pass
+explicit parameters as above. The fit extends the backward interval for
+light time using the largest admissible range. For predictions, choose
+an interval long enough to cover emission at the requested receiving times.
+
+Each column of `sky.data` corresponds to a receiving time in UTC. Failed
+predictions are `missing`. For weighted samples `sky.missing_mass` reports
+the original mass lost at each epoch. Pass a single-epoch prediction to
+`selectnominal(sol, NearestSkyMedian(), sky)` to select one member of a
+weighted sample. Selection does not reorder or reweight the sample.
+
+To include the uncertainty of the four fitted coordinates in a prediction,
+request a positive even number of conditional draws per weighted grid point:
+
+```julia
+using Random: Xoshiro
+
+method = ManifoldOfVariations(; grid, measure = MOVSurface())
+sol = shortarcod(od, params, method)
+if !isnothing(sampleweights(sol))
+    times = [maximum(date, od.optical) + Hour(h) for h in (1, 3, 6)]
+    sky = predictsky(sol, search_observatory_code("500"), times, params;
+                     conditional_draws = 32, rng = Xoshiro(42))
+end
+```
+
+At each fixed range and range rate, the draws come in opposite pairs about
+the fit under a local Gaussian approximation. Each row follows one draw
+across all epochs. Use `sky.masses` for these rows: they share the parent
+mass equally and `sky.ids` repeats the parent ID. Zero-mass points are
+omitted. The default `conditional_draws = 0` predicts the original grid
+members and is the form to use for nominal selection.
+
+Separately, `shortarcod(od, params, method; timing_sigma = :reported)`
+adds the random ADES `rmsTime` uncertainty where available. Alternatively,
+provide a standard deviation in seconds or a vector in observation order.
+For the accepted tracklet motion ``v = (\dot\alpha\cos\delta, \dot\delta)``
+in arcsec/s, the added covariance is ``\sigma_t^2 v v^\mathsf{T}``.
+Single positions have no measured rate. This option does not shift times
+or model systematic clock errors. Leave it off (the default) if positional
+uncertainties already include timing errors.
+
 ## References
 ```@bibliography
 Pages = ["orbitdetermination.md"]

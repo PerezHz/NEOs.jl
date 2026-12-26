@@ -7,6 +7,55 @@ struct ShortArcContext{O, P, A, T}
     idxs::Vector{Int}
 end
 
+# Recompute the motion if only part of the tracklet is used.
+function acceptedtracklet(od, trk, mask)
+    ids = filter(j -> mask[j], opticalindices(trk))
+    obs = view(od.optical, ids)
+    length(ids) > 1 && date(first(obs)) != date(last(obs)) || return nothing
+    length(ids) == nobs(trk) && return trk
+    return OpticalTracklet((; date = date.(obs), ra = ra.(obs), dec = dec.(obs),
+        observatory = observatory.(obs), mag = mag.(obs), indices = ids,
+        timeofday = fill(trk.timeofday, length(ids))))
+end
+
+function timingweights(od::OpticalODProblem{D,T}, timing_sigma) where {D,T}
+    σ = if timing_sigma === :reported
+        T[o isa OpticalADES && !isnan(o.rmstime) ? o.rmstime : 0 for o in od.optical]
+    elseif timing_sigma isa Real
+        fill(T(timing_sigma), noptical(od))
+    elseif timing_sigma isa AbstractVector{<:Real}
+        length(timing_sigma) == noptical(od) ||
+            throw(DimensionMismatch("Expected one timing uncertainty per optical observation"))
+        collect(T, timing_sigma)
+    else
+        throw(ArgumentError("Expected :reported or timing uncertainties in seconds"))
+    end
+    all(x -> isfinite(x) && x >= 0, σ) ||
+        throw(ArgumentError("Expected finite nonnegative timing uncertainties"))
+    w = CustomWeights(od.weights)
+    mask = .!outliers(od)
+    σ[.!mask] .= 0
+    for trk in od.tracklets
+        ids = opticalindices(trk)
+        all(iszero, view(σ, ids)) && continue
+        t = acceptedtracklet(od, trk, mask)
+        if isnothing(t)
+            σ[ids] .= 0
+            continue
+        end
+        # Fixed tangent-plane rate [arcsec/sec], independent of the trial orbit.
+        v = rad2arcsec(one(T)) / daysec * SVector(t.vra * cos(t.dec), t.vdec)
+        for i in opticalindices(t)
+            iszero(σ[i]) && continue
+            Γ = covariances(w, i) + σ[i]^2 * (v * v')
+            all(isfinite, Γ) && isposdefcov(Γ) ||
+                throw(ArgumentError("Invalid timing covariance at observation $i"))
+            covariances(w)[i] = Γ
+        end
+    end
+    return w, σ
+end
+
 """
     ShortArcContext(od, params; anchor = nothing)
 
@@ -27,15 +76,8 @@ function ShortArcContext(od::OpticalODProblem, params::Parameters; anchor = noth
     end
     candidates = isnothing(anchor) ? eachindex(od.tracklets) : (anchor,)
     for i in candidates
-        trk = od.tracklets[i]
-        ids = filter(j -> mask[j], opticalindices(trk))
-        obs = view(od.optical, ids)
-        length(ids) > 1 && date(first(obs)) != date(last(obs)) || continue
-        if length(ids) != nobs(trk)
-            trk = OpticalTracklet((; date = date.(obs), ra = ra.(obs), dec = dec.(obs),
-                observatory = observatory.(obs), mag = mag.(obs), indices = ids,
-                timeofday = fill(trk.timeofday, length(ids))))
-        end
+        trk = acceptedtracklet(od, od.tracklets[i], mask)
+        isnothing(trk) && continue
         hasvelocity(observatory(trk)) || continue
         return ShortArcContext(od, params, trk, jd, idxs)
     end

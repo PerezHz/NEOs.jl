@@ -37,6 +37,7 @@ using PlanetaryEphemeris: au, su, ea, mo, yr, RE, Rx, Ry, Rz, R_sun, α_p_sun,
       allocate_c2t_jpl_de440
 using Preferences: @load_preference, @set_preferences!
 using QuadGK: quadgk
+using Random: default_rng, randn!
 using Roots: Bisection, find_zero, find_zeros
 using SatelliteToolboxTransformations: DCM, EARTH_ANGULAR_SPEED, EopIau1980, EopIau2000A,
       GCRF, ITRF, J2000, JD_J2000, OrbitStateVector, PEF, TIRS, T_ECIs, T_ECIs_IAU_2006,
@@ -114,6 +115,9 @@ export AbstractIODMethod, Gauss, BernsteinKhushalani, TooShortArc
 export jtls, initialorbitdetermination, orbitdetermination, linkage
 export AbstractShortArcMethod, AbstractShortArcSolution, ShortArcSolution, ShortArcOrbit,
        shortarcod, orbits, sampleweights, diagnostics, nominalorbit
+export AbstractNominalSelector, NoNominal, MinimumChiSquare, NearestSkyMedian,
+       MinimumExpectedLoss, SelectionContext, selectnominal, predictsky
+export MOVGrid, ManifoldOfVariations, ConfidenceSet, MOVSurface
 # Impact monitoring
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
        valsecchi_circle

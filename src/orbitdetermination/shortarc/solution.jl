@@ -81,6 +81,6 @@ sampleweights(sol::ShortArcSolution) = sol.masses
 diagnostics(sol::ShortArcSolution) = sol.info
 
 """Return the selected nominal orbit, or `nothing` if none was selected."""
-nominalorbit(sol::ShortArcSolution) = sol.nominal
+nominalorbit(sol::ShortArcSolution) = isnothing(sol.nominal) ? nothing : nominalorbit(sol.nominal)
 
 epoch(sol::ShortArcSolution) = sol.jd
