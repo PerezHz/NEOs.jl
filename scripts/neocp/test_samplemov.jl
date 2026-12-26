@@ -57,13 +57,14 @@ include("samplemov.jl")
     @test refit.chi2 ≈ chi2(res)
 
     mktempdir() do dir
-        # Give four measurements reported uncertainties and omit the fifth by trkID.
+        # The selected measurements have a different trkSub from the last one.
         path = joinpath(dir, "BX1.psv")
         open(path, "w") do io
             println(io, "# version=2022")
             println(io, "trkSub|mode|stn|obsTime|ra|dec|mag|band|rmsRA|rmsDec|trkID")
             for (i, o) in enumerate(obs)
-                println(io, join(("BX1", "CCD", "K88", string(date(o), 'Z'), rad2deg(ra(o)),
+                trksub = i < 5 ? "OTHER" : "BX1"
+                println(io, join((trksub, "CCD", "K88", string(date(o), 'Z'), rad2deg(ra(o)),
                                   rad2deg(dec(o)), mag(o), "G", 0.5, 0.5, i < 5 ? "keep" : "omit"), '|'))
             end
         end
@@ -83,6 +84,11 @@ include("samplemov.jl")
         # Two labels for the same member must not remove a different variant.
         labels = ["NEOCPMinim" => selected, "NEOCPMedia" => selected]
         @test first(result) == neocp_orbits_format("BX1", input, same, labels, params)
+        # A live lookup keeps the requested designation, not either trkSub.
+        live = merge(args, Dict("input" => "TEST123"))
+        fetched = samplemov(live; write_output = false, allow_files = false,
+                            fetch = (id, source) -> read_optical_ades(path))
+        @test first(fetched) == neocp_orbits_format("TEST123", input, same, labels, params)
         adaptive = parse_commandline(["-i", path, "--trkids", "keep", "--weights", "source",
                                       "--Nx", "4", "--Ny", "4", "--adaptive", "--minimum", "--median"])
         adaptive_grid = MOVGrid(size = (4, 4), adaptive = true)

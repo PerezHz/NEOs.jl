@@ -247,16 +247,19 @@ function neocp_orbits_format(desig, optical, sol, choices, params)
     return join(orbits_lines, '\n')
 end
 
-function samplemov(dict::AbstractDict; write_output::Bool = true, allow_files::Bool = true)
+function samplemov(dict::AbstractDict; write_output::Bool = true, allow_files::Bool = true,
+                   fetch = fetch_optical_ades)
     args = merge(parse_commandline(String[]), dict)
     input = args["input"]
     isnothing(input) && throw(ArgumentError("Expected an astrometry file or NEOCP designation"))
-    optical = allow_files && isfile(input) ? read_optical_astrometry(input) :
-                                            fetch_optical_ades(input, NEOCP)
+    localfile = allow_files && isfile(input)
+    optical = localfile ? read_optical_astrometry(input) : fetch(input, NEOCP)
+    isempty(optical) && throw(ArgumentError("No observations for $input"))
+    # A follow-up tracklet can have a different trkSub from the NEOCP designation.
+    desig = localfile ? designation(last(optical)) : input
     trkids = args["trkids"]
     isempty(trkids) || filter!(x -> trackletid(x) in trkids, optical)
     isempty(optical) && throw(ArgumentError("No observations match the requested tracklets"))
-    desig = designation(last(optical))
     println("• Input designation: $desig ($(length(optical)) observations)")
 
     weights = lowercase(args["weights"])
