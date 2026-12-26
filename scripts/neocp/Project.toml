@@ -13,4 +13,4 @@ Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 NEOs = {path = "../.."}
 
 [compat]
-NEOs = "0.45"
+NEOs = "0.46"
