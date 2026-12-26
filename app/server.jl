@@ -1,13 +1,13 @@
 using HTTP, JSON
 
-include(joinpath(dirname(@__DIR__), "scripts", "neocp", "mcmov.jl"))
+include(joinpath(dirname(@__DIR__), "scripts", "neocp", "samplemov.jl"))
 
 function handler(req::HTTP.Request)
     try
         if req.method == "POST" && req.target == "/run"
             body = String(req.body)
             input = isempty(body) ? Dict{String, Any}() : JSON.parse(body)
-            neos, scout, neoscan, neocp = mcmov(input; write_output = false)
+            neos, scout, neoscan, neocp = samplemov(input; write_output = false, allow_files = false)
             dict = JSON.json(Dict(
                 "ok" => true,
                 "neos" => neos,
