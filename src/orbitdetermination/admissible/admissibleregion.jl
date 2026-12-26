@@ -113,15 +113,10 @@ function AdmissibleRegion(date::DateTime, α::T, δ::T, v_α::T, v_δ::T,
                           params::Parameters{T}) where {T <: Real}
     hasvelocity(observatory) || return zero(AdmissibleRegion{T})
     # Unpack parameters
-    @unpack eph_su, eph_ea, H_max, slope, a_max = params
+    @unpack H_max, slope, a_max = params
     # Topocentric unit vector and partials
     ρ, ρ_α, ρ_δ = topounitpdv(α, δ)
-    # Time of observation [days since J2000 TDB, Julian days UTC]
-    t_days, jd_utc = dtutc2days(date), datetime2julian(date)
-    # Barycentric cartesian state vector of the Sun
-    sun = eph_su(t_days)
-    # Heliocentric cartesian state vector of the observer
-    observer = eph_ea(t_days) + kmsec2auday(obsposvelECI(observatory, jd_utc)) - sun
+    observer, sun = observerstates(date, observatory, params)
     # Admissible region coefficients
     coeffs = arcoeffs(α, δ, v_α, v_δ, ρ, ρ_α, ρ_δ, observer)
     # Range domain
@@ -132,4 +127,12 @@ function AdmissibleRegion(date::DateTime, α::T, δ::T, v_α::T, v_δ::T,
     # Admissible region
     return AdmissibleRegion{T}(date, α, δ, v_α, v_δ, h, H_max, slope, a_max,
         ρ, ρ_α, ρ_δ, sun, observer, coeffs, ρ_domain, v_ρ_domain, observatory)
+end
+
+# Heliocentric observer and barycentric Sun at reception [au, au/day].
+function observerstates(date, observatory, params)
+    t = dtutc2days(date)
+    sun = params.eph_su(t)
+    site = obsposvelECI(observatory, datetime2julian(date))
+    return params.eph_ea(t) + kmsec2auday(site) - sun, sun
 end

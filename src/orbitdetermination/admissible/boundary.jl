@@ -292,15 +292,23 @@ function _helrangedomain(coeffs::AbstractVector, a_max::Real, h::Real, H_max::Re
         # Tiny object boundary
         pushfirst!(ρs, body2observer(coeffs, h, H_max; slope))
     end
-    # One component and possibly a second degenerated component
+    # A second component can extend beyond the last range searched.
+    # Keep only intervals of positive width.
+    if length(ρs) == 3
+        if ρs[3] < HELIOPAUSE_RADIUS && _arhelin(coeffs, a_max, HELIOPAUSE_RADIUS)
+            push!(ρs, HELIOPAUSE_RADIUS)
+        else
+            pop!(ρs)
+        end
+    end
     if length(ρs) < 4
         return ρs
-    # Two non degenerated components
     else
         # Find the minimum/maximum range of the second component
         flag = _arhelenergydis(coeffs, a_max, ρs[3]) ≥ 0
         ρa, ρb = (ρs[3] - flag*ϵ, ρs[3] + !flag*ϵ)
         ρs[3] = smallestfloat(ρ -> _arhelin(coeffs, a_max, ρ), ρa, ρb)
+        ρs[4] == HELIOPAUSE_RADIUS && return ρs
         flag = _arhelenergydis(coeffs, a_max, ρs[4]) ≥ 0
         ρa, ρb = (ρs[4] - !flag*ϵ, ρs[4] + flag*ϵ)
         ρs[4] = largestfloat(ρ -> _arhelin(coeffs, a_max, ρ), ρa, ρb)

@@ -21,6 +21,15 @@ include("preliminary/mmov.jl")
 include("preliminary/gauss.jl")
 include("preliminary/bernsteinkhushalani.jl")
 include("jtls.jl")
+include("shortarc/solution.jl")
+include("shortarc/geometry.jl")
+include("shortarc/fit.jl")
+include("shortarc/prediction.jl")
+include("shortarc/selection.jl")
+include("shortarc/contours.jl")
+include("shortarc/mov.jl")
+include("shortarc/systematicranging.jl")
+include("shortarc/automatic.jl")
 
 # Default naive initial conditions for iod
 function iodinitcond(A::AdmissibleRegion{T}) where {T}

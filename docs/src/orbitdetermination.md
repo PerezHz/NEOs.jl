@@ -159,6 +159,247 @@ nothing # hide
         linewidth = 2, N = 1_000, projection = :xy)
     ```
 
+## Short arcs
+
+When the observed arc does not determine a unique orbit, use
+`shortarcod` to fit a set of orbits. For example, given an optical
+`ODProblem` named `od`:
+
+```julia
+using NEOs, Dates
+
+grid = MOVGrid(size = (16, 16), scale = :log)
+method = ManifoldOfVariations(; grid)
+params = Parameters(method)
+sol = shortarcod(od, params, method)
+info = diagnostics(sol)
+if !isempty(orbits(sol))
+    choice = selectnominal(sol, MinimumChiSquare())
+    state = nominalorbit(choice).state
+    times = [maximum(date, od.optical) + Hour(h) for h in (1, 3, 6)]
+    sky = predictsky(sol, search_observatory_code("500"), times, params)
+end
+```
+
+The manifold of variations [Spoto2018](@cite) is sampled separately on
+each component of the admissible region. At fixed range and range rate,
+the fit corrects RA, Dec and their rates using first-order jet transport.
+The four-dimensional conditional covariance is not a covariance of the
+full orbit. The samples are barycentric equatorial states [au, au/day] at
+`sol.jd` [JD TDB]. The input outlier flags are held fixed throughout.
+
+If no tracklet provides an observer velocity and the accepted observations
+come from one satellite at distinct times without reported velocities, both
+ranging methods use the geocenter for range and range rate. The fit still
+uses each reported satellite position. An explicit `anchor` disables this
+fallback.
+
+The default result is a confidence set, not a probability distribution.
+`sampleweights(sol)` and `nominalorbit(sol)` both return `nothing` unless
+requested. With `measure = MOVSurface()` each weight is proportional to
+the Gaussian likelihood times the area of its cell on the fitted surface
+in rad, rad/day, au and au/day. The area factor is
+``\sqrt{\det(I + D^\mathsf{T}D)}\,d\rho\,d\dot\rho``, where ``D`` is
+the Gauss-Newton derivative of the four fitted coordinates with respect to
+range and range rate. These weights describe only the retained cells.
+For a pair of observations or range-dependent observation errors the
+result remains a confidence set. Inspect `info.warning`, `info.failures`
+and `info.missed_minimum` and repeat at higher resolution before drawing
+conclusions. A coarse grid can miss a narrow family even with a low
+minimum chi-square. If refinement misses the best coarse fit of a
+component, `info.missed_minimum` is true. The fit remains available to
+`MinimumChiSquare()` but carries no additional probability mass because
+the refined grid already accounts for its area.
+
+For a narrow correlation between range and range rate, try
+`MOVGrid(size = (48, 48), adaptive = true)`. The first pass is unchanged.
+For each component the second pass estimates the slope and width of the
+correlation from the derivatives of the fitted residuals at the best
+coarse node. It uses more range columns and concentrates the rate cells
+near the estimated line, keeping the same bounds and at most the requested
+number of cells. The weights use the physical widths of the new cells.
+If the correlation is weak or the line misses other retained coarse nodes,
+the component keeps its rectangular grid. `diagnostics(sol).adapted` lists
+the components sampled along a correlation.
+
+With `adaptive = true` and `MOVSurface()`, a single rectangular component
+with fewer than 10 effective samples can receive one more pass. This
+uses half as many cells along each axis over a smaller box, provided both
+spacings decrease and the second pass retained the minimum. The new cells
+replace the previous ones only if the effective sample size increases
+without increasing the minimum chi-square. In that case
+`diagnostics(sol).localized` is true. Neither refinement can recover
+a component missed entirely by the first pass.
+
+The propagation settings matter for nearby objects. In particular,
+`coeffstol` limits the Taylor coefficients, not the error in the predicted
+position. It can exclude short-distance solutions with large higher
+derivatives. For the manifold of variations, `shortarcod(od, method)` uses
+`Parameters(method)`, with `coeffstol = Inf` and both propagation offsets
+set to 0.007 days. This removes the bound on finite coefficients without
+changing the integrator tolerance. To override these settings, pass
+explicit parameters as above. The fit extends the backward interval for
+light time using the largest admissible range. For predictions, choose
+an interval long enough to cover emission at the requested receiving times.
+
+Each column of `sky.data` corresponds to a receiving time in UTC. Failed
+predictions are `missing`. For weighted samples `sky.missing_mass` reports
+the original mass lost at each epoch. Pass a single-epoch prediction to
+`selectnominal(sol, NearestSkyMedian(), sky)` to select one member of a
+weighted sample. Selection does not reorder or reweight the sample.
+
+To include the uncertainty of the four fitted coordinates in a prediction,
+request a positive even number of conditional draws per weighted grid point:
+
+```julia
+using Random: Xoshiro
+
+method = ManifoldOfVariations(; grid, measure = MOVSurface())
+sol = shortarcod(od, params, method)
+if !isnothing(sampleweights(sol))
+    times = [maximum(date, od.optical) + Hour(h) for h in (1, 3, 6)]
+    sky = predictsky(sol, search_observatory_code("500"), times, params;
+                     conditional_draws = 32, rng = Xoshiro(42))
+end
+```
+
+At each fixed range and range rate, the draws come in opposite pairs about
+the fit under a local Gaussian approximation. Each row follows one draw
+across all epochs. Use `sky.masses` for these rows: they share the parent
+mass equally and `sky.ids` repeats the parent ID. Zero-mass points are
+omitted. The default `conditional_draws = 0` predicts the original grid
+members and is the form to use for nominal selection.
+
+Separately, `shortarcod(od, params, method; timing_sigma = :reported)`
+adds the random ADES `rmsTime` uncertainty where available. Alternatively,
+provide a standard deviation in seconds or a vector in observation order.
+For the accepted tracklet motion ``v = (\dot\alpha\cos\delta, \dot\delta)``
+in arcsec/s, the added covariance is ``\sigma_t^2 v v^\mathsf{T}``.
+Single positions have no measured rate. This option does not shift times
+or model systematic clock errors. Leave it off (the default) if positional
+uncertainties already include timing errors.
+
+### Systematic ranging
+
+Following [Farnocchia2015b](@cite), fit the four angular coordinates
+on a grid of range and range rate. Unlike the MOV surface measure, the
+profile density uses the likelihood at the fit times the range-plane
+prior. The default prior is flat in physical range and range rate, even
+when the range axis is logarithmic. Heliocentrically unbound fits have
+zero weight by default. This test is applied before perturbing the angles.
+
+```julia
+using Random: Xoshiro
+
+domain = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))  # au, au/day
+method = SystematicRanging(; domain, samples = 1000)
+sol = shortarcod(od, method; rng = Xoshiro(42))
+diagnostics(sol)
+```
+
+The default importance sampler mixes the raster probabilities with a
+uniform proposal over the entire rectangle. With an adaptive grid, fixed
+weights and the default flat prior, it also tries to improve the best
+supported fit in range and range rate. If the profile likelihood increases
+at least tenfold, it draws 75% of proposals from a Gaussian around this
+minimum, with the local standard deviations multiplied by 1.5. The other
+25% still sample the original proposal. Check `diagnostics(sol).local_proposal`
+to see whether this correction was used.
+
+If the local correction fails and only one coarse range column was
+selected, the sampler tries fitting the range rate at each coarse range.
+It requires a tenfold likelihood improvement over the coarse grid and
+a narrow correlation extending beyond the refined interval. In this case
+75% of draws follow the fitted rates within the supported columns, and
+25% still use the original proposal. Check `diagnostics(sol).rate_proposal`
+to see whether this fallback was used.
+
+If neither proposal applies, the sampler also uses the Gaussian when the
+local correction converges and the marginal uncertainty in topocentric
+range is below 10% of the fitted range, before broadening. This includes
+well determined minima near a grid point without relying on the cell widths.
+
+At each proposed point the sampler refits the angles and divides the
+profile density by the full mixture density. The angular coordinates
+are then drawn from the conditional Gaussian. Use `sampleweights(sol)`
+and call `predictsky` without additional conditional draws. Each orbit's
+reported chi-square is evaluated after the draw, not used to weight it again.
+
+Use `sampler = :raster` to return just the fitted nodes, or
+`sampler = :rejection` for uniform proposals with fixed observation
+weights. The latter can exhaust `maxtrials` on a narrow distribution.
+Check `diagnostics(sol)` for failures, effective sample size and the
+probability in outermost raster cells. Increase the domain if the grid
+truncates a likely solution. A small edge mass does not rule out an
+unresolved mode. For predictions, allow enough backward propagation
+time for light to travel from the most distant members.
+
+### Automatic nominal orbit
+
+Pass `nominal = AutomaticNominal()` to either ranging method to try a
+six-parameter least-squares fit at the common epoch, without rejecting
+observations. For example:
+
+```julia
+sol = shortarcod(od, method; nominal = AutomaticNominal(), rng = Xoshiro(42))
+orbit = nominalorbit(sol)
+sol.nominal.status, sol.nominal.score
+```
+
+The example uses systematic ranging. Omit `rng` for the manifold of
+variations. The fitted orbit is available only for at least two tracklets,
+positive residual degrees of freedom, a bound heliocentric solution,
+an acceptable chi-square and a positive-definite covariance. The score is
+the formal fractional geocentric range uncertainty, when available.
+The default limit of 0.1 is a heuristic, not a coverage guarantee.
+Recheck the decision at each update. A local solution can miss another
+mode or become nonlinear during propagation. `predictsky(sol, ...)` always
+uses the original ensemble, even if a nominal orbit is available.
+Check `isempty(orbits(sol))` before making predictions.
+
+### Sky probability contours
+
+Use `skycontours` on the weighted predictions from either method.
+For the MOV, include the conditional draws when calling `predictsky`.
+Systematic ranging already includes them by default. Choose a receiving
+epoch by column index, or omit the index for a single epoch.
+
+```julia
+using Random: Xoshiro
+
+c = skycontours(sky, 1; levels = (0.68, 0.95), rng = Xoshiro(42))
+c.time, c.observer
+c.areas                       # square arcminutes, in the order of c.levels
+
+# At the time and station of a follow-up observation:
+rank = c(rad2deg(ra(obs)), rad2deg(dec(obs)))
+inside95 = rank < 0.95
+```
+
+The value at a position is the estimated probability at **higher** density,
+not the probability of the position itself. For example, a rank of 0.80 is
+outside the 68% region but inside the 95% region. This is a prediction for
+the specified orbit distribution, not a guarantee of follow-up coverage.
+Unweighted confidence sets and missing predictions with positive mass are
+not accepted.
+
+To plot the boundaries, evaluate the same function on a grid in degrees.
+For example, with Plots.jl and a field straddling zero right ascension:
+
+```julia
+α = range(-0.5, 0.5; length = 301)
+δ = range(14.5, 15.5; length = 301)
+contour(α, δ, c.(α', δ); levels = c.levels, xflip = true)
+```
+
+The density is estimated on the unit sphere, so a region may have several
+disconnected parts. Each kernel has half the chord width enclosing at least
+four rows and 1% of the probability, limited to 0.01 arcseconds through
+5 degrees. Large ensembles are reduced by stratified sampling. Areas are
+estimated by integrating inverse density over draws inside each contour,
+independently of the plotting grid. Check sensitivity to `rng`, `draws` and
+`maxkernels` for sparse predictions or positions close to a boundary.
+
 ## References
 ```@bibliography
 Pages = ["orbitdetermination.md"]

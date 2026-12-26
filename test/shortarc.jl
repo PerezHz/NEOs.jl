@@ -1,0 +1,168 @@
+module TestShortArc
+
+using Test, NEOs, LinearAlgebra, Dates
+using Random: Xoshiro
+
+# Outside packages can supply their own sampling methods.
+struct FixedSample <: AbstractShortArcMethod end
+
+function NEOs.shortarcod(od, params, ::FixedSample; weights = nothing)
+    states = [ShortArcOrbit(i, ones(6), 0.0, -2.0) for i in (8, 3)]
+    measure = isnothing(weights) ? :confidence_set : :importance
+    return ShortArcSolution(od.dynamics, dtutc2jdtdb(date(first(od.optical))), states,
+                            (; status = :success, measure); weights)
+end
+
+const obs = read_optical_mpc80(joinpath(@__DIR__, "data", "2024BX1.txt"))[1:4]
+const params = Parameters()
+const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
+
+@testset "Sky probability contours" begin
+    # Coincident predictions give a single spherical kernel of known width.
+    sky = (; data = fill((ra = 0., dec = 0.), 8, 1), masses = fill(1/8, 8),
+             observer = observatory(first(obs)), times = [date(first(obs))])
+    c = skycontours(sky; rng = Xoshiro(456))
+    @test c.time == only(sky.times)
+    @test c.observer == sky.observer
+    @test c.levels == [0.68, 0.95]
+    @test c.areas ≈ -2π * (0.01/60)^2 .* log1p.(-c.levels) rtol = 0.03
+    @test c(0.01/3600, 0) ≈ 1-exp(-0.5) atol = 0.01
+    @test c(0, 0) == c(360, 0) == 0
+    @test c(0.01/3600, 0) == c(-0.01/3600, 0)
+    @test c(180, 0) == 1
+    @test_throws ArgumentError c(0, 91)
+
+    # Two disjoint patches with the same width and unequal masses. The
+    # more probable patch alone contains 68%, but not 95%.
+    two = merge(sky, (; masses = repeat([0.225, 0.025]; inner = 4)))
+    two.data[5:8,1] .= Ref((ra = 170., dec = 90.))
+    d = skycontours(two; draws = 8192, rng = Xoshiro(1))
+    @test d(0, 0) < 0.68
+    @test 0.68 < d(0, 90) == d(195, 90) < 0.95
+    @test d(0, 45) > 0.95
+    @test c(0, 90) == 1
+    @test_throws ArgumentError skycontours(merge(two, (; masses = nothing)))
+    @test_throws ArgumentError skycontours(two; levels = (0., 1.))
+    @test_throws ArgumentError skycontours(two; draws = 0)
+    @test_throws ArgumentError skycontours(two; maxkernels = 3)
+    @test_throws ArgumentError skycontours(merge(two, (; masses = [1.; zeros(7)])))
+
+    # Resampling must preserve the weights and order of the input.
+    many = merge(sky, (; data = reshape([(ra = mod(x, 360), dec = 0.)
+                 for x in range(-0.001, 0.001; length = 100)], :, 1), masses = fill(0.01, 100)))
+    before = copy(many.data), copy(many.masses)
+    opts = (; draws = 4096, maxkernels = 16, levels = (0.9,))
+    a = skycontours(many; opts..., rng = Xoshiro(1))
+    b = skycontours(many; opts..., levels = 0.9, rng = Xoshiro(1))
+    @test a.levels == b.levels == [0.9]
+    @test a.areas == b.areas
+    @test a(0, 0) == b(360, 0) < 0.9
+    @test length(a.kernels) == 16
+    @test (many.data, many.masses) == before
+end
+
+@testset "Short-arc solutions" begin
+    sol = shortarcod(od, params, FixedSample())
+    @test isnothing(sampleweights(sol))
+    @test isnothing(nominalorbit(sol))
+    @test diagnostics(sol).status == :success
+    @test [x.id for x in orbits(sol)] == [8, 3]
+    for w in ([2.0, 1.0], [1e308, 5e307])
+        s = shortarcod(od, params, FixedSample(); weights = w)
+        @test sampleweights(s) ≈ [2/3, 1/3]
+        @test isnothing(NEOs.rangecomponents(s, params))
+    end
+    for w in ([0, 0], [-1, 1], [NaN, 1])
+        @test_throws ArgumentError shortarcod(od, params, FixedSample(); weights = w)
+    end
+    samples = ShortArcOrbit{Float64}[]
+    @test_throws ArgumentError ShortArcSolution(newtonian!, epoch(sol), samples, diagnostics(sol))
+    failure = ShortArcSolution(newtonian!, epoch(sol), samples,
+                               (status = :no_solution, measure = :importance))
+    @test isempty(orbits(failure))
+    @test isnothing(sampleweights(failure))
+end
+
+@testset "Geocentric ranging for satellite observations" begin
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "2020NB1.txt"))[1:8]
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    # The first C51 pair supplies a velocity. The remaining observations
+    # are singletons, including one from F51.
+    @test NEOs.ShortArcContext(problem, params).anchor === first(problem.tracklets)
+    for i in 1:2
+        setoutlier!(problem.weights, i, true)
+    end
+    @test isnothing(NEOs.ShortArcContext(problem, params).anchor)
+    setoutlier!(problem.weights, 8, true)
+    ctx = NEOs.ShortArcContext(problem, params)
+    @test ctx.anchor.indices == ctx.idxs == 3:7
+    @test observatory(ctx.anchor).code == "500"
+    @test_throws ArgumentError NEOs.ShortArcContext(problem, params; anchor = 2)
+
+    grid = MOVGrid(size = (6, 6), scale = :linear, refine = false)
+    for method in (ManifoldOfVariations(; grid), SystematicRanging(; grid, sampler = :raster))
+        p = Parameters(method)
+        sol = shortarcod(problem, p, method)
+        @test !isempty(orbits(sol))
+        @test diagnostics(sol).anchor == ctx.anchor
+        @test diagnostics(sol).mask == 3:7
+        best = argmin(x -> x.chi2, orbits(sol))
+        # Rescore from the actual spacecraft, not the geocenter.
+        model = NEOs.OpticalGaussian()
+        @test NEOs.loglikelihood(model, best.state, ctx) ≈ best.loglikelihood atol = 1e-5
+    end
+    @test all(o -> observatory(o).code == "C51", problem.optical[3:7])
+    @test nobs.(problem.tracklets) == [2, 1, 1, 1, 1, 1, 1]
+    @test isnothing(NEOs.ShortArcContext(ODProblem(newtonian!, data[3:3]), params).anchor)
+end
+
+@testset "Short-arc geometry and observation model" begin
+    ctx = NEOs.ShortArcContext(od, params)
+    @test ctx.anchor == first(od.tracklets)
+    @test_throws ArgumentError NEOs.ShortArcContext(od, params; anchor = 2)
+    @test ctx.idxs == 1:4
+    @test ctx.jd ≈ (dtutc2jdtdb(date(first(obs))) + dtutc2jdtdb(date(last(obs)))) / 2
+    A = NEOs.AdmissibleRegion(ctx.anchor, params)
+    z = [NEOs.attributable(A)[1:4]; 0.01; -0.002]
+    prior = NEOs.FlatRangePrior((0.0, 0.02), (-0.01, 0.01))
+    @test NEOs.logprior(prior, z[5:6], ctx) == 0
+    @test NEOs.logprior(prior, z, ctx) == -Inf
+    @test_throws ArgumentError NEOs.FlatRangePrior((0.1, 0.0), (-0.01, 0.01))
+    cart = NEOs.BoundedCartesianPrior(rmin = 0.01, rmax = 10.0, vmax = 1.0)
+    model = NEOs.OpticalGaussian()
+    @test NEOs.loglikelihood(model, fill(NaN, 6), ctx) == -Inf
+    W = NEOs.SMatrix{2, 2}(4.0, 1.0, 1.0, 2.0)
+    r = NEOs.OpticalResidual{Float64, Float64}(1., -2., W, 0., 0.)
+    res = fill(r, 4)
+    @test NEOs.loglikelihood(model, res, ctx) ≈ 4 * (-4 + log(7)/2 - log(2π))
+    @test NEOs.loglikelihood(model, res[1:3], ctx) == -Inf
+    res[2] = NEOs.setoutlier(r, true)
+    @test NEOs.loglikelihood(model, res, ctx) == -Inf
+    other = read_optical_mpc80(joinpath(@__DIR__, "data", "2024BX1.txt"))[15:17]
+    two = ODProblem(newtonian!, vcat(obs, other); debias = ZeroDebiasing)
+    NEOs.setoutlier!(two.weights, 2, true)
+    both = NEOs.ShortArcContext(two, params)
+    @test both.idxs == [1, 3, 4, 5, 6, 7]
+    @test both.anchor.indices == [1, 3, 4]
+    @test NEOs.ShortArcContext(two, params; anchor = 2).anchor.indices == [5, 6, 7]
+    @test isfinite(NEOs.loglikelihood(model, NEOs.to_state(A, z, both), both))
+    @test NEOs.outliers(two) == [false, true, false, false, false, false, false]
+    for f in (newtonian!, sunearthmoon!)
+        c = NEOs.ShortArcContext(ODProblem(f, obs; debias = ZeroDebiasing), params)
+        x = NEOs.to_state(A, z, c)
+        @test NEOs.insupport(cart, x, c)
+        @test isfinite(NEOs.loglikelihood(model, x, c))
+        wrapped = copy(z)
+        wrapped[1] += 2π
+        @test NEOs.to_state(A, wrapped, c) ≈ x
+        wrapped[2] = π/2
+        @test isnothing(NEOs.to_state(A, wrapped, c))
+        # Change the initial range, and hence also the epoch of emission.
+        dz = Diagonal([1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-5])
+        J = hcat([(NEOs.to_state(A, z + d, c) - NEOs.to_state(A, z - d, c)) / 2e-5
+                  for d in eachcol(dz)]...)
+        @test NEOs.logabsdetjac(A, z, c) ≈ first(logabsdet(J)) atol = 1e-6
+    end
+end
+
+end

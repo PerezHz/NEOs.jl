@@ -1,0 +1,414 @@
+module TestSystematicRanging
+
+using Test, NEOs, Dates, LinearAlgebra
+using Random: Xoshiro
+using Statistics: mean, cov
+
+const bx1 = read_optical_mpc80(joinpath(@__DIR__, "data", "2024BX1.txt"))[1:8]
+const obs = bx1[1:4]
+const grid = MOVGrid(size = (4, 4), refine = false)
+const domain = FlatRangePrior((0.0008, 0.0012), (-0.003, -0.001))
+const pair = ODProblem(newtonian!, obs[1:2]; debias = ZeroDebiasing)
+const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
+
+@testset "Range-plane density" begin
+    @test_throws ArgumentError SystematicRanging(samples = 0)
+    @test_throws ArgumentError SystematicRanging(broad = 0)
+    @test_throws ArgumentError SystematicRanging(sampler = :unknown)
+    @test_throws ArgumentError SystematicRanging(sampler = :rejection, prior = domain)
+    @test_throws ArgumentError SystematicRanging(domain = FlatRangePrior((0.,1.), (-1.,1.)))
+    for scale in (:linear, :log)
+        g = MOVGrid(size = (6, 5), scale = scale)
+        method = SystematicRanging(grid = g, domain = domain, bound = false, sampler = :raster)
+        sol = shortarcod(pair, method)
+        r = sol.payload.raster
+        # Two observations can be fitted exactly. With a flat prior the
+        # probability of each cell is proportional to its physical area.
+        @test length(orbits(sol)) == prod(g.size)
+        area = (domain.ρ[2]-domain.ρ[1]) * (domain.vρ[2]-domain.vρ[1])
+        @test sum(x.area for x in r.nodes) ≈ area
+        @test sampleweights(sol) ≈ [x.area / area for x in r.nodes] rtol = 1e-6
+        inner = scale == :linear ? 4/6 : (1.5^(5/6) - 1.5^(1/6)) / 0.5
+        @test r.edge ≈ 1 - inner * 3/5 atol = 1e-7
+        @test sum(r.probs) ≈ 1
+        @test count(>(0), r.probs) == length(r.nodes)
+    end
+    # Profile weights omit both the MOV area factor and any conditional
+    # covariance determinant. Refinement must not count coarse cells twice.
+    method = SystematicRanging(grid = MOVGrid(size = (8, 8), adaptive = true),
+                               domain = domain, bound = false, sampler = :raster)
+    sol = shortarcod(od, method)
+    r = sol.payload.raster
+    @test !diagnostics(sol).local_proposal
+    @test !isempty(orbits(sol))
+    @test sum(c.area for (i,c) in enumerate(r.cells) if r.probs[i] > 0) ≈ 8e-7
+    logw = [x.orbit.loglikelihood + log(x.area) for x in r.nodes]
+    w = exp.(logw .- maximum(logw))
+    @test r.masses ≈ w ./ sum(w)
+    @test all(x -> r.probs[x.orbit.id] > 0, r.nodes)
+    for (x, mass) in zip(r.nodes, r.masses)
+        @test r.probs[x.orbit.id] ≈ (1 - method.broad)*mass + method.broad*x.area/8e-7
+    end
+    single = ODProblem(newtonian!, obs[1:1]; debias = ZeroDebiasing)
+    @test diagnostics(shortarcod(single, method)).status == :no_solution
+end
+
+@testset "Sampling across the escape boundary" begin
+    # With two observations the likelihood is constant. An unbound center
+    # next to a bound fit should receive half its proposal density, but no
+    # raster mass. Cells farther away retain only the uniform component.
+    box = FlatRangePrior(domain.ρ, (-0.04, 0.04))
+    g = MOVGrid(size = (4, 8), scale = :linear, refine = false)
+    m = SystematicRanging(grid = g, domain = box, conditional = false, samples = 128)
+    sol = shortarcod(pair, m; rng = Xoshiro(42))
+    r = sol.payload.raster
+    ctx = NEOs.ShortArcContext(pair, Parameters(m))
+    bound = [NEOs.rangebound(x.orbit.state, ctx) for x in r.nodes]
+    @test length(r.nodes) == prod(g.size)
+    @test r.masses ≈ bound ./ count(bound) rtol = 1e-6
+    weights = Float64.(bound)
+    supported = r.nodes[bound]
+    for (i, x) in enumerate(r.nodes)
+        bound[i] && continue
+        if any(y -> abs(x.i - y.i) <= 1 && abs(x.j - y.j) <= 1, supported)
+            weights[i] = 0.5
+        end
+    end
+    @test all(in(weights), (0.0, 0.5, 1.0))
+    expected = (1 - m.broad) .* weights ./ sum(weights) .+ m.broad / length(weights)
+    @test r.probs ≈ expected rtol = 1e-6
+    @test diagnostics(sol).accepted == m.samples
+    @test all(x -> NEOs.rangebound(x.state, ctx), orbits(sol))
+    @test any(p -> weights[p.cell] == 0.5, sol.payload.origins)
+    w = [inv(p.density) for p in sol.payload.origins]
+    @test sampleweights(sol) ≈ w ./ sum(w) rtol = 1e-6
+
+    # A fine cell touches two coarse cells, one at a corner. Cap the
+    # density, not the mass, and use the area of each proposed cell.
+    g = MOVGrid(size = (2, 2), scale = :linear)
+    cells = vcat(NEOs.movcells(nothing, g, (0., 4., -1., 1.)),
+                 NEOs.movcells(nothing, g, (0., 2., -1., 0.)))
+    nodes = [(; pass, orbit = (; id)) for (pass, id) in ((1, 3), (1, 4), (2, 8))]
+    profile = [(; bound = false, score = -Inf, logdensity = log(10.)),
+               (; bound = false, score = -Inf, logdensity = log(1.)),
+               (; bound = true, score = log(4.), logdensity = log(4.))]
+    logs = [-Inf, -Inf, log(2.)]
+    NEOs.boundaryproposals!(logs, cells, nodes, profile)
+    @test exp.(logs) ≈ [4., 1., 2.]
+end
+
+@testset "Automatic nominal orbit" begin
+    @test_throws ArgumentError AutomaticNominal(max_range_fraction = 0)
+    @test_throws ArgumentError AutomaticNominal(max_range_fraction = Inf)
+    m = SystematicRanging(domain = FlatRangePrior((0.0003, 0.0015), (-0.02, 0.02)),
+        sampler = :raster, grid = MOVGrid(size = (6, 6), adaptive = true))
+    p = Parameters(m; threads = false)
+    rule = AutomaticNominal()
+    for (problem, reason) in ((pair, :degrees_of_freedom), (od, :one_tracklet))
+        s = shortarcod(problem, p, m; nominal = rule)
+        @test !isempty(orbits(s))
+        @test isnothing(nominalorbit(s))
+        @test s.nominal.status == reason
+    end
+    single = ODProblem(newtonian!, obs[1:1]; debias = ZeroDebiasing)
+    @test shortarcod(single, p, m; nominal = rule).nominal.status == :no_members
+    mov = ManifoldOfVariations(; grid)
+    @test shortarcod(od, p, mov; nominal = rule).nominal.status == :one_tracklet
+
+    # Add independent parallax from G34 without using later observations.
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "2024BX1.txt"))[1:22]
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    sol = shortarcod(problem, p, m; nominal = rule)
+    h = nominalorbit(sol)
+    @test sol.nominal.status == :success
+    @test h isa LeastSquaresOrbit
+    @test epoch(h) + NEOs.JD_J2000 ≈ epoch(sol) atol = 1e-9 rtol = 0
+    @test all(!NEOs.isoutlier, h.ores)
+    @test isposdef(Symmetric(NEOs.covariance(h)))
+    x = h()[1:3] - p.eph_ea(epoch(h))[1:3]
+    @test sol.nominal.score ≈ sqrt(dot(x, NEOs.covariance(h)[1:3, 1:3], x)) / dot(x, x)
+    @test 0 < sol.nominal.score < 0.01
+    strict = AutomaticNominal(max_range_fraction = 1e-5)
+    other = shortarcod(problem, p, m; nominal = strict)
+    @test other.nominal.status == :uncertain_range
+    @test isnothing(nominalorbit(other))
+    @test orbits(other) == orbits(sol)
+    @test sampleweights(other) == sampleweights(sol)
+
+    # A masked observation years earlier must not extend the propagation
+    # interval of the six-parameter correction.
+    old = first(read_optical_mpc80(joinpath(@__DIR__, "data", "2005TM173.txt")))
+    masked = ODProblem(newtonian!, vcat(old, data); debias = ZeroDebiasing)
+    setoutlier!(masked.weights, 1, true)
+    same = shortarcod(masked, p, m; nominal = rule)
+    @test diagnostics(same).mask == 2:23
+    @test orbits(same) == orbits(sol)
+    @test sampleweights(same) == sampleweights(sol)
+    @test same.nominal.status == :success
+    fit = nominalorbit(same)
+    @test fit() ≈ h()
+    @test NEOs.covariance(fit) ≈ NEOs.covariance(h)
+    @test fit.optical == data
+    @test length(fit.ores) == length(data)
+    @test covariances(fit) == covariances(h)
+    @test NEOs.opticalindices.(fit.tracklets) == NEOs.opticalindices.(h.tracklets)
+end
+
+@testset "Disconnected raster samples" begin
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "2025NE671.txt"))[7:10]
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    method = SystematicRanging(sampler = :raster, grid = MOVGrid(size = (24, 12), scale = :log),
+                               domain = FlatRangePrior((0.001, 100.0), (-0.01, 0.01)))
+    p = Parameters(method; threads = false)
+    sol = shortarcod(problem, p, method)
+    r = sol.payload.raster
+    components = NEOs.rangecomponents(sol, p)
+    # Zero-mass nodes are omitted from the sample, not from the raster.
+    @test length(orbits(sol)) < length(r.nodes)
+    near = [x.z[5] < components.split for x in r.nodes]
+    @test min(components.near, components.far) > 0
+    @test components.near ≈ sum(r.masses[near])
+    @test components.far ≈ sum(r.masses[.!near])
+
+    # Reusing the original parameters must still cover the light time of
+    # the distant component at the first observation.
+    ctx = NEOs.ShortArcContext(problem, p)
+    distant = argmax(x -> norm(x.state[1:3]), orbits(sol))
+    @test NEOs.loglikelihood(NEOs.OpticalGaussian(), distant.state, ctx) ≈
+          distant.loglikelihood atol = 1e-5
+    sky = predictsky(sol, observatory(first(data)), [date(first(data))], p)
+    @test only(sky.missing_mass) == 0
+    @test maximum(x -> x.topocentric, sky.data) > 40
+end
+
+@testset "Distant component crossing the range limit" begin
+    # A slow tracklet near opposition. The second interval starts around
+    # 107 au and is still admissible at the heliopause.
+    psv = """
+    # version=2022
+    trkSub|mode|stn|obsTime|ra|dec|mag|band
+    SLOW1|CCD|F51|2024-01-20T08:45:00Z|120.000093419|19.999982242|23.0|G
+    SLOW1|CCD|F51|2024-01-20T08:55:00Z|120.000031140|19.999994081|23.0|G
+    SLOW1|CCD|F51|2024-01-20T09:05:00Z|119.999968860|20.000005919|23.0|G
+    SLOW1|CCD|F51|2024-01-20T09:15:00Z|119.999906581|20.000017758|23.0|G
+    """
+    problem = ODProblem(newtonian!, NEOs.parse_optical_ades(psv); debias = ZeroDebiasing)
+    mov = ManifoldOfVariations(; grid)
+    p = Parameters(mov; threads = false)
+    sol = shortarcod(problem, p, mov)
+    A = sol.payload.region
+    @test length(NEOs.rangedomain(A)) == 4
+    @test last(NEOs.rangedomain(A)) == NEOs.HELIOPAUSE_RADIUS
+    @test unique(x.component for x in sol.payload.nodes) == [1, 2]
+    @test all(x -> (x.z[5], x.z[6]) in A, sol.payload.nodes)
+
+    method = SystematicRanging(sampler = :raster, grid = MOVGrid(size = (80, 4), refine = false),
+                               domain = FlatRangePrior((0.01, 110.0), (-0.002, 0.002)))
+    components = NEOs.rangecomponents(shortarcod(problem, p, method), p)
+    @test min(components.near, components.far) > 0.05
+    @test components.near + components.far ≈ 1
+end
+
+@testset "Narrow range minimum" begin
+    # The first eight positions of 2024 BX1 constrain a minimum between
+    # the cells of a coarse grid. The finer grid already samples it,
+    # but the fitted range remains well determined.
+    problem = ODProblem(newtonian!, bx1; debias = ZeroDebiasing)
+    box = FlatRangePrior((0.0001, 0.003), (-0.02, 0.02))
+    opts = (; domain = box, samples = 32, conditional = false)
+    coarse = MOVGrid(size = (4, 4), adaptive = true)
+    fine = MOVGrid(size = (8, 8), adaptive = true)
+    a = shortarcod(problem, SystematicRanging(; opts..., grid = coarse); rng = Xoshiro(42))
+    b = shortarcod(problem, SystematicRanging(; opts..., grid = fine); rng = Xoshiro(42))
+    @test diagnostics(a).local_proposal
+    @test !diagnostics(a).rate_proposal
+    @test diagnostics(b).local_proposal
+    @test !diagnostics(b).rate_proposal
+    @test diagnostics(a).accepted == opts.samples
+    r = a.payload.raster
+    @test r.best - r.proposal.chi2 > 2log(10)
+    @test r.proposal.chi2 < b.payload.raster.best < 1
+    dist = b.payload.raster.proposal.dist
+    @test sqrt(cov(dist)[1,1]) / 1.5 < 0.1 * mean(dist)[1]
+    @test minimum(x -> x.chi2, orbits(a)) < r.best
+    # Check the density independently for points from both components.
+    μ, C = mean(r.proposal.dist), cov(r.proposal.dist)
+    for x in a.payload.origins
+        c = r.cells[x.cell]
+        @test r.probs[x.cell] > 0
+        @test c.left <= x.range <= c.right && c.bottom <= x.rate <= c.top
+        d = [x.range, x.rate] - μ
+        g = exp(-dot(d, C \ d)/2) / (2π * sqrt(det(C)))
+        @test x.density ≈ 0.25 * r.probs[x.cell] / c.area + 0.75 * g
+    end
+    logw = [x.loglikelihood - log(p.density)
+            for (x,p) in zip(orbits(a), a.payload.origins)]
+    w = exp.(logw .- maximum(logw))
+    @test sampleweights(a) ≈ w ./ sum(w)
+
+    # The lower range limit cuts through the Gaussian. Do not redraw
+    # outside points or renumber the surviving proposals.
+    clipped = FlatRangePrior((0.00065, 0.003), box.vρ)
+    method = SystematicRanging(; grid = coarse, domain = clipped, conditional = false,
+                               samples = 24, maxtrials = 24)
+    sol = shortarcod(problem, method; rng = Xoshiro(42))
+    info = diagnostics(sol)
+    @test info.local_proposal && info.exhausted
+    @test info.trials == method.maxtrials
+    @test 0 < info.outside < info.trials
+    points = NEOs.rangeproposals(Xoshiro(42), method, sol.payload.raster, info.trials)
+    @test count(p -> p.cell == 0, points) > 0
+    @test !isempty(orbits(sol))
+    @test all(points[x.id].range == p.range && points[x.id].density == p.density
+              for (x,p) in zip(orbits(sol), sol.payload.origins))
+end
+
+@testset "Small range correction" begin
+    # The best grid point for CEKNVQ2 leads to a step of about 0.0005
+    # sigma. Another line search can fail to decrease chi-square.
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "CEKNVQ2.txt"))
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    # Center a small grid on the range and rate of the original seed.
+    ρ, vρ = 0.02173943, 0.00338542
+    box = FlatRangePrior((ρ-0.006, ρ+0.006), (vρ-0.0015, vρ+0.0015))
+    g = MOVGrid(size = (3, 3), scale = :linear, adaptive = true)
+    m = SystematicRanging(grid = g, domain = box, samples = 32, conditional = false)
+    p = Parameters(m; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+    sol = shortarcod(problem, p, m; rng = Xoshiro(42))
+    @test diagnostics(sol).local_proposal
+    @test sol.payload.raster.proposal.chi2 ≈ 11.21 atol = 0.01
+    @test diagnostics(sol).effective > m.samples / 3
+end
+
+@testset "Narrow minimum near a grid point" begin
+    # The fitted range of P22mJxw is precise even when the grid resolves
+    # one of the two coordinates and the likelihood gain is small.
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "P22mJxw.txt"))
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    g = MOVGrid(size = (5, 6), scale = :linear, adaptive = true)
+    for (dr, dv) in ((0.025, 0.0024), (0.025, 0.0003), (0.0025, 0.0024))
+        box = FlatRangePrior((0.111-dr, 0.111+dr), (0.00006-dv, 0.00006+dv))
+        m = SystematicRanging(grid = g, domain = box, samples = 64, conditional = false)
+        p = Parameters(m; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+        sol = shortarcod(problem, p, m; rng = Xoshiro(42))
+        @test diagnostics(sol).local_proposal
+        @test !diagnostics(sol).rate_proposal
+        @test diagnostics(sol).accepted == m.samples
+        r = sol.payload.raster
+        @test 0 < r.best - r.proposal.chi2 < 2log(10)
+        @test diagnostics(sol).effective > m.samples / 3
+    end
+
+    # Scale the same errors to either side of the 10% limit. The
+    # proposal is broadened by 1.5 only after testing the fitted error.
+    box = FlatRangePrior((0.086, 0.136), (-0.00234, 0.00246))
+    m = SystematicRanging(grid = g, domain = box, samples = 16, conditional = false)
+    for (scale, tight) in ((25, true), (35, false))
+        weights = CustomWeights(scale^2 .* covariances(problem))
+        scaled = ODProblem(newtonian!, data; weights, debias = ZeroDebiasing)
+        sol = shortarcod(scaled, m; rng = Xoshiro(42))
+        @test diagnostics(sol).local_proposal == tight
+        @test !diagnostics(sol).rate_proposal
+    end
+end
+
+@testset "Unresolved range-rate correlation" begin
+    # The 17 K88 positions of Sar2897 admit a long, narrow range of solutions.
+    # Only one coarse column survives, but a dense rate profile puts about
+    # a quarter of the probability below the refined range interval.
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "Sar2897.txt"))
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    method = SystematicRanging(grid = MOVGrid(size = (24, 24), adaptive = true),
+                               samples = 256, conditional = false)
+    params = Parameters(method; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+    sol = shortarcod(problem, params, method; rng = Xoshiro(42), nominal = AutomaticNominal())
+    r, points = sol.payload.raster, sol.payload.origins
+    @test sol.nominal.status == :one_tracklet
+    @test diagnostics(sol).accepted == method.samples
+    @test diagnostics(sol).effective > method.samples / 2
+    @test diagnostics(sol).rate_proposal
+    @test !diagnostics(sol).local_proposal
+    lower = exp10(r.refined[1])
+    @test sum(w for (p,w) in zip(points, sampleweights(sol)) if p.range < lower) ≈ 0.25 atol = 0.1
+
+    # Both components must use the same mixture density, including the
+    # physical width of each logarithmic range bin.
+    d = r.proposal.dist
+    masses = diff([0.; d.cdf])
+    @test sum(masses) ≈ 1
+    for p in points
+        c = r.cells[p.cell]
+        density = 0.25 * r.probs[p.cell] / c.area
+        for (mass, interval, line) in zip(masses, d.ranges, d.lines)
+            a, b = extrema(interval)
+            a <= p.range < b || continue
+            σ = 1.5 * line.sigma
+            z = (p.rate - line(p.range)) / σ
+            density += 0.75 * mass * exp(-z^2 / 2) / ((b-a) * σ * sqrt(2π))
+        end
+        @test p.density ≈ density
+    end
+    logw = [x.loglikelihood - log(p.density) for (x,p) in zip(orbits(sol), points)]
+    w = exp.(logw .- maximum(logw))
+    @test sampleweights(sol) ≈ w ./ sum(w)
+end
+
+@testset "Continuous ranging" begin
+    opts = (; grid, domain, samples = 64, bound = false)
+    sr = SystematicRanging(; opts...)
+    a = shortarcod(pair, sr; rng = Xoshiro(42), nominal = MinimumChiSquare())
+    b = shortarcod(pair, sr; rng = Xoshiro(42), nchunks = 3, mapchunks = (f, xs) -> map(f, xs))
+    @test orbits(a) == orbits(b)
+    @test sampleweights(a) == sampleweights(b)
+    @test nominalorbit(a).chi2 == minimum(x -> x.chi2, orbits(a))
+    ctx = NEOs.ShortArcContext(pair, Parameters(sr))
+    model = NEOs.OpticalGaussian()
+    for x in orbits(a)[1:4]
+        @test x.loglikelihood ≈ NEOs.loglikelihood(model, x.state, ctx) atol = 1e-4
+    end
+    @test diagnostics(a).effective ≈ opts.samples rtol = 1e-6
+    @test sum(x.chi2 for x in orbits(a)) / opts.samples ≈ 4 atol = 1.5
+    @test maximum(sampleweights(a)) ≈ 1 / opts.samples rtol = 1e-6
+    @test allunique(x.range for x in a.payload.origins)
+    sky = predictsky(a, observatory(first(obs)), [date(last(obs))], Parameters(sr))
+    regions = skycontours(sky; draws = 1024, rng = Xoshiro(42))
+    @test 0 < regions.areas[1] < regions.areas[2]
+    for x in a.payload.origins
+        c = a.payload.raster.cells[x.cell]
+        @test c.left <= x.range <= c.right && c.bottom <= x.rate <= c.top
+        @test x.density ≈ a.payload.raster.probs[x.cell] / c.area
+    end
+    exact = SystematicRanging(; opts..., sampler = :rejection, conditional = false)
+    c = shortarcod(pair, exact; rng = Xoshiro(42))
+    @test diagnostics(c).accepted == diagnostics(c).trials == opts.samples
+    @test all(x -> x.chi2 < 1e-8, orbits(c))
+    @test sampleweights(c) == fill(1/opts.samples, opts.samples)
+    for sol in (a, c)
+        @test sum(w*x.range for (x,w) in zip(sol.payload.origins, sampleweights(sol))) ≈
+            0.001 atol = 6e-5
+    end
+    bad = SystematicRanging(; grid, domain = FlatRangePrior(domain.ρ, (0.08,0.09)),
+                            samples = 4, maxtrials = 5)
+    miss = shortarcod(pair, bad; rng = Xoshiro(42))
+    @test diagnostics(miss).status == :no_solution
+    @test diagnostics(miss).exhausted && diagnostics(miss).trials == 5
+    @test diagnostics(miss).prefers_unbound
+    @test isempty(orbits(miss)) && isnothing(sampleweights(miss))
+end
+
+@testset "Refitted proposals" begin
+    sr = SystematicRanging(; grid, domain, bound = false, conditional = false,
+                           samples = 16, broad = 0.5)
+    sol = shortarcod(od, sr; timing_sigma = 2, rng = Xoshiro(123))
+    @test diagnostics(sol).timing_sigma == fill(2., length(obs))
+    @test diagnostics(sol).accepted == sr.samples
+    logw = [x.loglikelihood - log(p.density)
+            for (x, p) in zip(orbits(sol), sol.payload.origins)]
+    w = exp.(logw .- maximum(logw))
+    @test sampleweights(sol) ≈ w ./ sum(w)
+    @test all(x -> x.id <= diagnostics(sol).trials, orbits(sol))
+    @test_throws ArgumentError predictsky(sol, observatory(obs[end]),
+        [date(obs[end]) + Minute(5)], Parameters(sr); conditional_draws = 2)
+end
+
+end

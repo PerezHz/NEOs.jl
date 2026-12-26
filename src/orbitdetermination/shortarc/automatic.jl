@@ -1,0 +1,167 @@
+"""
+    AutomaticNominal(; max_range_fraction = 0.1)
+
+Set `nominal = AutomaticNominal()` in [`shortarcod`](@ref) to try an unconstrained
+six-parameter fit at the sample epoch. Retain the ensemble in all cases.
+Require at least two tracklets, positive residual degrees of freedom, an
+acceptable chi-square at the configured significance, negative heliocentric
+energy and a positive-definite covariance. The formal geocentric range
+uncertainty divided by range must be below `max_range_fraction`.
+If each of two disconnected admissible range intervals carries at least
+5% of the sample weight, keep the ensemble instead (`:multiple_ranges`).
+
+This does not rule out several modes within one interval or guarantee
+linear predictions at later epochs. Reconsider it on each new arc.
+Inspect `sol.nominal.status` and `sol.nominal.score` for the decision and
+range fraction. [`nominalorbit`](@ref) returns a `LeastSquaresOrbit` or `nothing`.
+"""
+struct AutomaticNominal <: AbstractNominalSelector
+    max_range_fraction::Float64
+    function AutomaticNominal(; max_range_fraction = 0.1)
+        isfinite(max_range_fraction) && max_range_fraction > 0 ||
+            throw(ArgumentError("Expected a positive fractional range uncertainty"))
+        return new(max_range_fraction)
+    end
+end
+
+# For systematic ranging use the angles fitted to the entire arc, not
+# just the anchor tracklet. Only the heliocentric escape boundary matters.
+function rangingintervals(sol::ShortArcSolution, params::Parameters{T}) where {T}
+    hasproperty(sol.payload, :region) && return rangedomain(sol.payload.region)
+    hasproperty(sol.payload, :raster) || return T[]
+    nodes = sol.payload.raster.nodes
+    isempty(nodes) && return T[]
+    anchor = diagnostics(sol).anchor
+    z = argmin(x -> x.orbit.chi2, nodes).z
+    A = AdmissibleRegion(date(anchor), z[1:4]..., T(NaN), observatory(anchor),
+                         Parameters(params; a_max = T(Inf)))
+    return rangedomain(A)
+end
+
+function rangecomponents(sol::ShortArcSolution, params::Parameters)
+    weights = sampleweights(sol)
+    (isnothing(weights) || isnothing(sol.payload)) && return nothing
+    method = get(diagnostics(sol), :method, nothing)
+    method isa Union{ManifoldOfVariations, SystematicRanging} || return nothing
+    method isa SystematicRanging && !method.bound && return nothing
+    intervals = rangingintervals(sol, params)
+    length(intervals) == 4 && intervals[2] < intervals[3] || return nothing
+    method isa SystematicRanging && intervals[3] >= last(method.domain.ρ) && return nothing
+    split = (intervals[2] + intervals[3]) / 2
+    # Draws and MOV nodes are in sample order. Raster sampling keeps only
+    # positive-mass nodes, identified by their original cell indices.
+    p = sol.payload
+    near = far = zero(split)
+    for (i, w) in enumerate(weights)
+        ρ = if method isa ManifoldOfVariations
+            p.nodes[i].z[5]
+        elseif isnothing(p.origins)
+            p.raster.cells[orbits(sol)[i].id].range
+        else
+            p.origins[i].range
+        end
+        if ρ < split
+            near += w
+        else
+            far += w
+        end
+    end
+    return (; split, near, far)
+end
+
+# The observations, their weights and the reference epoch are the same as
+# for ranging. Do not reject a tracklet to make a local solution acceptable.
+function shortarccorrection(ctx, seed::ShortArcOrbit{T}) where {T}
+    @unpack od, jd, idxs = ctx
+    set_od_order(T, 1)
+    variables = collect(1:6)
+    scale = T(1e-6)
+    dq = [scale * TaylorN(T, i, order = 1) for i in variables]
+    q = collect(seed.state)
+    previous = copy(q)
+    params = lighttimeparams(ctx, q)
+    buffer = PropresBuffer(od, dq, jd, idxs, params)
+    res = init_optical_residuals(TaylorN{T}, od, idxs)
+    best = T(Inf)
+    for _ in 1:32
+        bwd, fwd = propres!(res, od, q .+ dq, jd, params; buffer, idxs)
+        (isempty(res) || any(isoutlier, res)) && return nothing
+        V = normalized_residuals(res)
+        v = cte.(V)
+        cost = norm(v)
+        isfinite(cost) || return nothing
+        if cost > best + T(1e-7)
+            @. q = (q + previous) / 2
+            continue
+        end
+        J = TS.jacobian(V)
+        all(isfinite, J) || return nothing
+        F = qr(J)
+        rank(F.R) == 6 || return nothing
+        step = F \ v
+        all(isfinite, step) || return nothing
+        if norm(F.R * step) <= 1e-4 * max(one(T), cost)
+            R = scale * inv(UpperTriangular(F.R))
+            C = Matrix(Symmetric(R * R'))
+            isposdefcov(C) || return nothing
+            x = q[1:3] - params.eph_ea(jd - JD_J2000)[1:3]
+            fraction = norm(R[1:3,:]' * x) / dot(x, x)
+            fit = LeastSquaresFit(true, zeros(T, 6), C, DifferentialCorrections{T})
+            # Tracklet indices must refer to the astrometry stored in the orbit.
+            optical, tracklets = od.optical, od.tracklets
+            if length(idxs) != noptical(od)
+                optical = optical[idxs]
+                tracklets = reduce_tracklets(optical; satellite_gap = od.satellite_gap)
+            end
+            orbit = evalfit(LeastSquaresOrbit(od.dynamics, variables, MarsdenModel(params, variables),
+                optical, tracklets, nothing, CustomWeights(od.weights, idxs), bwd, fwd, res,
+                nothing, fit, reshape(q, 6, 1), [nrms(res, fit)]))
+            return (; orbit, fraction, chi2 = cost^2, bound = rangebound(q, ctx))
+        end
+        best = cost
+        copyto!(previous, q)
+        q .-= scale .* step
+    end
+    return nothing
+end
+
+function selectnominal(sol::ShortArcSolution, rule::AutomaticNominal, ctx::ShortArcContext)
+    isempty(orbits(sol)) && return emptyselection(sol, :no_members; rule)
+    @unpack od, idxs = ctx
+    epoch(sol) == ctx.jd && sol.dynamics === od.dynamics && sol.info.mask == idxs ||
+        throw(ArgumentError("Expected the observation context used for ranging"))
+    ndof = 2length(idxs) - 6
+    ndof > 0 || return emptyselection(sol, :degrees_of_freedom; rule)
+    count(t -> !isdisjoint(opticalindices(t), idxs), od.tracklets) >= 2 ||
+        return emptyselection(sol, :one_tracklet; rule)
+    # Use fitted nodes as well as the best draw, which can include
+    # conditional angular errors in systematic ranging.
+    seeds = [argmin(x -> x.chi2, orbits(sol))]
+    if hasproperty(sol.payload, :raster)
+        raster = sol.payload.raster
+        supported = (x.orbit for (x, w) in zip(raster.nodes, raster.masses) if w > 0)
+        isempty(supported) || push!(seeds, argmin(x -> x.chi2, supported))
+    end
+    best = nothing
+    for seed in unique(seeds)
+        fit = shortarccorrection(ctx, seed)
+        isnothing(fit) && continue
+        if isnothing(best) || fit.chi2 < best.chi2
+            best = fit
+        end
+    end
+    isnothing(best) && return emptyselection(sol, :nonconverged; rule)
+    status = !best.bound ? :unbound :
+        cdf(Chisq(ndof), best.chi2) > ctx.params.significance ? :poor_fit :
+        !(best.fraction < rule.max_range_fraction) ? :uncertain_range : :success
+    if status == :success
+        components = rangecomponents(sol, ctx.params)
+        if !isnothing(components) && min(components.near, components.far) >= 0.05
+            status = :multiple_ranges
+        end
+    end
+    if status != :success
+        return NominalSelection(status, nothing, :none, rule, best.fraction, epoch(sol))
+    end
+    return NominalSelection(status, best.orbit, :derived, rule, best.fraction, epoch(sol))
+end

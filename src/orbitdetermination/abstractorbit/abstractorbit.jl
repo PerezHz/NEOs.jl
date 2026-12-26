@@ -660,9 +660,11 @@ For a list of parameters, see the `Physical properties` section of
     See:
     - https://ui.adsabs.harvard.edu/abs/1989aste.conf..524B/abstract
 """
-function absolutemagnitude(orbit::AbstractOrbit, params::Parameters)
+absolutemagnitude(orbit::AbstractOrbit, params::Parameters) =
+    absolutemagnitude(orbit, orbit.optical, params)
+
+function absolutemagnitude(orbit, optical::AbstractOpticalVector, params::Parameters)
     # Unpack
-    @unpack optical = orbit
     @unpack eph_su, eph_ea, slope = params
     # Convert observed magnitudes to V band
     Vs = @. mag(optical) + vconversion(optical)
