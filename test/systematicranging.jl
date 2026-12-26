@@ -163,6 +163,34 @@ end
     @test maximum(x -> x.topocentric, sky.data) > 40
 end
 
+@testset "Distant component crossing the range limit" begin
+    # A slow tracklet near opposition. The second interval starts around
+    # 107 au and is still admissible at the heliopause.
+    psv = """
+    # version=2022
+    trkSub|mode|stn|obsTime|ra|dec|mag|band
+    SLOW1|CCD|F51|2024-01-20T08:45:00Z|120.000093419|19.999982242|23.0|G
+    SLOW1|CCD|F51|2024-01-20T08:55:00Z|120.000031140|19.999994081|23.0|G
+    SLOW1|CCD|F51|2024-01-20T09:05:00Z|119.999968860|20.000005919|23.0|G
+    SLOW1|CCD|F51|2024-01-20T09:15:00Z|119.999906581|20.000017758|23.0|G
+    """
+    problem = ODProblem(newtonian!, NEOs.parse_optical_ades(psv); debias = ZeroDebiasing)
+    mov = ManifoldOfVariations(; grid)
+    p = Parameters(mov; threads = false)
+    sol = shortarcod(problem, p, mov)
+    A = sol.payload.region
+    @test length(NEOs.rangedomain(A)) == 4
+    @test last(NEOs.rangedomain(A)) == NEOs.HELIOPAUSE_RADIUS
+    @test unique(x.component for x in sol.payload.nodes) == [1, 2]
+    @test all(x -> (x.z[5], x.z[6]) in A, sol.payload.nodes)
+
+    method = SystematicRanging(sampler = :raster, grid = MOVGrid(size = (80, 4), refine = false),
+                               domain = FlatRangePrior((0.01, 110.0), (-0.002, 0.002)))
+    components = NEOs.rangecomponents(shortarcod(problem, p, method), p)
+    @test min(components.near, components.far) > 0.05
+    @test components.near + components.far ≈ 1
+end
+
 @testset "Narrow range minimum" begin
     # The first eight positions of 2024 BX1 constrain a minimum between
     # the cells of a coarse grid. The finer grid already samples it,
