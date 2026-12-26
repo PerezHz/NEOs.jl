@@ -49,11 +49,15 @@ function sampleids(cols, rows, required, count)
         error("Incomplete sample table")
     length(unique(cols)) == length(cols) || error("Ambiguous table fields")
     j = findfirst(==("idx"), cols)
+    values = Set{Int}()
     for i in findall(in(required), cols), row in rows
         x = tryparse(Float64, string(row[i]))
         !isnothing(x) && isfinite(x) || error("Invalid value for $(cols[i])")
+        if i == j
+            isinteger(x) || error("Invalid sample ID")
+            push!(values, x)
+        end
     end
-    values = Set(row[j] for row in rows)
     length(values) == count || error("Invalid sample IDs")
     return values
 end

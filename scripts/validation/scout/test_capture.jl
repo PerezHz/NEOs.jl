@@ -28,6 +28,9 @@ include("archive.jl")
     wrong = JSON.parse(response)
     wrong.eph[1].data[1][1] = 2
     @test_throws ErrorException checkproduct(JSON.json(wrong), rev)
+    @test_throws ErrorException sampleids(["idx"], [[1], ["1"]], ("idx",), 2)
+    @test_throws ErrorException sampleids(["idx"], [[1.5]], ("idx",), 1)
+    @test sampleids(["idx"], [["1"], [2.0]], ("idx",), 2) == Set([1, 2])
 
     mktempdir() do dir
         summary = JSON.json((; signature, count=1, data=[object]))
@@ -59,6 +62,12 @@ include("archive.jl")
         @test JSON.parsefile(joinpath(legacy,"manifest.json")).matched
         stale = legacyproduct(dir,id,"cartesian","000000000002";fetch=mpc)
         @test !JSON.parsefile(joinpath(stale,"manifest.json")).matched
+        duplicate = replace(xml, "</ades>" => split(xml, '>'; limit=2)[2])
+        for (a, b) in ((duplicate, lines[1]), (xml, repeat(lines[1], 2)))
+            repeated(_, ; format, kwargs...) = JSON.json([Dict(format=>format=="XML" ? a : b)])
+            path = legacyproduct(dir,id,"cartesian","000000000001";fetch=repeated)
+            @test !JSON.parsefile(joinpath(path,"manifest.json")).matched
+        end
     end
 
     mktempdir() do dir

@@ -80,18 +80,25 @@ function legacyproduct(root, id, orbits, trkids; fetch=NEOs.fetch_http_text)
         files[fmt == "XML" ? "observations.xml" : "observations.obs"] =
             only(JSON.parse(text))[fmt]
     end
-    xml = NEOs.parse_optical_ades(files["observations.xml"])
+    # The public readers remove duplicate observations. Check multiplicity
+    # before comparing the two representations of this revision.
+    xml = NEOs.OpticalADES{Float64}[]
+    source = chopprefix(files["observations.xml"], '\ufeff')
+    NEOs._parse_optical_ades!(xml, NEOs.ADESXMLFormat(), source,
+                             NEOs.EOP_IAU2000A)
+    sort!(xml)
     obs = NEOs.parse_optical_mpc80(files["observations.obs"])
     isempty(xml) && error("Missing ADES observations")
     # A legacy run may predate one of the two independent observation requests.
     direction(o) = NEOs.skyunit(rad2deg(NEOs.ra(o)), rad2deg(NEOs.dec(o)))
+    hash = fingerprint(files["observations.obs"])
     matched = Set(NEOs.trackletid.(xml)) == Set(tags) && length(xml) == length(obs) &&
+              allunique(xml) && fingerprint(join(x.source for x in obs)) == hash &&
               all(zip(xml,obs)) do (a,b)
                   observatory(a).code == observatory(b).code &&
                   abs(date(a)-date(b)) <= Second(1) &&
                   NEOs.skyangle(direction(a),direction(b)) < deg2rad(1/3600)
               end
-    hash = fingerprint(files["observations.obs"])
     key = digest(JSON.json([digest(files[f]) for f in sort!(collect(keys(files)))]))
     meta = (; id, matched, hash, n=length(obs), tags, orbit_hash=digest(orbits))
     return archiveproduct(joinpath(root, matched ? "matched" : "review"), id, key, files, meta)
