@@ -329,6 +329,19 @@ function fitcells!(nodes::Vector{MOVNode{T}}, failures, work, ctx, A, method, li
     end
 end
 
+# Center the grid using the marginal range error and the conditional rate error.
+function recentergrid!(trial, failures, work, ctx, A, method, correction, effective,
+                       nchunks, mapchunks)
+    @unpack fit, R = correction
+    x, y = eachcol(rangejacobian(fit))
+    line = MOVRidge(fit.z[5], fit.z[6], -dot(x, y) / dot(y, y), inv(norm(y)))
+    grid = MOVGrid(size = method.grid.size .÷ 2, scale = :linear)
+    cells = movcells(A, grid, movbounds(A, 1, grid), line; range_sigma = norm(R[1,:]))
+    fitcells!(trial, failures, work, ctx, A, method, OpticalGaussian(), cells,
+              3prod(method.grid.size), grid.size[2], 1, 4, nchunks, mapchunks)
+    return refinedsurface!(trial, fit.S + 1, effective, method.chi)
+end
+
 function movpass!(nodes::Vector{MOVNode{T}}, failures, work, ctx, A, method, likelihood,
                   boxes, pass, nchunks, mapchunks; ridges = nothing, sampling = method.grid) where {T}
     for (component, bounds) in boxes
@@ -452,23 +465,14 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Ma
         end
     end
     # A narrow minimum may lie between columns even after local refinement.
-    # Use the marginal range error and the conditional rate error in physical
-    # units. Replace the quadrature only if it resolves a better minimum.
     recentered = false
     if method.grid.adaptive && !isnothing(effective) && likelihood isa OpticalGaussian &&
        numberofcomponents(A) == 1 && minimum(method.grid.size) >= 4
         seed = argmin(x -> x.orbit.chi2, Iterators.flatten((nodes, minima)))
         correction = correctrange(work, ctx, A, seed, A, method.maxiter)
         if !isnothing(correction)
-            @unpack fit, R = correction
-            x, y = eachcol(rangejacobian(fit))
-            line = MOVRidge(fit.z[5], fit.z[6], -dot(x, y) / dot(y, y), inv(norm(y)))
-            grid = MOVGrid(size = method.grid.size .÷ 2, scale = :linear)
-            cells = movcells(A, grid, movbounds(A, 1, grid), line; range_sigma = norm(R[1,:]))
-            trial = empty(nodes)
-            fitcells!(trial, failures, work, ctx, A, method, likelihood, cells,
-                      3prod(method.grid.size), grid.size[2], 1, 4, nchunks, mapchunks)
-            surface = refinedsurface!(trial, fit.S + 1, effective, method.chi)
+            surface = recentergrid!(empty(nodes), failures, work, ctx, A, method, correction,
+                                    effective, nchunks, mapchunks)
             if !isnothing(surface)
                 nodes, weights, effective, best = surface
                 empty!(minima)

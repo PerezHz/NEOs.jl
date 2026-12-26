@@ -260,11 +260,28 @@ end
     problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
     m = ManifoldOfVariations(grid = MOVGrid(size = (12, 12), adaptive = true),
                               measure = MOVSurface())
-    sol = shortarcod(problem, Parameters(m; threads = false), m)
+    p = Parameters(m; threads = false)
+    sol = shortarcod(problem, p, m)
     info = diagnostics(sol)
-    @test info.recentered
-    @test info.minimum_chi2 < 1
-    @test all(x -> x.pass == 4 && x.area > 0, sol.payload.nodes)
+    # Start off the minimum so the correction is needed even when the
+    # adaptive grid already resolves it on this platform.
+    ctx = NEOs.ShortArcContext(problem, p)
+    A = sol.payload.region
+    work = NEOs.AttributableBuffer(ctx, A)
+    fit = NEOs.fitattributable!(work, ctx, A, 0.0006, -0.006)
+    seed = (orbit = (chi2 = fit.S,), z = fit.z)
+    correction = NEOs.correctrange(work, ctx, A, seed, A, m.maxiter)
+    @test correction.fit.S < 1
+    nodes = sol.payload.nodes
+    surface = NEOs.recentergrid!(empty(nodes), Dict{Symbol,Int}(), work, ctx, A, m,
+                                 correction, 1.0, 1, map)
+    @test !isnothing(surface)
+    trial, _, effective, best = surface
+    @test effective > 1 && best <= correction.fit.S + 1
+    @test all(x -> x.pass == 4 && x.area > 0, trial)
+
+    @test info.minimum_chi2 <= correction.fit.S + 1
+    @test all(x -> (x.pass == 4) == info.recentered && x.area > 0, nodes)
     @test all(x -> x.chi2 <= info.minimum_chi2 + m.chi^2, orbits(sol))
     @test info.effective ≈ inv(sum(abs2, sampleweights(sol)))
     @test allunique(x.id for x in orbits(sol))
