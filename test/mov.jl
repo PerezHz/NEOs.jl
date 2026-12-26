@@ -243,7 +243,8 @@ end
     @test info.effective > diagnostics(fixed).effective
     @test nominalorbit(sol).chi2 == info.minimum_chi2 <= diagnostics(fixed).minimum_chi2
     nodes = sol.payload.nodes
-    @test all(x -> x.pass == 3 && 1 <= x.i <= 8 && 1 <= x.j <= 8, nodes)
+    expected_pass = info.recentered ? 4 : 3
+    @test all(x -> x.pass == expected_pass && 1 <= x.i <= 8 && 1 <= x.j <= 8, nodes)
     @test allunique(x.id for x in orbits(sol))
     @test all(x -> x.chi2 <= info.minimum_chi2 + m.chi^2, orbits(sol))
     logs = [x.orbit.loglikelihood + NEOs.movlogarea(x.sensitivity, x.area) for x in nodes]
