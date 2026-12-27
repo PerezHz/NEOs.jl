@@ -167,6 +167,93 @@ struct CustomPrior end
 NEOs.priorcoordinates(::CustomPrior) = NEOs.CartesianCoordinates()
 NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
 
+@testset "Statistical ranging" begin
+    domain = FlatRangePrior((0.0008, 0.0012), (-0.003, -0.001))
+    prior = BoundedCartesianPrior(rmin = 0.1, rmax = 10., vmax = 1.)
+    @test_throws ArgumentError StatisticalRanging(prior = domain)
+    @test_throws ArgumentError StatisticalRanging(; prior, trials = 0)
+    @test_throws ArgumentError StatisticalRanging(; prior, nsigma = 0)
+    @test_throws ArgumentError StatisticalRanging(; prior, tol = Inf)
+    m = StatisticalRanging(; domain, prior, trials = 8)
+    p = Parameters(m; threads = false)
+    sol = shortarcod(od, p, m; rng = Xoshiro(32))
+    info = diagnostics(sol)
+    @test info.status == :success
+    @test info.accepted == m.trials == length(orbits(sol))
+    @test info.measure == :cartesian_posterior
+    @test info.effective ≈ inv(sum(abs2, sampleweights(sol)))
+    @test isnothing(nominalorbit(sol))
+    single = ODProblem(newtonian!, obs[1:1]; debias = ZeroDebiasing)
+    @test_throws ArgumentError shortarcod(single, m)
+    limited = StatisticalRanging(; prior, domain, trials = 3, maxiter = 1)
+    failed = shortarcod(od, p, limited; rng = Xoshiro(32))
+    @test diagnostics(failed).failures == Dict(:nonconverged => 3)
+
+    # Independently reconstruct the endpoint map in physical units and its
+    # determinant. The two ranges are not the range and the rate of change.
+    ctx = NEOs.ShortArcContext(od, p)
+    idxs = [1, 4]
+    span = (NEOs.dtutc2et(date(obs[4])) - NEOs.dtutc2et(date(obs[1]))) / NEOs.daysec
+    volume = 0.0004 * 0.002 * span * (2 * m.nsigma)^4 *
+             prod(sqrt(det(NEOs.covariances(od.weights, i))) for i in idxs)
+    @test sol.payload.logproposal ≈ -log(volume)
+    buffer = NEOs.PropresBuffer(od, zeros(6), ctx.jd, idxs, p)
+    function endpoints(q)
+        _, _, r = NEOs.propres(od, collect(q), ctx.jd, p; buffer, idxs)
+        ρ = [norm(NEOs.losvector(b)) / NEOs.au for b in buffer.optical]
+        return [ra(r[1]), dec(r[1]), ρ[1], ra(r[2]), dec(r[2]), ρ[2]]
+    end
+    logs = Float64[]
+    for (x, origin) in zip(orbits(sol), sol.payload.origins)
+        u = origin.u
+        @test NEOs.insupport(domain, (u[3], (u[6]-u[3])/span), ctx)
+        y = endpoints(x.state)
+        @test y[[1,2,4,5]] ≈ u[[1,2,4,5]] atol = 5e-5
+        @test y[[3,6]] ≈ u[[3,6]] rtol = 2e-10
+        h = 1e-4 * u[3] .* [1, 1, 1, 1/span, 1/span, 1/span]
+        J = hcat([(endpoints(x.state+d) - endpoints(x.state-d)) / (2h[i])
+                  for (i,d) in enumerate(eachcol(Diagonal(h)))]...)
+        lj = first(logabsdet(J))
+        @test origin.logjac ≈ lj atol = 1e-5
+        l = NEOs.loglikelihood(NEOs.OpticalGaussian(), x.state, ctx)
+        @test x.loglikelihood ≈ l atol = 1e-4
+        push!(logs, l - lj)
+    end
+    w = exp.(logs .- maximum(logs))
+    @test sampleweights(sol) ≈ w ./ sum(w) rtol = 1e-4
+
+    # Changing only the prior changes the weights, not the draws or the fits.
+    other = StatisticalRanging(; domain, prior = CustomPrior(), trials = m.trials)
+    alt = shortarcod(od, p, other; rng = Xoshiro(32), nchunks = 3)
+    @test orbits(alt) == orbits(sol)
+    w = sampleweights(sol) .* [exp(-sum(abs2, x.state)) for x in orbits(sol)]
+    @test sampleweights(alt) ≈ w ./ sum(w)
+    outside = BoundedCartesianPrior(rmin = 4., rmax = 5., vmax = 1.)
+    none = shortarcod(od, StatisticalRanging(; domain, prior = outside, trials = 3);
+                      rng = Xoshiro(32))
+    @test diagnostics(none).status == :no_solution
+    @test diagnostics(none).outside == 3
+    @test isnothing(sampleweights(none))
+
+    # Two accepted singleton observations at different stations suffice.
+    data = read_optical_mpc80(joinpath(@__DIR__, "data", "2024BX1.txt"))[1:16]
+    problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
+    for i in setdiff(eachindex(data), [2, 15])
+        setoutlier!(problem.weights, i, true)
+    end
+    maskedctx = NEOs.ShortArcContext(problem, p)
+    @test isnothing(maskedctx.anchor)
+    masked = shortarcod(problem, p, m; rng = Xoshiro(22), nominal = MinimumChiSquare())
+    @test diagnostics(masked).mask == [2, 15]
+    @test !isempty(orbits(masked))
+    @test nominalorbit(masked) == argmin(x -> x.chi2, orbits(masked))
+    for x in orbits(masked)
+        l = NEOs.loglikelihood(NEOs.OpticalGaussian(), x.state, maskedctx)
+        @test x.loglikelihood ≈ l atol = 1e-4
+    end
+    @test epoch(masked) == (dtutc2jdtdb(date(data[2])) + dtutc2jdtdb(date(data[15]))) / 2
+end
+
 @testset "Short-arc geometry and observation model" begin
     ctx = NEOs.ShortArcContext(od, params)
     @test ctx.anchor == first(od.tracklets)

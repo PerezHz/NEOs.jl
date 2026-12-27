@@ -338,9 +338,48 @@ truncates a likely solution. A small edge mass does not rule out an
 unresolved mode. For predictions, allow enough backward propagation
 time for light to travel from the most distant members.
 
+### Statistical ranging
+
+Instead of fitting four angular coordinates at each range and range rate,
+draw two directions and two distances following
+[Virtanen, Muinonen and Bowell (2001)](https://doi.org/10.1006/icar.2001.6592).
+We fix the first and last accepted observations. Solve for the state at the
+midpoint using the same optical model as for the residuals. Neither a tracklet
+velocity nor a preliminary orbit is required.
+
+```julia
+using Random: Xoshiro
+
+prior = BoundedCartesianPrior(rmin = 0.0, rmax = 10.0, vmax = 1.0, bound = true)
+method = StatisticalRanging(; prior, trials = 1000)
+sol = shortarcod(od, method; rng = Xoshiro(42))
+diagnostics(sol)
+```
+
+The prior above is flat in Cartesian phase volume, subject to limits on
+heliocentric distance [au], speed [au/day] and orbital energy. The sampling
+box is separate: `domain` limits the first range and the change in range
+divided by the observing span. At each endpoint, transform two uniform
+deviates between `-nsigma` and `nsigma` by the Cholesky factor of the
+measurement covariance. The full likelihood includes all accepted positions,
+including both endpoints, and any observer position uncertainty.
+
+Let `F` map a Cartesian state to the two sets of east and north residuals and
+geometric ranges. Divide the posterior by the density of the draw and by
+`abs(det(dF/dx))` to obtain the importance weight. The latter factor is the
+change of variables from state to endpoint coordinates, not the MOV surface
+factor. See [Virtanen et al. (2005), Eq. 2.15](https://doi.org/10.1017/S1743921304008713).
+Use `predictsky` without additional conditional draws.
+
+Only the local solution reached from the short-time initial estimate is
+sampled. No weights can recover solutions outside the box or on another
+branch. Check `diagnostics(sol).effective`, `outside` and `failures` before
+interpreting the ensemble. A small effective sample size can occur even
+when all the endpoint solves converge.
+
 ### Automatic nominal orbit
 
-Pass `nominal = AutomaticNominal()` to either ranging method to try a
+Pass `nominal = AutomaticNominal()` to a short-arc method to try a
 six-parameter least-squares fit at the common epoch, without rejecting
 observations. For example:
 
