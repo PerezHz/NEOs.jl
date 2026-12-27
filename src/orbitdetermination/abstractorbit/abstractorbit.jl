@@ -235,9 +235,18 @@ function initialcondition(orbit::AbstractOrbit, jd::Real, Ndof::Int, params::Par
     return initialcondition(q[vars], vars, Ndof, marsdencoeffs(orbit, params))
 end
 
-# Jet transport perturbation of the fitted `variables` in a state vector of length `Ndof`;
-# `sigmas[k]` is the scaling of the `k`-th fitted variable, i.e. of state component
-# `variables[k]` (missing or `NaN` entries fall back to the default scalings)
+"""
+    jtperturbation(sigmas, variables, Ndof, order, params)
+    jtperturbation(orbit, variables, Ndof, order, params)
+
+Construct jet transport perturbations for the state coordinates in `variables`.
+The entries of `sigmas` follow the order of the fitted `variables`.
+Missing or NaN entries use `1E-8` for Cartesian coordinates and
+`params.marsden_scalings` for nongravitational coefficients.
+
+For an `orbit`, match its fitted uncertainties to the corresponding state
+coordinates. Coefficients not fitted in that orbit use the same defaults.
+"""
 function jtperturbation(sigmas::AbstractVector, variables::AbstractVector{Int},
                         Ndof::Int, order::Int, params::Parameters)
     @unpack marsden_scalings = params
@@ -341,6 +350,23 @@ end
 
 nms(x::AbstractOrbit) = chi2(x) / notoutobs(x)
 nrms(x::AbstractOrbit) = sqrt(nms(x))
+
+"""
+    opticalrms(orbit::AbstractOrbit)
+
+Return the unweighted RMS per optical coordinate [arcsec], excluding outliers
+and radar residuals. Return `NaN` if no optical observations are retained.
+"""
+function opticalrms(orbit::AbstractOrbit{D, T, U}) where {D, T, U}
+    S = zero(U)
+    N = 0
+    for res in orbit.ores
+        isoutlier(res) && continue
+        S += ra(res)^2 + dec(res)^2
+        N += 2
+    end
+    return iszero(N) ? NaN * one(S) : sqrt(S / N)
+end
 
 """
     critical_value(::AbstractOrbit)
@@ -928,6 +954,7 @@ function summary(orbit::AbstractOrbit)
         "Dynamical model: $D\n",
         "Astrometry: $Nobs observations ($Nout outliers) spanning $Ndays days\n",
         "Epoch: $t0 JDTDB ($d0 TDB)\n",
+        "Optical RMS: $(opticalrms(orbit)) arcsec\n",
         "NRMS: $Q\n",
         repeat('-', 69), "\n",
         "Variable    Nominal value            Uncertainty              Units\n",

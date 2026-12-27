@@ -792,6 +792,84 @@ end
 
 @testset "Orbit Determination" begin
 
+    @testset "Jet transport perturbations" begin
+        params = Parameters(verbose = false, threads = false, coeffstol = Inf,
+                            marsden_scalings = (1E-14, 1E-8, 1E-9))
+        optical = read_optical_mpc80(joinpath(TEST_DATA, "2023DW.txt"))[1:2]
+        t0 = mean(dtutc2days, date.(optical))
+        q00 = [1.5, 0.5, 0.2, -0.005, 0.012, 0.004, 0.0, 1E-8, 0.0]
+        polynomials = reshape([NEOs.Taylor1([q]) for q in q00], 1, 9)
+        propagation = NEOs.TaylorSolution([t0, t0 + 1], polynomials)
+        ws = CustomWeights(UniformWeights(optical))
+        res = [NEOs.OpticalResidual{Float64, Float64}(0.0, 0.0, weightmatrix(Γ),
+                0.0, 0.0) for Γ in covariances(ws)]
+        # Exercise every subset of A2, A1 and A3, including a six-parameter fit.
+        variable_sets = [vcat(collect(1:6), [6 + i for i in 1:3 if !iszero(mask & (1 << (i-1)))])
+                         for mask in 0:7]
+        for source in variable_sets
+            ss = collect(1.0:length(source))
+            fit = NEOs.LeastSquaresFit(true, zeros(length(source)), diagm(ss .^ 2),
+                                      NEOs.Newton{Float64})
+            orbit = LeastSquaresOrbit(nongravs!, source, NEOs.MarsdenModel(params, source),
+                optical, reduce_tracklets(optical), nothing, ws, propagation, propagation, res, nothing, fit,
+                reshape(q00[source], length(source), 1), [0.0])
+            # Match uncertainties by parameter even when the next fit uses a different subset.
+            for target in variable_sets
+                Ndof = length(target) == 6 ? 6 : 9
+                Npar = length(target)
+                NEOs.set_od_order(Float64, 2, Npar)
+                dq = NEOs.jtperturbation(orbit, target, Ndof, 2, params)
+                expected = zeros(Ndof, Npar)
+                for (k, i) in enumerate(target)
+                    j = findfirst(==(i), source)
+                    expected[i, k] = isnothing(j) ? params.marsden_scalings[i-6] : ss[j]
+                end
+                @test NEOs.TS.jacobian(dq, zeros(Npar)) == expected
+                @test all(iszero, NEOs.cte.(dq))
+            end
+            Npar = length(source)
+            NEOs.set_od_order(Float64, 2, Npar)
+            # Full-state unit scales must give unit derivatives for every fitted parameter.
+            dq = NEOs.jtperturbation(ones(9), source, 9, 2, params)
+            @test NEOs.TS.jacobian(dq, zeros(Npar)) == Matrix{Float64}(I, 9, 9)[:, source]
+            # Missing or NaN scales retain the existing Cartesian and nongrav defaults.
+            fallback = vcat(fill(1E-8, 6), collect(params.marsden_scalings))
+            for scales in (Float64[], fill(NaN, 9), fill(1E-8, 6))
+                dq = NEOs.jtperturbation(scales, source, 9, 2, params)
+                @test NEOs.TS.jacobian(dq, zeros(Npar))[source, :] == diagm(fallback[source])
+            end
+
+            if source == vcat(collect(1:6), 8)
+                # Compare propagated osculating covariances with explicit unit perturbations.
+                vars = NEOs.TS.variables(Float64, 2)
+                q0 = NEOs.initialcondition(orbit, t0 + PE.J2000, 9, params)
+                q0jet = [q0[i] + (i in source ? vars[findfirst(==(i), source)] : zero(vars[1]))
+                         for i in 1:9]
+                t = t0 + 2
+                prop = NEOs.propagate(nongravs!, q0jet, t0 + PE.J2000,
+                                     (t - t0 + params.fwdoffset) / yr, params)
+                heliocentric = equatorial2ecliptic(prop(t)[1:6] - params.eph_su(t))
+                geocentric = prop(t)[1:6] - params.eph_ea(t)
+                for (convert, elements0) in (
+                    (keplerian, cartesian2keplerian(heliocentric, t + MJD2000; μ = μ_S)),
+                    (equinoctial, cartesian2equinoctial(heliocentric; μ = μ_S)),
+                    (attributable, cartesian2attributable(geocentric)),
+                )
+                    result = convert(orbit, params, t)
+                    expected = NEOs.project(elements0, zeros(Npar), covariance(orbit))
+                    @test elements(result) ≈ NEOs.cte.(elements0)
+                    @test covariance(result) ≈ expected
+                end
+            end
+            # An unavailable fitted uncertainty must also use its own coordinate's default.
+            fit.Γ[end, end] = NaN
+            dq = NEOs.jtperturbation(orbit, source, 9, 2, params)
+            expected = copy(ss)
+            expected[end] = fallback[last(source)]
+            @test NEOs.TS.jacobian(dq, zeros(Npar))[source, :] == diagm(expected)
+        end
+    end
+
     @testset "Deprecated observations" begin
         using NEOs: closest_tracklet, _initialtracklets
 
@@ -1883,6 +1961,57 @@ end
         # Refine orbit (both optical and radar astrometry)
         orbit1 = orbitdetermination(od1, orbit0, params)
 
+        @testset "Optical RMS" begin
+            expected = sqrt(mean(sum(abs2, residual(r)) for r in orbit1.ores) / 2)
+            @test opticalrms(orbit1) ≈ expected
+            @test occursin("Optical RMS: $(opticalrms(orbit1)) arcsec", summary(orbit1))
+            flagged = deepcopy(orbit1)
+            flagged.ores[2:end] .= setoutlier.(flagged.ores[2:end], true)
+            @test opticalrms(flagged) ≈ hypot(residual(first(orbit1.ores))...) / sqrt(2)
+            flagged.ores[1] = setoutlier(first(flagged.ores), true)
+            @test isnan(opticalrms(flagged))
+        end
+
+        @testset "Fitting epoch with radar" begin
+            jd0 = epoch(orbit0) + PE.J2000
+            fixed = jtls(od1, orbit1, params; jd0)
+            @test !iszero(fixed)
+            @test epoch(fixed) + PE.J2000 == jd0
+            @test noptical(fixed) == noptical(od1)
+            @test nradar(fixed) == nradar(od1)
+            @test abs(nrms(fixed) - nrms(orbit1)) < 0.01
+            buffer = NEOs.JTLSBuffer(od1, fixed, params; jd0)
+            @test buffer.prbuffer.prop.dparams.jd0 == jd0
+            buffered = jtls(od1, fixed, params; jd0, buffer)
+            @test !iszero(buffered)
+            @test epoch(buffered) + PE.J2000 == jd0
+
+            # Reuse the same buffer for a fit before the first observation.
+            earlier = dtutc2jdtdb(first(minmaxdates(od1))) - 15
+            refit = jtls(od1, fixed, params; jd0 = earlier, buffer)
+            @test !iszero(refit)
+            @test epoch(refit) + PE.J2000 == earlier
+            @test nradar(refit) == nradar(fixed)
+            @test nrms(refit) ≈ nrms(jtls(od1, fixed, params; jd0 = earlier))
+        end
+
+        @testset "Shift epoch outside the observational arc" begin
+            jd = epoch(orbit1) + PE.J2000
+            @test_throws ArgumentError shiftepoch(orbit1, NaN, params; beyondarc = true)
+            for t in (firsttime(orbit1) - 2, lasttime(orbit1) + 2)
+                jdnew = t + PE.J2000
+                @test_throws AssertionError shiftepoch(orbit1, jdnew, params)
+                shifted = shiftepoch(orbit1, jdnew, params; beyondarc = true)
+                @test epoch(shifted) + PE.J2000 == jdnew
+                @test minmaxdates(shifted) == minmaxdates(orbit1)
+                @test shifted(epoch(orbit1)) ≈ orbit1()
+                @test covariance(shifted) != covariance(orbit1)
+                restored = shiftepoch(shifted, jd, params)
+                @test restored() ≈ orbit1()
+                @test covariance(restored) ≈ covariance(orbit1)
+            end
+        end
+
         # Values by November 11, 2026
 
         # Check type
@@ -1983,6 +2112,7 @@ end
 
         # Orbit Determination with only the observations from 2020
         orbit = initialorbitdetermination(od, params)
+        seed = orbit
 
         @testset "Covariance on the boundary of the admissible region" begin
             # Move the boundary just inside the fitted semimajor axis. Such a
@@ -2011,6 +2141,51 @@ end
 
         # Linkage
         orbit = linkage(od, orbit, params)
+
+        @testset "Fitting epoch" begin
+            jd0 = epoch(seed) + PE.J2000
+            Γs = copy(covariances(od))
+            fixed = linkage(od, seed, params; jd0)
+            @test !iszero(fixed)
+            @test epoch(fixed) + PE.J2000 == jd0
+            @test noptical(fixed) == noptical(od)
+            @test notout(fixed) == notout(orbit)
+            @test abs(nrms(fixed) - nrms(orbit)) < 0.01
+            @test covariances(od) == Γs
+
+            # The scaled fits reuse the residual buffer beyond the last observation.
+            later = dtutc2jdtdb(date(last(optical))) + 15
+            extended = linkage(od, seed, params; jd0 = later)
+            @test !iszero(extended)
+            @test epoch(extended) + PE.J2000 == later
+            @test notout(extended) == notout(orbit)
+            @test covariances(od) == Γs
+
+            buffer = NEOs.JTLSBuffer(od, fixed, params; jd0)
+            @test buffer.prbuffer.prop.dparams.jd0 == jd0
+            buffered = jtls(od, fixed, params; jd0, buffer)
+            @test !iszero(buffered)
+            @test epoch(buffered) + PE.J2000 == jd0
+            @test noptical(buffered) == noptical(od)
+            # The buffer for the seed epoch does not cover the later fit.
+            refit = jtls(od, fixed, params; jd0 = later, buffer)
+            @test !iszero(refit)
+            @test epoch(refit) + PE.J2000 == later
+            @test notout(refit) == notout(fixed)
+            @test nrms(refit) ≈ nrms(jtls(od, fixed, params; jd0 = later))
+            # Omitting jd0 still selects the weighted mean observational epoch.
+            ordinary = jtls(od, fixed, params)
+            @test !iszero(ordinary)
+            @test epoch(ordinary) == meanepoch(od)
+            for invalid in (NaN, Inf, -Inf)
+                @test_throws ArgumentError("Reference epoch must be finite") jtls(
+                    od, seed, params; jd0 = invalid)
+                @test_throws ArgumentError("Reference epoch must be finite") linkage(
+                    od, seed, params; jd0 = invalid)
+                @test_throws ArgumentError("Reference epoch must be finite") NEOs.JTLSBuffer(
+                    od, seed, params; jd0 = invalid)
+            end
+        end
 
         # Values by November 11, 2026
 
