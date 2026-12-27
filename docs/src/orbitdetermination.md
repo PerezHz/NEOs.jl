@@ -417,6 +417,30 @@ branch. Check `diagnostics(sol).effective`, `outside` and `failures` before
 interpreting the ensemble. A small effective sample size can occur even
 when all the endpoint solves converge.
 
+### Orbital classes
+
+For any weighted short-arc solution, sum the masses of the orbits in each
+class at the solution epoch:
+
+```julia
+p = orbitprobabilities(sol, params)
+score = 100 * p.neo
+p.atira, p.aten, p.apollo, p.amor
+orbitprobabilities(sol, params; classes = (high_inclination = x -> x.i > 30,))
+```
+
+The score is the percentage of the mass with heliocentric perihelion
+distance below 1.3 au. It depends on the sampling measure, prior and
+search limits. It is not a population-based digest2 score. Check the
+weights and convergence before interpreting it.
+
+The defaults use the [JPL orbital cuts](https://ssd-api.jpl.nasa.gov/doc/sbdb_filter.html)
+with the outer belt, Centaur and trans-Neptunian bins restricted to
+non-NEOs. These are geometric groups, not identifications. The groups
+need not sum to one: the NEO fraction includes its subgroups, and an
+unbound orbit can also have a small perihelion distance. An unweighted
+confidence set does not define class probabilities.
+
 ### Automatic nominal orbit
 
 Pass `nominal = AutomaticNominal()` to a short-arc method to try a

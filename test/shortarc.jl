@@ -83,6 +83,33 @@ end
     @test isnothing(sampleweights(failure))
 end
 
+@testset "Weighted orbital classes" begin
+    sol = shortarcod(od, params, FixedSample())
+    @test_throws ArgumentError orbitprobabilities(sol, params)
+    jd = epoch(sol)
+    sun = params.eph_su(jd - NEOs.JD_J2000)
+    # Heliocentric perihelion states, including a very eccentric Apollo,
+    # a circular main-belt orbit and an unbound orbit with q < 1.3 au.
+    qe = [(0.6, 0.1), (0.8, 0.15), (0.9, 0.98), (1.2, 0.4), (1.5, 0.2),
+          (1.8, 0.03), (2.5, 0.0), (3.0, 0.2), (8.0, 0.2), (32.0, 0.2), (0.8, 1.5)]
+    samples = map(enumerate(qe)) do (j, (q, e))
+        v = sqrt(NEOs.μ_S * (1 + e) / q)
+        x = NEOs.ecliptic2equatorial([q, 0., 0., 0., v*cosd(40.), v*sind(40.)])
+        ShortArcOrbit(j, x + sun, 0., 0.)
+    end
+    info = (; status = :success, measure = :importance)
+    s = ShortArcSolution(newtonian!, jd, samples, info; weights = 1:11)
+    p = orbitprobabilities(s, params)
+    @test p.neo ≈ (1 + 2 + 3 + 4 + 11) / 66
+    @test [p.atira, p.aten, p.apollo, p.amor, p.mars_crosser, p.inner_belt,
+           p.main_belt, p.outer_belt, p.centaur, p.tno, p.unbound] ≈ (1:11) ./ 66
+    classes = (inclined = x -> x.i > 39, circular = x -> x.e < 1e-10)
+    custom = orbitprobabilities(s, params; classes)
+    @test custom.inclined == 1
+    @test custom.circular ≈ 7/66
+    @test sampleweights(s) ≈ (1:11) ./ 66
+end
+
 @testset "Geocentric ranging for satellite observations" begin
     data = read_optical_mpc80(joinpath(@__DIR__, "data", "2020NB1.txt"))[1:8]
     problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
