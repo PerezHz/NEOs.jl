@@ -74,6 +74,19 @@ function JTLSBuffer(od::AbstractODProblem{D, T}, orbit::AbstractOrbit,
         prbuffer, lscache, orcache)
 end
 
+# The ephemerides in a pre-allocated buffer cover the observations, but not
+# necessarily a new reference epoch and its propagation offsets.
+function coversepoch(buffer::JTLSBuffer, jd0::Real, params::Parameters)
+    @unpack sseph, acceph, poteph = buffer.prbuffer.prop.dparams
+    t = jd0 - PE.J2000
+    for buf in (sseph, acceph, poteph)
+        isnothing(buf) && continue
+        firsttime(buf.eph) <= t - params.bwdoffset || return false
+        t + params.fwdoffset <= lasttime(buf.eph) || return false
+    end
+    return true
+end
+
 # Initial subset of optical astrometry for jtls
 function _initialtracklets(trksa::AbstractTrackletVector{T},
                            trksb::AbstractTrackletVector{T},
@@ -345,6 +358,8 @@ return the orbit with a warning.
 # Keyword arguments
 
 - `buffer::Union{Nothing, JTLSBuffer}`: pre-allocated memory (default: `nothing`).
+    A new buffer is used if the supplied ephemerides do not cover `jd0` and
+    the propagation offsets.
 - `jd0::T`: reference epoch [Julian date TDB] (default: weighted mean epoch
     of the observations in `od`). The initial condition and propagation buffer
     use this same epoch.
@@ -363,7 +378,7 @@ function jtls(
     # Jet transport initial condition
     q0 = jtinitialcondition(od, orbit, jd0, params)
     # Buffer
-    if isnothing(buffer)
+    if isnothing(buffer) || !coversepoch(buffer, jd0, params)
         buffer = JTLSBuffer(od, orbit, q0, jd0, params)
     end
     # Unpack
@@ -451,7 +466,7 @@ function jtls(
     # Jet transport initial condition
     q0 = jtinitialcondition(od, orbit, jd0, params)
     # Buffer
-    if isnothing(buffer)
+    if isnothing(buffer) || !coversepoch(buffer, jd0, params)
         buffer = JTLSBuffer(od, orbit, q0, jd0, params)
     end
     # Unpack

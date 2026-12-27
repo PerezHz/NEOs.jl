@@ -1985,6 +1985,14 @@ end
             buffered = jtls(od1, fixed, params; jd0, buffer)
             @test !iszero(buffered)
             @test epoch(buffered) + PE.J2000 == jd0
+
+            # Reuse the same buffer for a fit before the first observation.
+            earlier = dtutc2jdtdb(first(minmaxdates(od1))) - 15
+            refit = jtls(od1, fixed, params; jd0 = earlier, buffer)
+            @test !iszero(refit)
+            @test epoch(refit) + PE.J2000 == earlier
+            @test nradar(refit) == nradar(fixed)
+            @test nrms(refit) ≈ nrms(jtls(od1, fixed, params; jd0 = earlier))
         end
 
         @testset "Shift epoch outside the observational arc" begin
@@ -2159,6 +2167,12 @@ end
             @test !iszero(buffered)
             @test epoch(buffered) + PE.J2000 == jd0
             @test noptical(buffered) == noptical(od)
+            # The buffer for the seed epoch does not cover the later fit.
+            refit = jtls(od, fixed, params; jd0 = later, buffer)
+            @test !iszero(refit)
+            @test epoch(refit) + PE.J2000 == later
+            @test notout(refit) == notout(fixed)
+            @test nrms(refit) ≈ nrms(jtls(od, fixed, params; jd0 = later))
             # Omitting jd0 still selects the weighted mean observational epoch.
             ordinary = jtls(od, fixed, params)
             @test !iszero(ordinary)
