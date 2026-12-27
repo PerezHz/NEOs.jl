@@ -61,15 +61,20 @@ function timingweights(od::OpticalODProblem{D,T}, timing_sigma) where {D,T}
 end
 
 """
-    ShortArcContext(od, params; anchor = nothing)
+    ShortArcContext(od, params; anchor = nothing, prefer_full_arc = false)
 
 Use the midpoint of the accepted receiving epochs [JD TDB] as the common
 epoch. Use the first tracklet with distinct observing times and a known
 observer velocity, or specify its index in `od.tracklets`.
 If no tracklet is selected automatically and all accepted positions are
 from one satellite without velocities, use a geocentric range and range rate.
+With `prefer_full_arc = true`, combine the accepted satellite observations
+also when a pair supplies an estimated velocity but spans only part of the
+arc. Use the combined tracklet's velocity if available before falling back
+to the geocenter.
 """
-function ShortArcContext(od::OpticalODProblem, params::Parameters; anchor = nothing)
+function ShortArcContext(od::OpticalODProblem, params::Parameters; anchor = nothing,
+                         prefer_full_arc::Bool = false)
     dof(od) == 6 || throw(ArgumentError("Expected a six-dimensional dynamical model"))
     mask = .!outliers(od)
     idxs = findall(mask)
@@ -81,20 +86,30 @@ function ShortArcContext(od::OpticalODProblem, params::Parameters; anchor = noth
         anchor isa Int && checkbounds(Bool, od.tracklets, anchor) ||
             throw(ArgumentError("Invalid anchor index"))
     end
+    site = observatory(first(obs))
+    satellite_arc = isnothing(anchor) && t0 < tf && issatellite(site) &&
+        all(o -> o.code == site.code && hascoord(o) && !hasvelocity(o), observatory.(obs))
     candidates = isnothing(anchor) ? eachindex(od.tracklets) : (anchor,)
     for i in candidates
         trk = acceptedtracklet(od, od.tracklets[i], mask)
         isnothing(trk) && continue
         hasvelocity(observatory(trk)) || continue
+        # A short pair can supply the satellite velocity but give a poor
+        # angular rate for the boundary of the admissible region.
+        if prefer_full_arc && satellite_arc && nobs(trk) == 2 &&
+           minmaxdates(view(od.optical, opticalindices(trk))) != (t0, tf)
+            break
+        end
         return ShortArcContext(od, params, trk, jd, idxs)
     end
     isnothing(anchor) || throw(ArgumentError("Unusable anchor tracklet"))
-    # Only the ranging coordinates are geocentric. Use the apparent motion
-    # as an initial guess and retain the satellite positions in the residuals.
-    site = observatory(first(obs))
-    if t0 < tf && issatellite(site) &&
-       all(o -> o.code == site.code && hascoord(o) && !hasvelocity(o), observatory.(obs))
+    if satellite_arc
         t = shortarctracklet(obs, idxs, TimeOfDay(:satellite, t0, tf, 0))
+        if prefer_full_arc && hasvelocity(observatory(t))
+            return ShortArcContext(od, params, t, jd, idxs)
+        end
+        # Only the ranging coordinates are geocentric. Use the apparent motion
+        # as an initial guess and retain the satellite positions in the residuals.
         geo = search_observatory_code("500")
         anchor = OpticalTracklet(geo, TimeOfDay(geo, date(t)), date(t), t.ra, t.dec,
                                  t.vra, t.vdec, t.mag, t.nobs, t.indices)

@@ -89,6 +89,7 @@ end
     # The first C51 pair supplies a velocity. The remaining observations
     # are singletons, including one from F51.
     @test NEOs.ShortArcContext(problem, params).anchor === first(problem.tracklets)
+    @test NEOs.ShortArcContext(problem, params; prefer_full_arc = true).anchor === first(problem.tracklets)
     for i in 1:2
         setoutlier!(problem.weights, i, true)
     end
@@ -114,6 +115,52 @@ end
     @test all(o -> observatory(o).code == "C51", problem.optical[3:7])
     @test nobs.(problem.tracklets) == [2, 1, 1, 1, 1, 1, 1]
     @test isnothing(NEOs.ShortArcContext(ODProblem(newtonian!, data[3:3]), params).anchor)
+
+    # With F51 excluded, the 11-second C51 pair alone would truncate the
+    # admissible region. MOV should sample beyond that pair's range limit.
+    for i in 1:2
+        setoutlier!(problem.weights, i, false)
+    end
+    method = ManifoldOfVariations(; grid)
+    mov = shortarcod(problem, method)
+    @test observatory(diagnostics(mov).anchor).code == "500"
+    @test diagnostics(mov).anchor.indices == diagnostics(mov).mask == 1:7
+    forced = shortarcod(problem, method; anchor = 1)
+    @test diagnostics(forced).anchor === first(problem.tracklets)
+    limit = last(NEOs.rangedomain(forced.payload.region))
+    @test any(n -> n.z[5] > limit, mov.payload.nodes)
+    sr = shortarcod(problem, SystematicRanging(; grid, sampler = :raster))
+    @test diagnostics(sr).anchor === first(problem.tracklets)
+
+    # Keep the pair when it spans the entire accepted arc.
+    for i in 3:7
+        setoutlier!(problem.weights, i, true)
+    end
+    @test diagnostics(shortarcod(problem, method)).anchor === first(problem.tracklets)
+end
+
+@testset "Satellite velocity across reported tracklets" begin
+    # A synthetic object at 1 au observed over 20 seconds. Splitting off
+    # the last observation must not change the MOV admissible region.
+    psv = """
+    # version=2022
+    trkSub|mode|stn|sys|ctr|pos1|pos2|pos3|obsTime|ra|dec|trkID
+    TEST|CCD|C51|ICRF_KM|399|-1216.0754|6294.4811|2810.8129|2024-01-01T06:09:50Z|189.19505537|-3.96074701|first
+    TEST|CCD|C51|ICRF_KM|399|-1216.1483|6324.8602|2741.7380|2024-01-01T06:10:00Z|189.19511361|-3.96061129|first
+    TEST|CCD|C51|ICRF_KM|399|-1216.0800|6354.5043|2672.3445|2024-01-01T06:10:10Z|189.19517157|-3.96047545|second
+    """
+    problem = ODProblem(newtonian!, NEOs.parse_optical_ades(psv); debias = ZeroDebiasing)
+    @test nobs.(problem.tracklets) == [2, 1]
+    grouped = only(reduce_tracklets(NEOs.parse_optical_ades(replace(psv, "|second" => "|first"))))
+    method = ManifoldOfVariations(grid = MOVGrid(size = (6, 6), refine = false))
+    sol = shortarcod(problem, method)
+    anchor = diagnostics(sol).anchor
+    @test anchor.indices == 1:3
+    @test observatory(anchor).code == "C51"
+    @test obsposvelECI(anchor) ≈ obsposvelECI(grouped)
+    domain = NEOs.rangedomain(sol.payload.region)
+    @test domain ≈ NEOs.rangedomain(AdmissibleRegion(grouped, Parameters(method)))
+    @test first(domain) < 1 < last(domain)
 end
 
 @testset "Short-arc geometry and observation model" begin

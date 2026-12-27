@@ -190,9 +190,13 @@ full orbit. The samples are barycentric equatorial states [au, au/day] at
 
 If no tracklet provides an observer velocity and the accepted observations
 come from one satellite at distinct times without reported velocities, both
-ranging methods use the geocenter for range and range rate. The fit still
-uses each reported satellite position. An explicit `anchor` disables this
-fallback.
+ranging methods combine the observations. The manifold of variations also
+combines them when a pair supplies an estimated velocity but spans only
+part of the arc. For a combined tracklet, systematic ranging uses the
+geocenter for range and range rate. The manifold of variations uses the
+satellite if its velocity can be estimated, and the geocenter otherwise.
+The fit still uses each reported satellite position. An explicit `anchor`
+disables this fallback.
 
 The default result is a confidence set, not a probability distribution.
 `sampleweights(sol)` and `nominalorbit(sol)` both return `nothing` unless
