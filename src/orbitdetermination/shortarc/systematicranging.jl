@@ -4,6 +4,9 @@
                       broad = 0.02, chi = 5, maxiter = 10)
 
 Fit the four angular coordinates at fixed topocentric range and range rate.
+The prior weights the profile likelihood in physical range and range rate,
+not the six-dimensional Cartesian density. Use `PowerLawRangePrior(domain, k)`
+for a density proportional to range raised to k.
 The default prior is uniform per au and au/day on
 `FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))`. By default assign zero mass
 to heliocentrically unbound *fits*, before drawing the angles. The magnitude
@@ -50,6 +53,9 @@ struct SystematicRanging{P} <: AbstractShortArcMethod
                                samples::Int = 1000, maxtrials::Int = 10samples,
                                conditional = true, broad = 0.02, chi = 5, maxiter::Int = 10)
         sampler in (:importance, :rejection, :raster) || throw(ArgumentError("Unknown sampler"))
+        priorcoordinates(prior) isa RangeCoordinates ||
+            throw(ArgumentError("Expected a range and range-rate prior"))
+        prior isa PowerLawRangePrior && iszero(prior.exponent) && (prior = prior.domain)
         sampler == :rejection && prior != domain &&
             throw(ArgumentError("Rejection requires a flat prior on the search domain"))
         grid.scale == :log && first(domain.ρ) <= 0 &&

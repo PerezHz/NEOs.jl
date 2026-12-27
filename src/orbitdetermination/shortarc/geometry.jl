@@ -195,15 +195,19 @@ function emissionstate!(q, t::TaylorN, dynamics, buffer)
     return q
 end
 
-"""Log absolute Jacobian of [`to_state`](@ref) in physical attributable coordinates."""
-function logabsdetjac(A::AdmissibleRegion, z::AbstractVector{T}, ctx::ShortArcContext) where {T <: Real}
-    set_od_order(T, 1)
+function stateandlogjac(A::AdmissibleRegion, z::AbstractVector{T}, ctx::ShortArcContext) where {T <: Real}
+    length(z) == 6 || throw(DimensionMismatch("Expected six attributable elements"))
     scale = min(one(T), z[5])
-    scale > 0 || return -Inf
+    scale > 0 || return nothing, -Inf
+    set_od_order(T, 1)
     x = to_state(A, [z[i] + scale * TaylorN(T, i, order = 1) for i in 1:6], ctx)
-    isnothing(x) && return -Inf
-    return first(logabsdet(TS.jacobian(x))) - 6log(scale)
+    isnothing(x) && return nothing, -Inf
+    return cte.(x), first(logabsdet(TS.jacobian(x))) - 6log(scale)
 end
+
+"""Log absolute Jacobian of [`to_state`](@ref) in physical attributable coordinates."""
+logabsdetjac(A::AdmissibleRegion, z::AbstractVector, ctx::ShortArcContext) =
+    last(stateandlogjac(A, z, ctx))
 
 """Flat density per unit range and range rate within finite limits [au, au/day]."""
 struct FlatRangePrior{T}
@@ -218,6 +222,31 @@ end
 
 insupport(p::FlatRangePrior, s, ctx) = length(s) == 2 &&
     p.ρ[1] <= s[1] <= p.ρ[2] && p.vρ[1] <= s[2] <= p.vρ[2]
+
+"""
+    PowerLawRangePrior(domain::FlatRangePrior, exponent)
+
+Density proportional to range raised to `exponent` per au and au/day on
+`domain`. Use -1 for uniform log range and 0 for uniform range. Nonzero
+exponents require a strictly positive lower range limit.
+"""
+struct PowerLawRangePrior{T,K}
+    domain::FlatRangePrior{T}
+    exponent::K
+    function PowerLawRangePrior(domain::FlatRangePrior{T}, exponent::K) where {T,K <: Real}
+        isfinite(exponent) || throw(ArgumentError("Expected a finite exponent"))
+        iszero(exponent) || first(domain.ρ) > 0 ||
+            throw(ArgumentError("Expected a positive lower range limit"))
+        new{T,K}(domain, exponent)
+    end
+end
+
+insupport(p::PowerLawRangePrior, s, ctx) = insupport(p.domain, s, ctx)
+
+function logprior(p::PowerLawRangePrior, s, ctx)
+    insupport(p, s, ctx) || return -Inf
+    return iszero(p.exponent) ? 0.0 : p.exponent * log(s[1])
+end
 
 """Flat Cartesian density on a heliocentric shell and velocity ball [au, au/day]."""
 struct BoundedCartesianPrior{T}

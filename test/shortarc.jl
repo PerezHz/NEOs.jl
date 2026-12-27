@@ -163,6 +163,10 @@ end
     @test first(domain) < 1 < last(domain)
 end
 
+struct CustomPrior end
+NEOs.priorcoordinates(::CustomPrior) = NEOs.CartesianCoordinates()
+NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
+
 @testset "Short-arc geometry and observation model" begin
     ctx = NEOs.ShortArcContext(od, params)
     @test ctx.anchor == first(od.tracklets)
@@ -177,6 +181,15 @@ end
     @test_throws ArgumentError NEOs.FlatRangePrior((0.1, 0.0), (-0.01, 0.01))
     cart = NEOs.BoundedCartesianPrior(rmin = 0.01, rmax = 10.0, vmax = 1.0)
     model = NEOs.OpticalGaussian()
+    target = NEOs.OrbitPosterior(cart)
+    @test_throws ArgumentError NEOs.OrbitPosterior(prior)
+    @test_throws ArgumentError SystematicRanging(prior = cart)
+    @test_throws DimensionMismatch NEOs.logdensity(target, z[1:5], ctx)
+    @test NEOs.logdensity(target, fill(NaN, 6), ctx) == -Inf
+    @test NEOs.logdensity(target, A, zeros(6), ctx) == -Inf
+    @test NEOs.logdensity(target, A, [0., π/2, 0., 0., 1., 0.], ctx) == -Inf
+    # Outside the support no likelihood evaluation is needed.
+    @test NEOs.logdensity(NEOs.OrbitPosterior(nothing, cart), fill(100., 6), ctx) == -Inf
     @test NEOs.loglikelihood(model, fill(NaN, 6), ctx) == -Inf
     W = NEOs.SMatrix{2, 2}(4.0, 1.0, 1.0, 2.0)
     r = NEOs.OpticalResidual{Float64, Float64}(1., -2., W, 0., 0.)
@@ -198,7 +211,12 @@ end
         c = NEOs.ShortArcContext(ODProblem(f, obs; debias = ZeroDebiasing), params)
         x = NEOs.to_state(A, z, c)
         @test NEOs.insupport(cart, x, c)
-        @test isfinite(NEOs.loglikelihood(model, x, c))
+        l = NEOs.loglikelihood(model, x, c)
+        @test isfinite(l)
+        @test NEOs.logdensity(target, x, c) == l
+        @test NEOs.logdensity(target, x, c; loglike = l) == l
+        custom = NEOs.OrbitPosterior(CustomPrior())
+        @test NEOs.logdensity(custom, x, c) ≈ l - sum(abs2, x)
         wrapped = copy(z)
         wrapped[1] += 2π
         @test NEOs.to_state(A, wrapped, c) ≈ x
@@ -209,6 +227,8 @@ end
         J = hcat([(NEOs.to_state(A, z + d, c) - NEOs.to_state(A, z - d, c)) / 2e-5
                   for d in eachcol(dz)]...)
         @test NEOs.logabsdetjac(A, z, c) ≈ first(logabsdet(J)) atol = 1e-6
+        @test NEOs.logdensity(custom, A, z, c) - NEOs.logdensity(custom, x, c) ≈
+              first(logabsdet(J)) atol = 1e-5
     end
 end
 

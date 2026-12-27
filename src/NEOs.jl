@@ -120,7 +120,7 @@ export AbstractNominalSelector, NoNominal, AutomaticNominal, MinimumChiSquare, N
        MinimumExpectedLoss, SelectionContext, selectnominal, predictsky
 export skycontours
 export MOVGrid, ManifoldOfVariations, ConfidenceSet, MOVSurface
-export SystematicRanging, FlatRangePrior
+export SystematicRanging, FlatRangePrior, PowerLawRangePrior
 # Impact monitoring
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
        valsecchi_circle
