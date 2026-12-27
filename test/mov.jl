@@ -395,6 +395,26 @@ end
     end
 end
 
+@testset "Light-time coverage for sky predictions" begin
+    station = observatory(first(obs))
+    t = date(first(obs))
+    jd = dtutc2jdtdb(t)
+    earth = params.eph_ea(jd - NEOs.JD_J2000)
+    samples = [ShortArcOrbit(i, earth + [ρ, 0, 0, 0, 0, 0], 0.0, 0.0)
+               for (i, ρ) in enumerate((0.5, 2.0, 2.5))]
+    sol = ShortArcSolution(newtonian!, jd, samples, (; status = :success, measure = :importance);
+                           weights = [0.1, 0.3, 0.6])
+    # The distant members need more light time than the initial margin.
+    # Request the earliest reception last and keep the input column order.
+    times = [t + Day(1), t - Day(1)]
+    ref = predictsky(sol, station, times, Parameters(params; bwdoffset = 0.1))
+    @test ref.data[2,2].topocentric / NEOs.c_au_per_day > params.bwdoffset
+    sky = predictsky(sol, station, times, params)
+    @test sky.missing_mass == [0, 0]
+    @test sky.masses == sampleweights(sol)
+    @test sky.data == ref.data
+end
+
 struct LastMember <: AbstractNominalSelector end
 NEOs.selectnominal(s::AbstractShortArcSolution, r::LastMember, ctx) =
     NEOs.memberselection(s, length(orbits(s)); rule = r)

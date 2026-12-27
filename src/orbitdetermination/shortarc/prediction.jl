@@ -4,7 +4,9 @@
 Propagate each member to the UTC receiving epochs `times` at a ground station.
 The rows of `data` follow the original sample order and the columns follow
 `times`. Positions are in degrees, east and north rates in arcsec/minute and
-distances in au. Missing predictions do not redistribute probability mass.
+distances in au. The backward propagation margin is extended if the light
+time at prediction exceeds the available coverage. Missing predictions do
+not redistribute probability mass.
 
 For a weighted MOV, pass a positive even number of `conditional_draws` to
 sample the fitted angles and angular rates at fixed range and range rate.
@@ -46,15 +48,35 @@ function predictsky(sol::ShortArcSolution, observer::ObservatoryMPC,
     tlim = (lo - JD_J2000 - offset, hi - JD_J2000 + params.fwdoffset)
     work = isempty(samples) ? nothing :
         PropagationBuffer(sol.dynamics, collect(first(samples).state), epoch(sol), tlim, params)
-    function predict!(i, q, jd)
+    function predict!(i, q, jd, offset, work)
         left = min(t0 - jd, zero(T)) - offset
         right = max(tf - jd, zero(T)) + params.fwdoffset
         bwd = _propagate(sol.dynamics, q, jd, left / yr, work, params)
         fwd = _propagate(sol.dynamics, q, jd, right / yr, work, params)
+        earliest = Inf
         for (j, t) in enumerate(times)
             day = dtutc2days(t)
             soln = day <= jd - JD_J2000 ? bwd : fwd
             issuccessfulprop(soln, day; tol = params.coeffstol) || continue
+            # The distance at prediction may exceed the range searched at
+            # fit time. Check the earliest usable reception, allowing for
+            # motion during the light-time iterations.
+            if day < earliest
+                receiver = params.eph_ea(day)[1:3] + buffers[j].observer[1:3] / au
+                delay = norm(soln(day)[1:3] - receiver) / c_au_per_day
+                emission = day - 1.01delay
+                if emission < jd - JD_J2000 + left
+                    # Grow the shared buffer only for insufficient requested
+                    # coverage, not when the integration stopped early.
+                    offset = min(2max(offset, delay), lo - JD_J2000 - MINDAYSTDB)
+                    limits = (lo - JD_J2000 - offset, tlim[2])
+                    work = PropagationBuffer(sol.dynamics, q, jd, limits, params)
+                    left = min(t0 - jd, zero(T)) - offset
+                    bwd = _propagate(sol.dynamics, q, jd, left / yr, work, params)
+                end
+                emission < lasttime(bwd) && continue
+                earliest = day
+            end
             buffer = buffers[j]
             try
                 pred = optical_astrometry(observer, t, buffer; xva = (bwd, fwd),
@@ -69,10 +91,11 @@ function predictsky(sol::ShortArcSolution, observer::ObservatoryMPC,
                 err isa Union{DomainError, BoundsError, ArgumentError} || rethrow()
             end
         end
+        return offset, work
     end
     if iszero(conditional_draws)
         for (i, sample) in enumerate(samples)
-            predict!(i, collect(sample.state), epoch(sol))
+            offset, work = predict!(i, collect(sample.state), epoch(sol), offset, work)
         end
     else
         noise = Matrix{T}(undef, 4, conditional_draws ÷ 2)
@@ -92,7 +115,7 @@ function predictsky(sol::ShortArcSolution, observer::ObservatoryMPC,
                     end
                     all(isfinite, z) && abs(z[2]) < π/2 || continue
                     row = (k-1)*conditional_draws + 2*(j-1) + s
-                    predict!(row, attr2bary(A, z), jd)
+                    offset, work = predict!(row, attr2bary(A, z), jd, offset, work)
                 end
             end
         end
