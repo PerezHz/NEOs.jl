@@ -1976,6 +1976,23 @@ end
             @test epoch(buffered) + PE.J2000 == jd0
         end
 
+        @testset "Shift epoch outside the observational arc" begin
+            jd = epoch(orbit1) + PE.J2000
+            @test_throws ArgumentError shiftepoch(orbit1, NaN, params; beyondarc = true)
+            for t in (firsttime(orbit1) - 2, lasttime(orbit1) + 2)
+                jdnew = t + PE.J2000
+                @test_throws AssertionError shiftepoch(orbit1, jdnew, params)
+                shifted = shiftepoch(orbit1, jdnew, params; beyondarc = true)
+                @test epoch(shifted) + PE.J2000 == jdnew
+                @test minmaxdates(shifted) == minmaxdates(orbit1)
+                @test shifted(epoch(orbit1)) ≈ orbit1()
+                @test covariance(shifted) != covariance(orbit1)
+                restored = shiftepoch(shifted, jd, params)
+                @test restored() ≈ orbit1()
+                @test covariance(restored) ≈ covariance(orbit1)
+            end
+        end
+
         # Values by November 11, 2026
 
         # Check type
