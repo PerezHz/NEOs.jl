@@ -27,9 +27,14 @@ priorcoordinates(::AttributablePrior) = CartesianCoordinates()
 
 # Statistical ranging already propagated the state derivatives in the
 # endpoint solve. Other Cartesian priors need only the state.
-logprior(p, state, ctx, jet) = logprior(p, state, ctx)
+trylogprior(p, state, ctx, jet) = logprior(p, state, ctx)
 
-function logprior(p::AttributablePrior, state, ctx::ShortArcContext, jet = nothing)
+function logprior(p::AttributablePrior, state, ctx::ShortArcContext)
+    lp = trylogprior(p, state, ctx, nothing)
+    return lp isa Symbol ? -Inf : lp
+end
+
+function trylogprior(p::AttributablePrior, state, ctx::ShortArcContext, jet)
     @unpack anchor, params, jd = ctx
     isnothing(anchor) && throw(ArgumentError("AttributablePrior requires a ranging anchor"))
     p.bound && !rangebound(state, ctx) && return -Inf
@@ -47,27 +52,29 @@ function logprior(p::AttributablePrior, state, ctx::ShortArcContext, jet = nothi
     tr = dtutc2jdtdb(date(anchor)) - JD_J2000
     t = tr
     for _ in 1:8
-        lasttime(bwd) <= t <= lasttime(fwd) || return -Inf
+        lasttime(bwd) <= t <= lasttime(fwd) || return :propagation
         x = bwdfwdeph(t, bwd, fwd, false, false)
         y = cte.(x) - site
         ρ = euclid3D(y)
-        ρ > 0 || return -Inf
+        isfinite(ρ) && ρ > 0 || return :domain
         te = tr - ρ / c_au_per_day
         if abs(te - t) <= 2eps(tr)
             n = y[1:3] / ρ
             rate = dot(n, y[4:6])
             lp = logprior(p.prior, (ρ, rate), ctx)
-            isfinite(lp) || return -Inf
+            lp == -Inf && return -Inf
+            isfinite(lp) || return :weight
             # The fixed-time state transition omits the dependence of the
             # emission epoch on range. The observer stays at reception.
             radial = dot(n, cte.(x[4:6]))
-            radial > -c_au_per_day || return -Inf
+            radial > -c_au_per_day || return :domain
             lj = first(logabsdet(TS.jacobian(x))) - logscale
+            isfinite(lj) || return :derivatives
             return lp + lj - log1p(radial / c_au_per_day) - 4log(ρ)
         end
         t = te
     end
-    return -Inf
+    return :nonconverged
 end
 
 """
@@ -103,7 +110,9 @@ function logdensity(target::OrbitPosterior, state::AbstractVector, ctx::ShortArc
                     loglike = nothing, jet = nothing)
     length(state) == 6 || throw(DimensionMismatch("Expected a six-dimensional state"))
     all(isfinite, state) || return -Inf
-    lp = logprior(target.prior, state, ctx, jet)
+    lp = trylogprior(target.prior, state, ctx, jet)
+    # Keep rejection reasons for the endpoint sampler only.
+    lp isa Symbol && return isnothing(jet) ? -Inf : lp
     isfinite(lp) || return -Inf
     l = isnothing(loglike) ? loglikelihood(target.likelihood, state, ctx) : loglike
     return isfinite(l) ? l + lp : -Inf

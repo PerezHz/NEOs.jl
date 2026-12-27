@@ -1,13 +1,20 @@
 """
-    StatisticalRanging(; prior, domain, trials = 1000, nsigma = 3, tol = 1e-5, maxiter = 8)
+    StatisticalRanging(; prior, domain, trials = 1000, nsigma = 3, angles = :gaussian,
+                       pilot = 0, broad = 0.1, tol = 1e-5, maxiter = 8)
 
 Sample orbits from the first and last accepted observations. Specify a Cartesian
 prior, e.g. [`BoundedCartesianPrior`](@ref) or [`AttributablePrior`](@ref).
 Draw the first topocentric range
 [au] and the range difference divided by the receiving time span [au/day]
 uniformly on `domain`, by default `FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))`.
-Draw each whitened angular residual uniformly between `-nsigma` and `nsigma`.
+Draw each whitened angular residual from a standard normal truncated to
+`-nsigma` and `nsigma`, or uniformly within those limits with `angles = :uniform`.
 These limits restrict the sample, not the definition of the prior.
+
+Use the first `pilot` trials as uniform draws to estimate a smaller range
+and rate box. Discard those draws and sample the remaining trials inside
+that box, retaining a fraction `broad` over the full domain. Use the full
+domain alone if fewer than four pilot orbits survive or the box has zero area.
 
 Solve for the six state components using the optical model at both epochs.
 The tolerance [arcsec] applies to the norm of the two angular errors and the
@@ -20,19 +27,28 @@ struct StatisticalRanging{P} <: AbstractShortArcMethod
     domain::FlatRangePrior{Float64}
     trials::Int
     nsigma::Float64
+    angles::Symbol
+    pilot::Int
+    broad::Float64
     tol::Float64
     maxiter::Int
     function StatisticalRanging(; prior, domain = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05)),
-                                trials::Int = 1000, nsigma = 3, tol = 1e-5, maxiter::Int = 8)
+                                trials::Int = 1000, nsigma = 3, angles = :gaussian,
+                                pilot::Int = 0, broad = 0.1, tol = 1e-5, maxiter::Int = 8)
         priorcoordinates(prior) isa CartesianCoordinates ||
             throw(ArgumentError("Expected a Cartesian prior"))
         trials > 0 && maxiter > 0 && isfinite(nsigma) && nsigma > 0 &&
             isfinite(tol) && tol > 0 || throw(ArgumentError("Invalid sampling or fit limits"))
-        new{typeof(prior)}(prior, domain, trials, nsigma, tol, maxiter)
+        angles in (:uniform, :gaussian) || throw(ArgumentError("Unknown angular proposal"))
+        0 <= pilot < trials && 0 < broad <= 1 ||
+            throw(ArgumentError("Invalid pilot count or uniform fraction"))
+        new{typeof(prior)}(prior, domain, trials, nsigma, angles, pilot, broad, tol, maxiter)
     end
 end
 
 Parameters(::StatisticalRanging; kwargs...) = Parameters(ManifoldOfVariations(); kwargs...)
+
+rangearea(box::FlatRangePrior) = (box.ρ[2] - box.ρ[1]) * (box.vρ[2] - box.vρ[1])
 
 # The proposal uses the fixed measurement covariances. The likelihood also
 # includes the range-dependent contribution from the observer's position.
@@ -44,24 +60,34 @@ function endpointproposal(ctx, method)
     span = times[2] - times[1]
     span > 0 || throw(ArgumentError("Expected two distinct receiving epochs"))
     L = [cholesky(Symmetric(covariances(od.weights, i))).L for i in idxs]
-    # Change from rate to the second range, and from the four independent
-    # uniform deviates to east and north residuals in arcseconds.
-    ρ, v = method.domain.ρ, method.domain.vρ
-    logproposal = -log(ρ[2] - ρ[1]) - log(v[2] - v[1]) - log(span) -
-                  4log(2 * method.nsigma) - sum(logdet, L)
+    # Change from rate to the second range, and from whitened angular
+    # deviates to east and north residuals in arcseconds.
+    logproposal = -log(rangearea(method.domain)) - log(span) - sum(logdet, L)
     sites = [params.eph_ea(t)[1:3] + obsposvelECI(observatory(x),
              datetime2julian(date(x)))[1:3] / au for (x,t) in zip(obs, times)]
     return (; idxs, times, span, sites, L, logproposal)
 end
 
-function endpointdraw(rng, proposal, method)
-    @unpack domain, nsigma = method
+function endpointdraw(rng, proposal, method, noise, box)
+    @unpack broad = method
+    domain = isnothing(box) || rand(rng) < broad ? method.domain : box
     ρ = rand(rng, Uniform(domain.ρ...))
     v = rand(rng, Uniform(domain.vρ...))
-    noise = Uniform(-nsigma, nsigma)
-    a = proposal.L[1] * SVector(rand(rng, noise), rand(rng, noise))
-    b = proposal.L[2] * SVector(rand(rng, noise), rand(rng, noise))
-    return SVector(a[1], a[2], ρ, b[1], b[2], ρ + v * proposal.span)
+    z = SVector(ntuple(_ -> rand(rng, noise), 4))
+    logproposal = proposal.logproposal + sum(x -> logpdf(noise, x), z)
+    if !isnothing(box)
+        # Both components contribute inside the pilot box, regardless
+        # of which one supplied the draw.
+        ratio = broad
+        if insupport(box, (ρ, v), nothing)
+            ratio += (1 - broad) * rangearea(method.domain) / rangearea(box)
+        end
+        logproposal += log(ratio)
+    end
+    a = proposal.L[1] * SVector(z[1], z[2])
+    b = proposal.L[2] * SVector(z[3], z[4])
+    u = SVector(a[1], a[2], ρ, b[1], b[2], ρ + v * proposal.span)
+    return (; u, logproposal)
 end
 
 # Geometric emission positions give a short-time f and g estimate of
@@ -142,37 +168,17 @@ function solveendpoints!(work, ctx, proposal, u, method, params)
     return :nonconverged
 end
 
-"""
-    shortarcod(od, [params,] method::StatisticalRanging; kwargs...)
-
-Attempt `method.trials` draws. Use a seeded `rng` for reproducibility. The
-timing uncertainties, nominal selection and batching options are the same
-as for [`SystematicRanging`](@ref). Only [`AttributablePrior`](@ref) needs an anchor.
-Inspect `diagnostics(sol)` for the effective sample size, draws outside the
-prior and numerical failures. `sol.payload.origins` gives the endpoint draws
-(east, north, range at each epoch), log Jacobians and iteration counts.
-"""
-shortarcod(od::OpticalODProblem, method::StatisticalRanging; kwargs...) =
-    shortarcod(od, Parameters(method), method; kwargs...)
-
-function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::StatisticalRanging;
-                    anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
-                    context = nothing, nchunks::Int = 1, mapchunks = map) where {D,T}
-    base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
-    method.prior isa AttributablePrior && isnothing(base.anchor) &&
-        throw(ArgumentError("AttributablePrior requires a ranging anchor"))
-    target = OrbitPosterior(method.prior)
-    offset = params.bwdoffset
-    ctx = rangingoffset(base, last(method.domain.ρ), target.likelihood, mapchunks)
-    proposal = endpointproposal(ctx, method)
-    @unpack trials = method
-    points = [endpointdraw(rng, proposal, method) for _ in 1:trials]
+function endpointbatch(rng, proposal, method, ctx, target, offset, trials, noise, box,
+                       nchunks, mapchunks)
+    T = typeof(ctx.jd)
+    points = [endpointdraw(rng, proposal, method, noise, box) for _ in 1:trials]
     chunks = Iterators.partition(enumerate(points), cld(trials, nchunks))
     results = mapchunks(chunks) do chunk
         work = endpointbuffer(ctx, proposal)
         @unpack idxs, jd = ctx
         @unpack residuals, full = work
-        map(chunk) do (i, u)
+        map(chunk) do (i, point)
+            @unpack u, logproposal = point
             # Reserve the full range in the buffers, but integrate only
             # the extra light time to the first emission for this draw.
             p = Parameters(ctx.params; bwdoffset = offset + u[3] / c_au_per_day)
@@ -187,15 +193,16 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::St
                 return :propagation
             end
             lp = logdensity(target, q, ctx; loglike = l, jet = fit.jet)
+            lp isa Symbol && return lp
             lp == -Inf && return :outside
-            w = lp - proposal.logproposal - logjac
+            w = lp - logproposal - logjac
             isfinite(w) || return :weight
             orbit = ShortArcOrbit(i, q, sum(chi2, residuals), l)
             return (; orbit, w, logjac, iter)
         end
     end
     samples, logweights = ShortArcOrbit{T}[], T[]
-    origins = NamedTuple{(:u, :logjac, :iter), Tuple{SVector{6,T},T,Int}}[]
+    origins = NamedTuple{(:u, :logproposal, :logjac, :iter), Tuple{SVector{6,T},T,T,Int}}[]
     failures = Dict{Symbol,Int}()
     for x in Iterators.flatten(results)
         if x isa Symbol
@@ -204,16 +211,74 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::St
         end
         push!(samples, x.orbit)
         push!(logweights, x.w)
-        push!(origins, (; u = points[x.orbit.id], x.logjac, x.iter))
+        push!(origins, (; points[x.orbit.id]..., x.logjac, x.iter))
     end
     outside = pop!(failures, :outside, 0)
+    return (; samples, logweights, origins, failures, outside)
+end
+
+"""
+    shortarcod(od, [params,] method::StatisticalRanging; kwargs...)
+
+Attempt `method.trials` draws. Use a seeded `rng` for reproducibility. The
+timing uncertainties, nominal selection and batching options are the same
+as for [`SystematicRanging`](@ref). Only [`AttributablePrior`](@ref) needs an anchor.
+Inspect `diagnostics(sol)` for the effective sample size, draws outside the
+prior and numerical failures. `sol.payload.origins` gives the endpoint draws
+(east, north, range at each epoch), log proposal densities, log Jacobians and
+iteration counts. Pilot counts are reported separately in `diagnostics(sol).pilot`.
+"""
+shortarcod(od::OpticalODProblem, method::StatisticalRanging; kwargs...) =
+    shortarcod(od, Parameters(method), method; kwargs...)
+
+function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::StatisticalRanging;
+                    anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
+                    context = nothing, nchunks::Int = 1, mapchunks = map) where {D,T}
+    base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
+    method.prior isa AttributablePrior && isnothing(base.anchor) &&
+        throw(ArgumentError("AttributablePrior requires a ranging anchor"))
+    target = OrbitPosterior(method.prior)
+    offset = params.bwdoffset
+    ctx = rangingoffset(base, last(method.domain.ρ), target.likelihood, mapchunks)
+    proposal = endpointproposal(ctx, method)
+    @unpack trials, angles, nsigma = method
+    noise = Uniform(-nsigma, nsigma)
+    pilot = box = nothing
+    if method.pilot > 0
+        initial = endpointbatch(rng, proposal, method, ctx, target, offset, method.pilot,
+                                noise, nothing, nchunks, mapchunks)
+        pilot = (; accepted = length(initial.samples), initial.outside, initial.failures)
+        if pilot.accepted >= 4 && method.broad < 1
+            # Pad the supported draws in the proposal coordinates, not
+            # the instantaneous range and rate at the anchor.
+            function limits(f, bounds)
+                lo, hi = extrema(f, initial.origins)
+                pad = 0.1 * (hi - lo)
+                return max(first(bounds), lo - pad), min(last(bounds), hi + pad)
+            end
+            ρ = limits(x -> x.u[3], method.domain.ρ)
+            v = limits(x -> (x.u[6] - x.u[3]) / proposal.span, method.domain.vρ)
+            if ρ[1] < ρ[2] && v[1] < v[2]
+                box = FlatRangePrior(ρ, v)
+            end
+        end
+    end
+    if angles == :gaussian
+        noise = truncated(Normal(), -nsigma, nsigma)
+    end
+    batch = endpointbatch(rng, proposal, method, ctx, target, offset, trials - method.pilot,
+                          noise, box, nchunks, mapchunks)
+    @unpack samples, logweights, origins, failures, outside = batch
     weights = isempty(samples) ? nothing : exp.(logweights .- maximum(logweights))
     effective = isnothing(weights) ? nothing : sum(weights)^2 / sum(abs2, weights)
     status = isempty(samples) ? :no_solution : isempty(failures) ? :success : :partial
     info = (; status, measure = :cartesian_posterior, method, timing_sigma, mask = ctx.idxs,
-             anchor = ctx.anchor, trials, accepted = length(samples), effective, outside, failures,
-             bwdoffset = ctx.params.bwdoffset)
-    payload = (; origins, proposal.logproposal)
+             anchor = ctx.anchor, trials, pilot, box, accepted = length(samples), effective,
+             outside, failures, bwdoffset = ctx.params.bwdoffset)
+    # Preserve the common density for uniform proposals.
+    logproposal = angles == :uniform && isnothing(box) ?
+                  proposal.logproposal - 4log(2nsigma) : nothing
+    payload = (; origins, logproposal)
     sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload)
     return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
 end

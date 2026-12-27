@@ -359,10 +359,28 @@ diagnostics(sol)
 The prior above is flat in Cartesian phase volume, subject to limits on
 heliocentric distance [au], speed [au/day] and orbital energy. The sampling
 box is separate: `domain` limits the first range and the change in range
-divided by the observing span. At each endpoint, transform two uniform
+divided by the observing span. At each endpoint, transform two independent
 deviates between `-nsigma` and `nsigma` by the Cholesky factor of the
 measurement covariance. The full likelihood includes all accepted positions,
 including both endpoints, and any observer position uncertainty.
+
+By default, draw the angular deviates from a standard normal truncated to
+these limits. Use `angles = :uniform` for uniform draws instead. The range
+and rate proposal is uniform unless a pilot is requested:
+
+```julia
+method = StatisticalRanging(; prior, trials = 1024, pilot = 256)
+```
+
+Here the first 256 trials are uniform and do not enter the posterior.
+Enclose the accepted pilot draws in a box, extend each side by 10% of
+the sampled span and clip to the original domain. Of the remaining 768
+trials, draw a fraction `broad` (default 0.1) from the full domain and
+the rest from this box. Use the full domain alone if fewer than four
+pilot draws survive or the box has zero area. Inspect `diagnostics(sol).pilot`
+for the pilot counts and `diagnostics(sol).box` for the smaller domain.
+The weights use the full mixture density, including both contributions
+inside the box. Neither option changes the prior.
 
 Let `F` map a Cartesian state to the two sets of east and north residuals and
 geometric ranges. Divide the posterior by the density of the draw and by

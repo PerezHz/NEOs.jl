@@ -174,7 +174,10 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     @test_throws ArgumentError StatisticalRanging(; prior, trials = 0)
     @test_throws ArgumentError StatisticalRanging(; prior, nsigma = 0)
     @test_throws ArgumentError StatisticalRanging(; prior, tol = Inf)
-    m = StatisticalRanging(; domain, prior, trials = 8)
+    @test_throws ArgumentError StatisticalRanging(; prior, angles = :other)
+    @test_throws ArgumentError StatisticalRanging(; prior, trials = 4, pilot = 4)
+    @test_throws ArgumentError StatisticalRanging(; prior, broad = 0)
+    m = StatisticalRanging(; domain, prior, trials = 8, angles = :uniform)
     p = Parameters(m; threads = false)
     sol = shortarcod(od, p, m; rng = Xoshiro(32))
     info = diagnostics(sol)
@@ -222,8 +225,49 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     w = exp.(logs .- maximum(logs))
     @test sampleweights(sol) ≈ w ./ sum(w) rtol = 1e-4
 
+    # Recover the total proposal density from the physical endpoint draws.
+    # The pilot uses the same uniform draws as the start of the first run.
+    mixed = StatisticalRanging(; domain, prior, trials = 36, pilot = 4, broad = 0.5)
+    @test mixed.angles == :gaussian
+    adaptive = shortarcod(od, p, mixed; rng = Xoshiro(32), nchunks = 3)
+    d = diagnostics(adaptive)
+    @test d.pilot.accepted == mixed.pilot
+    @test d.accepted == mixed.trials - mixed.pilot
+    @test !isnothing(d.box)
+    @test isnothing(adaptive.payload.logproposal)
+    @test all(sol.payload.origins[1:mixed.pilot]) do o
+        NEOs.insupport(d.box, (o.u[3], (o.u[6] - o.u[3])/span), ctx)
+    end
+    L = [cholesky(Symmetric(NEOs.covariances(od.weights, i))).L for i in idxs]
+    norm1 = sqrt(2π) * NEOs.erf(mixed.nsigma/sqrt(2))
+    area = (d.box.ρ[2] - d.box.ρ[1]) * (d.box.vρ[2] - d.box.vρ[1])
+    empty!(logs)
+    for (x, origin) in zip(orbits(adaptive), adaptive.payload.origins)
+        u = origin.u
+        z = vcat(L[1] \ u[1:2], L[2] \ u[4:5])
+        @test maximum(abs, z) <= mixed.nsigma
+        density = mixed.broad / (0.0004 * 0.002)
+        if NEOs.insupport(d.box, (u[3], (u[6]-u[3])/span), ctx)
+            density += (1 - mixed.broad) / area
+        end
+        density *= exp(-sum(abs2, z)/2) / (norm1^4 * prod(det, L) * span)
+        @test origin.logproposal ≈ log(density)
+        push!(logs, x.loglikelihood - log(density) - origin.logjac)
+    end
+    w = exp.(logs .- maximum(logs))
+    @test sampleweights(adaptive) ≈ w ./ sum(w)
+    serial = shortarcod(od, p, mixed; rng = Xoshiro(32))
+    @test serial.payload.origins == adaptive.payload.origins
+    @test sampleweights(serial) == sampleweights(adaptive)
+
+    # A sparse pilot is discarded even when it cannot narrow the domain.
+    sparse = StatisticalRanging(; domain, prior, trials = m.trials, pilot = 2, angles = :uniform)
+    fallback = shortarcod(od, p, sparse; rng = Xoshiro(32))
+    @test isnothing(diagnostics(fallback).box)
+    @test fallback.payload.origins == sol.payload.origins[3:end]
+
     # Changing only the prior changes the weights, not the draws or the fits.
-    other = StatisticalRanging(; domain, prior = CustomPrior(), trials = m.trials)
+    other = StatisticalRanging(; domain, prior = CustomPrior(), trials = m.trials, angles = :uniform)
     alt = shortarcod(od, p, other; rng = Xoshiro(32), nchunks = 3)
     @test orbits(alt) == orbits(sol)
     w = sampleweights(sol) .* [exp(-sum(abs2, x.state)) for x in orbits(sol)]
@@ -233,13 +277,24 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     plane = FlatRangePrior((0.0001, 5.), (-0.05, 0.05))
     lifted = AttributablePrior(plane; bound = false)
     @test_throws ArgumentError AttributablePrior(prior)
-    flat = StatisticalRanging(; domain, prior = lifted, trials = m.trials)
+    flat = StatisticalRanging(; domain, prior = lifted, trials = m.trials, angles = :uniform)
     alt = shortarcod(od, p, flat; anchor = 1, rng = Xoshiro(32))
     @test diagnostics(alt).anchor == ctx.anchor
     @test orbits(alt) == orbits(sol)
     w = sampleweights(sol) .* [exp(NEOs.logprior(lifted, x.state, ctx)) for x in orbits(sol)]
     @test sampleweights(alt) ≈ w ./ sum(w)
     @test !isapprox(sampleweights(alt), sampleweights(sol))
+    # A missing anchor epoch is a propagation failure, not zero prior density.
+    shifted = deepcopy(od)
+    t = ctx.anchor
+    shifted.tracklets[1] = NEOs.OpticalTracklet(t.observatory, t.timeofday, t.date + Day(30),
+        t.ra, t.dec, t.vra, t.vdec, t.mag, t.nobs, t.indices)
+    failed = shortarcod(shifted, p, flat; rng = Xoshiro(32))
+    @test diagnostics(failed).failures == Dict(:propagation => m.trials)
+    @test diagnostics(failed).outside == 0
+    shiftedctx = NEOs.ShortArcContext(shifted, p)
+    @test NEOs.logdensity(NEOs.OrbitPosterior(lifted), first(orbits(sol)).state,
+                          shiftedctx; loglike = 0.) == -Inf
     outside = BoundedCartesianPrior(rmin = 4., rmax = 5., vmax = 1.)
     none = shortarcod(od, StatisticalRanging(; domain, prior = outside, trials = 3);
                       rng = Xoshiro(32))
