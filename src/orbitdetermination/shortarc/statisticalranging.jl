@@ -2,7 +2,8 @@
     StatisticalRanging(; prior, domain, trials = 1000, nsigma = 3, tol = 1e-5, maxiter = 8)
 
 Sample orbits from the first and last accepted observations. Specify a Cartesian
-prior, e.g. [`BoundedCartesianPrior`](@ref). Draw the first topocentric range
+prior, e.g. [`BoundedCartesianPrior`](@ref) or [`AttributablePrior`](@ref).
+Draw the first topocentric range
 [au] and the range difference divided by the receiving time span [au/day]
 uniformly on `domain`, by default `FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))`.
 Draw each whitened angular residual uniformly between `-nsigma` and `nsigma`.
@@ -115,7 +116,7 @@ function solveendpoints!(work, ctx, proposal, u, method, params)
     rows = [1, 1, a/u[3], 1, 1, a/u[6]]
     for iter in 1:method.maxiter
         all(isfinite, q) || return :domain
-        propres!(res, od, q .+ dq, jd, params; buffer, idxs)
+        bwd, fwd = propres!(res, od, q .+ dq, jd, params; buffer, idxs)
         if isempty(res) || any(isoutlier, res)
             empty!(res)
             append!(res, init_optical_residuals(eltype(dq), od, idxs))
@@ -132,8 +133,9 @@ function solveendpoints!(work, ctx, proposal, u, method, params)
         rank(F.R) == 6 || return :rank
         if max(norm(view(r, 1:3)), norm(view(r, 4:6))) <= method.tol
             # Undo both scalings to obtain det(d endpoints / d state).
-            logjac = first(logabsdet(F.R)) - sum(log, rows) - sum(log, scale)
-            return (; q, logjac, iter)
+            logscale = sum(log, scale)
+            logjac = first(logabsdet(F.R)) - sum(log, rows) - logscale
+            return (; q, logjac, iter, jet = (; bwd, fwd, logscale))
         end
         q .+= scale .* (F \ r)
     end
@@ -145,7 +147,7 @@ end
 
 Attempt `method.trials` draws. Use a seeded `rng` for reproducibility. The
 timing uncertainties, nominal selection and batching options are the same
-as for [`SystematicRanging`](@ref). No anchor or observer velocity is needed.
+as for [`SystematicRanging`](@ref). Only [`AttributablePrior`](@ref) needs an anchor.
 Inspect `diagnostics(sol)` for the effective sample size, draws outside the
 prior and numerical failures. `sol.payload.origins` gives the endpoint draws
 (east, north, range at each epoch), log Jacobians and iteration counts.
@@ -154,9 +156,11 @@ shortarcod(od::OpticalODProblem, method::StatisticalRanging; kwargs...) =
     shortarcod(od, Parameters(method), method; kwargs...)
 
 function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::StatisticalRanging;
-                    timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
+                    anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
                     context = nothing, nchunks::Int = 1, mapchunks = map) where {D,T}
-    base, timing_sigma = rangingcontext(od, params, nothing, timing_sigma, nchunks)
+    base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
+    method.prior isa AttributablePrior && isnothing(base.anchor) &&
+        throw(ArgumentError("AttributablePrior requires a ranging anchor"))
     target = OrbitPosterior(method.prior)
     offset = params.bwdoffset
     ctx = rangingoffset(base, last(method.domain.ρ), target.likelihood, mapchunks)
@@ -182,7 +186,7 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::St
                 append!(residuals, init_optical_residuals(T, ctx.od, idxs))
                 return :propagation
             end
-            lp = logdensity(target, q, ctx; loglike = l)
+            lp = logdensity(target, q, ctx; loglike = l, jet = fit.jet)
             lp == -Inf && return :outside
             w = lp - proposal.logproposal - logjac
             isfinite(w) || return :weight
@@ -207,7 +211,7 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::St
     effective = isnothing(weights) ? nothing : sum(weights)^2 / sum(abs2, weights)
     status = isempty(samples) ? :no_solution : isempty(failures) ? :success : :partial
     info = (; status, measure = :cartesian_posterior, method, timing_sigma, mask = ctx.idxs,
-             trials, accepted = length(samples), effective, outside, failures,
+             anchor = ctx.anchor, trials, accepted = length(samples), effective, outside, failures,
              bwdoffset = ctx.params.bwdoffset)
     payload = (; origins, proposal.logproposal)
     sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload)

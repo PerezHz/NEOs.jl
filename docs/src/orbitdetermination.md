@@ -371,6 +371,28 @@ change of variables from state to endpoint coordinates, not the MOV surface
 factor. See [Virtanen et al. (2005), Eq. 2.15](https://doi.org/10.1017/S1743921304008713).
 Use `predictsky` without additional conditional draws.
 
+To use the same range and range-rate prior as systematic ranging, specify
+how to distribute the other four coordinates:
+
+```julia
+plane = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
+method = StatisticalRanging(prior = AttributablePrior(plane), trials = 10000)
+```
+
+`AttributablePrior` requires a ranging anchor. It is uniform in solid angle
+and in the east and north angular rates. The range and instantaneous range
+rate refer to the anchor, not the endpoint proposal. At fixed time the
+Cartesian volume element contains a factor ``\rho^4``: two powers from
+position and two from transverse velocity. The prior divides by this
+factor and accounts for propagation and the change in emission time.
+The endpoint Jacobian in the importance weight is still required.
+
+By default each sampled state must be heliocentrically bound. Pass
+`AttributablePrior(plane; bound = false)` to remove this restriction.
+Identical range priors need not yield identical distributions: systematic
+ranging weights the best angular fit at each range and rate, whereas
+statistical ranging integrates over the angular uncertainty.
+
 Only the local solution reached from the short-time initial estimate is
 sampled. No weights can recover solutions outside the box or on another
 branch. Check `diagnostics(sol).effective`, `outside` and `failures` before

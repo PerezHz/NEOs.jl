@@ -228,6 +228,18 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     @test orbits(alt) == orbits(sol)
     w = sampleweights(sol) .* [exp(-sum(abs2, x.state)) for x in orbits(sol)]
     @test sampleweights(alt) ≈ w ./ sum(w)
+    # The range prior is evaluated at the anchor, not at the two draws.
+    # Compare the scaled endpoint jets with a separate unscaled propagation.
+    plane = FlatRangePrior((0.0001, 5.), (-0.05, 0.05))
+    lifted = AttributablePrior(plane; bound = false)
+    @test_throws ArgumentError AttributablePrior(prior)
+    flat = StatisticalRanging(; domain, prior = lifted, trials = m.trials)
+    alt = shortarcod(od, p, flat; anchor = 1, rng = Xoshiro(32))
+    @test diagnostics(alt).anchor == ctx.anchor
+    @test orbits(alt) == orbits(sol)
+    w = sampleweights(sol) .* [exp(NEOs.logprior(lifted, x.state, ctx)) for x in orbits(sol)]
+    @test sampleweights(alt) ≈ w ./ sum(w)
+    @test !isapprox(sampleweights(alt), sampleweights(sol))
     outside = BoundedCartesianPrior(rmin = 4., rmax = 5., vmax = 1.)
     none = shortarcod(od, StatisticalRanging(; domain, prior = outside, trials = 3);
                       rng = Xoshiro(32))
@@ -243,6 +255,7 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     end
     maskedctx = NEOs.ShortArcContext(problem, p)
     @test isnothing(maskedctx.anchor)
+    @test_throws ArgumentError shortarcod(problem, p, flat)
     masked = shortarcod(problem, p, m; rng = Xoshiro(22), nominal = MinimumChiSquare())
     @test diagnostics(masked).mask == [2, 15]
     @test !isempty(orbits(masked))
@@ -314,6 +327,19 @@ end
         J = hcat([(NEOs.to_state(A, z + d, c) - NEOs.to_state(A, z - d, c)) / 2e-5
                   for d in eachcol(dz)]...)
         @test NEOs.logabsdetjac(A, z, c) ≈ first(logabsdet(J)) atol = 1e-6
+        # The inverse map cancels the Cartesian volume and the variable
+        # emission epoch, leaving cos(dec) for direction and for RA rate.
+        lifted = AttributablePrior(prior; bound = false)
+        @test NEOs.logprior(lifted, x, c) + NEOs.logabsdetjac(A, z, c) ≈
+              2log(cos(z[2])) atol = 1e-7
+        logflat = NEOs.logprior(lifted, x, c)
+        box = FlatRangePrior((0.001, 0.02), prior.vρ)
+        power = AttributablePrior(PowerLawRangePrior(box, 2); bound = false)
+        @test NEOs.logprior(power, x, c) - logflat ≈ 2log(z[5]) atol = 1e-7
+        other = AttributablePrior(FlatRangePrior((0.02, 0.03), (-0.01, 0.01)); bound = false)
+        @test NEOs.logprior(other, x, c) == -Inf
+        @test NEOs.logprior(AttributablePrior(prior), x, c) ==
+              (NEOs.rangebound(x, c) ? logflat : -Inf)
         @test NEOs.logdensity(custom, A, z, c) - NEOs.logdensity(custom, x, c) ≈
               first(logabsdet(J)) atol = 1e-5
     end

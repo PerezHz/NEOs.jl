@@ -6,6 +6,71 @@ priorcoordinates(prior) = RangeCoordinates()
 priorcoordinates(::BoundedCartesianPrior) = CartesianCoordinates()
 
 """
+    AttributablePrior(prior; bound = true)
+
+Extend a range and range-rate prior to six dimensions with uniform density
+per unit solid angle and per unit east and north angular rate. Use the same
+anchor and geometric emission time as [`SystematicRanging`](@ref). By
+default exclude heliocentrically unbound states at the common epoch.
+"""
+struct AttributablePrior{P}
+    prior::P
+    bound::Bool
+    function AttributablePrior(prior; bound::Bool = true)
+        priorcoordinates(prior) isa RangeCoordinates ||
+            throw(ArgumentError("Expected a range and range-rate prior"))
+        new{typeof(prior)}(prior, bound)
+    end
+end
+
+priorcoordinates(::AttributablePrior) = CartesianCoordinates()
+
+# Statistical ranging already propagated the state derivatives in the
+# endpoint solve. Other Cartesian priors need only the state.
+logprior(p, state, ctx, jet) = logprior(p, state, ctx)
+
+function logprior(p::AttributablePrior, state, ctx::ShortArcContext, jet = nothing)
+    @unpack anchor, params, jd = ctx
+    isnothing(anchor) && throw(ArgumentError("AttributablePrior requires a ranging anchor"))
+    p.bound && !rangebound(state, ctx) && return -Inf
+    if isnothing(jet)
+        T = typeof(jd)
+        set_od_order(T, 1)
+        q = [state[i] + TaylorN(T, i, order = 1) for i in 1:6]
+        bwd, fwd, _ = propres(ctx.od, q, jd, lighttimeparams(ctx, state); idxs = ctx.idxs)
+        logscale = zero(T)
+    else
+        @unpack bwd, fwd, logscale = jet
+    end
+    observer, sun = observerstates(date(anchor), observatory(anchor), params)
+    site = observer + sun
+    tr = dtutc2jdtdb(date(anchor)) - JD_J2000
+    t = tr
+    for _ in 1:8
+        lasttime(bwd) <= t <= lasttime(fwd) || return -Inf
+        x = bwdfwdeph(t, bwd, fwd, false, false)
+        y = cte.(x) - site
+        ρ = euclid3D(y)
+        ρ > 0 || return -Inf
+        te = tr - ρ / c_au_per_day
+        if abs(te - t) <= 2eps(tr)
+            n = y[1:3] / ρ
+            rate = dot(n, y[4:6])
+            lp = logprior(p.prior, (ρ, rate), ctx)
+            isfinite(lp) || return -Inf
+            # The fixed-time state transition omits the dependence of the
+            # emission epoch on range. The observer stays at reception.
+            radial = dot(n, cte.(x[4:6]))
+            radial > -c_au_per_day || return -Inf
+            lj = first(logabsdet(TS.jacobian(x))) - logscale
+            return lp + lj - log1p(radial / c_au_per_day) - 4log(ρ)
+        end
+        t = te
+    end
+    return -Inf
+end
+
+"""
     OrbitPosterior([likelihood,] prior)
 
 Unnormalized density per unit Cartesian phase volume at the common epoch.
@@ -35,10 +100,10 @@ state, model and observations can be supplied to avoid propagating again.
 Proposal densities and quadrature weights are not part of the target.
 """
 function logdensity(target::OrbitPosterior, state::AbstractVector, ctx::ShortArcContext;
-                    loglike = nothing)
+                    loglike = nothing, jet = nothing)
     length(state) == 6 || throw(DimensionMismatch("Expected a six-dimensional state"))
     all(isfinite, state) || return -Inf
-    lp = logprior(target.prior, state, ctx)
+    lp = logprior(target.prior, state, ctx, jet)
     isfinite(lp) || return -Inf
     l = isnothing(loglike) ? loglikelihood(target.likelihood, state, ctx) : loglike
     return isfinite(l) ? l + lp : -Inf
