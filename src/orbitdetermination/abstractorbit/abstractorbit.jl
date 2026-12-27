@@ -235,9 +235,18 @@ function initialcondition(orbit::AbstractOrbit, jd::Real, Ndof::Int, params::Par
     return initialcondition(q[vars], vars, Ndof, marsdencoeffs(orbit, params))
 end
 
-# Jet transport perturbation of the fitted `variables` in a state vector of length `Ndof`;
-# `sigmas[k]` is the scaling of the `k`-th fitted variable, i.e. of state component
-# `variables[k]` (missing or `NaN` entries fall back to the default scalings)
+"""
+    jtperturbation(sigmas, variables, Ndof, order, params)
+    jtperturbation(orbit, variables, Ndof, order, params)
+
+Construct jet transport perturbations for the state coordinates in `variables`.
+The entries of `sigmas` follow the order of the fitted `variables`.
+Missing or NaN entries use `1E-8` for Cartesian coordinates and
+`params.marsden_scalings` for nongravitational coefficients.
+
+For an `orbit`, match its fitted uncertainties to the corresponding state
+coordinates. Coefficients not fitted in that orbit use the same defaults.
+"""
 function jtperturbation(sigmas::AbstractVector, variables::AbstractVector{Int},
                         Ndof::Int, order::Int, params::Parameters)
     @unpack marsden_scalings = params
