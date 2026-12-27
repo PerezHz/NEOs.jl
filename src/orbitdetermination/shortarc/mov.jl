@@ -249,13 +249,13 @@ struct MOVNode{T <: Real}
     area::T
 end
 
-function rangingcontext(od, params, anchor, timing_sigma, nchunks)
+function rangingcontext(od, params, anchor, timing_sigma, nchunks; prefer_geocentric = false)
     nchunks > 0 || throw(ArgumentError("Expected a positive number of chunks"))
     if !isnothing(timing_sigma)
         w, timing_sigma = timingweights(od, timing_sigma)
         od = ODProblem(od.dynamics, od.optical, od.tracklets, nothing, w, od.debias, od.satellite_gap)
     end
-    ctx = ShortArcContext(od, params; anchor)
+    ctx = ShortArcContext(od, params; anchor, prefer_geocentric)
     return ctx, timing_sigma
 end
 
@@ -383,7 +383,8 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Ma
                     anchor = nothing, likelihood = OpticalGaussian(), timing_sigma = nothing,
                     nominal = NoNominal(), context = nothing,
                     nchunks::Int = 1, mapchunks = map) where {D,T}
-    ctx, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
+    ctx, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks;
+                                       prefer_geocentric = true)
     nominal isa AutomaticNominal && (context = ctx)
     A = isnothing(ctx.anchor) ? zero(AdmissibleRegion{T}) : AdmissibleRegion(ctx.anchor, params)
     nodes = MOVNode{T}[]

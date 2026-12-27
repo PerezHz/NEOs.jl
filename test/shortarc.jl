@@ -89,6 +89,7 @@ end
     # The first C51 pair supplies a velocity. The remaining observations
     # are singletons, including one from F51.
     @test NEOs.ShortArcContext(problem, params).anchor === first(problem.tracklets)
+    @test NEOs.ShortArcContext(problem, params; prefer_geocentric = true).anchor === first(problem.tracklets)
     for i in 1:2
         setoutlier!(problem.weights, i, true)
     end
@@ -114,6 +115,28 @@ end
     @test all(o -> observatory(o).code == "C51", problem.optical[3:7])
     @test nobs.(problem.tracklets) == [2, 1, 1, 1, 1, 1, 1]
     @test isnothing(NEOs.ShortArcContext(ODProblem(newtonian!, data[3:3]), params).anchor)
+
+    # With F51 excluded, the 11-second C51 pair alone would truncate the
+    # admissible region. MOV should sample beyond that pair's range limit.
+    for i in 1:2
+        setoutlier!(problem.weights, i, false)
+    end
+    method = ManifoldOfVariations(; grid)
+    mov = shortarcod(problem, method)
+    @test observatory(diagnostics(mov).anchor).code == "500"
+    @test diagnostics(mov).anchor.indices == diagnostics(mov).mask == 1:7
+    forced = shortarcod(problem, method; anchor = 1)
+    @test diagnostics(forced).anchor === first(problem.tracklets)
+    limit = last(NEOs.rangedomain(forced.payload.region))
+    @test any(n -> n.z[5] > limit, mov.payload.nodes)
+    sr = shortarcod(problem, SystematicRanging(; grid, sampler = :raster))
+    @test diagnostics(sr).anchor === first(problem.tracklets)
+
+    # Keep the pair when it spans the entire accepted arc.
+    for i in 3:7
+        setoutlier!(problem.weights, i, true)
+    end
+    @test diagnostics(shortarcod(problem, method)).anchor === first(problem.tracklets)
 end
 
 @testset "Short-arc geometry and observation model" begin
