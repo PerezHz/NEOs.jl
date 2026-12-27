@@ -5,6 +5,7 @@ import Base: RefValue, isless, show, string, getindex, in, zero,
 import Dates: datetime2julian
 import Distributions: pdf
 import LinearAlgebra: issuccess
+import MCMCDiagnosticTools
 import PlanetaryEphemeris as PE
 import PlanetaryEphemeris: semimajoraxis, eccentricity, inclination, argperi, longascnode,
        meanmotion, meananomaly, timeperipass, numberofbodies, selecteph
