@@ -415,6 +415,34 @@ end
     @test sky.data == ref.data
 end
 
+@testset "Emission at the start of the planetary ephemeris" begin
+    station = search_observatory_code("500")
+    t = NEOs.MINDTTDB + Second(935)
+    jd = dtutc2jdtdb(t)
+    day = jd - NEOs.JD_J2000
+    available = day - NEOs.MINDAYSTDB
+    earth = params.eph_ea(day)
+    # Only the safety margin extends past the boundary for the first member.
+    # The second crosses it during correction, the third on the initial estimate.
+    delays = (available - 1/86400, available - 0.05/86400, available + 1/86400)
+    samples = ShortArcOrbit{Float64}[]
+    for (i, delay) in enumerate(delays)
+        state = collect(earth)
+        state[1] += delay * NEOs.c_au_per_day
+        state[4] = -0.02
+        push!(samples, ShortArcOrbit(i, state, 0.0, 0.0))
+    end
+    sol = ShortArcSolution(newtonian!, jd, samples, (; status = :success, measure = :importance);
+                           weights = [0.5, 0.25, 0.25])
+    @test delays[1] < available < 1.01delays[1]
+    sky = predictsky(sol, station, [t], params)
+    @test !ismissing(sky.data[1,1])
+    @test all(ismissing, sky.data[2:3,1])
+    @test sky.missing_mass == [0.5]
+    padded = predictsky(sol, station, [t], Parameters(params; bwdoffset = 0.1))
+    @test isequal(padded.data, sky.data)
+end
+
 struct LastMember <: AbstractNominalSelector end
 NEOs.selectnominal(s::AbstractShortArcSolution, r::LastMember, ctx) =
     NEOs.memberselection(s, length(orbits(s)); rule = r)

@@ -44,7 +44,9 @@ function predictsky(sol::ShortArcSolution, observer::ObservatoryMPC,
     data = Matrix{Union{Missing,Point}}(missing, length(ids), length(times))
     buffers = [OpticalBuffer(Taylor1([zero(T),one(T)], 1), observer, t) for t in times]
     # Include emission times for the full range searched during the fit.
+    available = max(zero(T), lo - JD_J2000 - MINDAYSTDB)
     offset = max(params.bwdoffset, get(diagnostics(sol), :bwdoffset, params.bwdoffset))
+    offset = min(offset, available)
     tlim = (lo - JD_J2000 - offset, hi - JD_J2000 + params.fwdoffset)
     work = isempty(samples) ? nothing :
         PropagationBuffer(sol.dynamics, collect(first(samples).state), epoch(sol), tlim, params)
@@ -64,17 +66,17 @@ function predictsky(sol::ShortArcSolution, observer::ObservatoryMPC,
             if day < earliest
                 receiver = params.eph_ea(day)[1:3] + buffers[j].observer[1:3] / au
                 delay = norm(soln(day)[1:3] - receiver) / c_au_per_day
-                emission = day - 1.01delay
-                if emission < jd - JD_J2000 + left
+                if day - 1.01delay < jd - JD_J2000 + left && offset < available
                     # Grow the shared buffer only for insufficient requested
                     # coverage, not when the integration stopped early.
-                    offset = min(2max(offset, delay), lo - JD_J2000 - MINDAYSTDB)
+                    offset = min(2max(offset, delay), available)
                     limits = (lo - JD_J2000 - offset, tlim[2])
                     work = PropagationBuffer(sol.dynamics, q, jd, limits, params)
                     left = min(t0 - jd, zero(T)) - offset
                     bwd = _propagate(sol.dynamics, q, jd, left / yr, work, params)
                 end
-                emission < lasttime(bwd) && continue
+                # Only the initial light time must fit, not its safety margin.
+                day - delay < lasttime(bwd) && continue
                 earliest = day
             end
             buffer = buffers[j]
@@ -88,6 +90,11 @@ function predictsky(sol::ShortArcSolution, observer::ObservatoryMPC,
                         leg.ρ[0]/au, leg.p[0]/au)
                 all(isfinite, vals) && (data[i,j] = Point(vals))
             catch err
+                # A subsequent light-time iteration can cross the boundary.
+                if err isa AssertionError && err.msg == "Evaluation time outside range of interpolation" &&
+                   buffer.lighttime.t_b[0] / daysec < lasttime(bwd)
+                    continue
+                end
                 err isa Union{DomainError, BoundsError, ArgumentError} || rethrow()
             end
         end
