@@ -1961,6 +1961,17 @@ end
         # Refine orbit (both optical and radar astrometry)
         orbit1 = orbitdetermination(od1, orbit0, params)
 
+        @testset "Optical RMS" begin
+            expected = sqrt(mean(sum(abs2, residual(r)) for r in orbit1.ores) / 2)
+            @test opticalrms(orbit1) ≈ expected
+            @test occursin("Optical RMS: $(opticalrms(orbit1)) arcsec", summary(orbit1))
+            flagged = deepcopy(orbit1)
+            flagged.ores[2:end] .= setoutlier.(flagged.ores[2:end], true)
+            @test opticalrms(flagged) ≈ hypot(residual(first(orbit1.ores))...) / sqrt(2)
+            flagged.ores[1] = setoutlier(first(flagged.ores), true)
+            @test isnan(opticalrms(flagged))
+        end
+
         @testset "Fitting epoch with radar" begin
             jd0 = epoch(orbit0) + PE.J2000
             fixed = jtls(od1, orbit1, params; jd0)

@@ -352,6 +352,23 @@ nms(x::AbstractOrbit) = chi2(x) / notoutobs(x)
 nrms(x::AbstractOrbit) = sqrt(nms(x))
 
 """
+    opticalrms(orbit::AbstractOrbit)
+
+Return the unweighted RMS per optical coordinate [arcsec], excluding outliers
+and radar residuals. Return `NaN` if no optical observations are retained.
+"""
+function opticalrms(orbit::AbstractOrbit{D, T, U}) where {D, T, U}
+    S = zero(U)
+    N = 0
+    for res in orbit.ores
+        isoutlier(res) && continue
+        S += ra(res)^2 + dec(res)^2
+        N += 2
+    end
+    return iszero(N) ? NaN * one(S) : sqrt(S / N)
+end
+
+"""
     critical_value(::AbstractOrbit)
 
 Return the chi-square critical value corresponding to the normlized mean square
@@ -937,6 +954,7 @@ function summary(orbit::AbstractOrbit)
         "Dynamical model: $D\n",
         "Astrometry: $Nobs observations ($Nout outliers) spanning $Ndays days\n",
         "Epoch: $t0 JDTDB ($d0 TDB)\n",
+        "Optical RMS: $(opticalrms(orbit)) arcsec\n",
         "NRMS: $Q\n",
         repeat('-', 69), "\n",
         "Variable    Nominal value            Uncertainty              Units\n",
