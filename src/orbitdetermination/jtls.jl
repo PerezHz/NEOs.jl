@@ -20,6 +20,9 @@ Pre-allocated memory for [`jtls`](@ref).
 - `lscache::LeastSquaresCache{T}`: buffer for [`leastsquares!`](@ref).
 - `orcache::Union{Nothing, OutlierRejectionCache{T}}`:  buffer for
     [`outlier_rejection!`](@ref).
+
+`JTLSBuffer(od, orbit, params; jd0 = meanepoch(od) + PE.J2000)` constructs the
+buffer at reference epoch `jd0` [Julian date TDB].
 """
 struct JTLSBuffer{
         D,
@@ -43,9 +46,8 @@ const AbstractJTLSBuffer{D, T} = JTLSBuffer{D, T, R, O, P} where {R, O, P}
 
 # Constructor
 function JTLSBuffer(od::AbstractODProblem{D, T}, orbit::AbstractOrbit,
-                    params::Parameters) where {D, T <: Real}
-    # Use the same weighted mean epoch as jtls, not the preliminary orbit's epoch.
-    jd0 = meanepoch(od) + PE.J2000
+                    params::Parameters; jd0::T = meanepoch(od) + PE.J2000) where {D, T <: Real}
+    isfinite(jd0) || throw(ArgumentError("Reference epoch must be finite"))
     q0 = jtinitialcondition(od, orbit, jd0, params)
     return JTLSBuffer(od, orbit, q0, jd0, params)
 end
@@ -343,18 +345,22 @@ return the orbit with a warning.
 # Keyword arguments
 
 - `buffer::Union{Nothing, JTLSBuffer}`: pre-allocated memory (default: `nothing`).
+- `jd0::T`: reference epoch [Julian date TDB] (default: weighted mean epoch
+    of the observations in `od`). The initial condition and propagation buffer
+    use this same epoch.
 """
 function jtls(
         od::OpticalODProblem{D, T, O}, orbit::AbstractOrbit,
         params::Parameters{T}, mode::Bool = true;
-        buffer::Union{Nothing, AbstractJTLSBuffer{D, T}} = nothing
+        buffer::Union{Nothing, AbstractJTLSBuffer{D, T}} = nothing,
+        jd0::T = meanepoch(od) + PE.J2000
     ) where {D, T <: Real, O <: AbstractOpticalVector{T}}
+    isfinite(jd0) || throw(ArgumentError("Reference epoch must be finite"))
     # Set jet transport variables
     Ndof = dof(od)
     Npar = numvars(Val(od.dynamics), params)
     set_od_order(params, Npar)
-    # Reference epoch [Julian days TDB] and jet transport initial condition
-    jd0 = meanepoch(od) + PE.J2000
+    # Jet transport initial condition
     q0 = jtinitialcondition(od, orbit, jd0, params)
     # Buffer
     if isnothing(buffer)
@@ -434,14 +440,15 @@ end
 function jtls(
         od::MixedODProblem{D, T, O, R}, orbit::AbstractOrbit,
         params::Parameters{T}, mode::Bool = true;
-        buffer::Union{Nothing, AbstractJTLSBuffer{D, T}} = nothing
+        buffer::Union{Nothing, AbstractJTLSBuffer{D, T}} = nothing,
+        jd0::T = meanepoch(od) + PE.J2000
     ) where {D, T <: Real, O <: AbstractOpticalVector{T}, R <: AbstractRadarVector{T}}
+    isfinite(jd0) || throw(ArgumentError("Reference epoch must be finite"))
     # Set jet transport variables
     Ndof = dof(od)
     Npar = numvars(Val(od.dynamics), params)
     set_od_order(params, Npar)
-    # Reference epoch [Julian days TDB] and jet transport initial condition
-    jd0 = meanepoch(od) + PE.J2000
+    # Jet transport initial condition
     q0 = jtinitialcondition(od, orbit, jd0, params)
     # Buffer
     if isnothing(buffer)
@@ -529,11 +536,16 @@ weights. For a list of parameters, see the `Least Squares` section of
 
 - `maxiter::Int`: maximum number of iterations with scaled weights before
     the final fit (default: `10`).
+- `jd0::Union{Nothing, T}`: reference epoch [Julian date TDB] for every
+    least squares fit during linkage. With `nothing` (default), use the weighted
+    mean epoch of `od`, as in [`jtls`](@ref).
 """
 function linkage(
         od::OpticalODProblem{D, T, O}, porbit::AbstractOrbit, params::Parameters{T};
-        maxiter::Int = 10
+        maxiter::Int = 10, jd0::Union{Nothing, T} = nothing
     ) where {D, T <: Real, O <: AbstractOpticalVector{T}}
+    isnothing(jd0) || isfinite(jd0) || throw(ArgumentError("Reference epoch must be finite"))
+    fit_epoch = isnothing(jd0) ? (;) : (; jd0)
     # Unpack
     @unpack verbose = params
     @unpack tracklets = od
@@ -542,11 +554,11 @@ function linkage(
     maxiter <= 0 && return orbit
     # Initialize buffer and set of residuals
     Ndof = dof(od)
-    jd0 = epoch(porbit) + PE.J2000
-    q00 = initialcondition(porbit, jd0, Ndof, params)
-    buffer = PropresBuffer(od, q00, jd0, params)
+    jd = epoch(porbit) + PE.J2000
+    q00 = initialcondition(porbit, jd, Ndof, params)
+    buffer = PropresBuffer(od, q00, jd, params)
     res = init_residuals(T, od, porbit)
-    propres!(res, od, q00, jd0, params; buffer)
+    propres!(res, od, q00, jd, params; buffer)
     if isempty(res)
         verbose && @warn("Linkage did not converge within the given parameters \
             or could not fit all the astrometry")
@@ -576,7 +588,7 @@ function linkage(
             for j in idxs
                 covariances(od)[j] = Γs[j] * exp10(T(2k))
             end
-            porbit = jtls(od, porbit, params)
+            porbit = jtls(od, porbit, params; fit_epoch...)
             if !(nrms(porbit) <= 10)
                 verbose && @warn("Linkage did not converge within the given parameters \
                     or could not fit all the astrometry")
@@ -584,9 +596,9 @@ function linkage(
             end
             i == maxiter && break
             # Scale up weights
-            jd0 = epoch(porbit) + PE.J2000
-            q00 = initialcondition(porbit, jd0, Ndof, params)
-            propres!(res, od, q00, jd0, params; buffer)
+            jd = epoch(porbit) + PE.J2000
+            q00 = initialcondition(porbit, jd, Ndof, params)
+            propres!(res, od, q00, jd, params; buffer)
             if isempty(res)
                 verbose && @warn("Linkage did not converge within the given parameters \
                     or could not fit all the astrometry")
@@ -603,7 +615,7 @@ function linkage(
     end
 
     # Restoring the weights in od does not change the residuals of a previous fit.
-    orbit = jtls(od, porbit, params)
+    orbit = jtls(od, porbit, params; fit_epoch...)
     if nrms(orbit) < 10 && nobs(orbit) == nobs(od)
         verbose && println("* Linkage converged in $(i + 1) iterations to: \n\n", summary(orbit))
     else

@@ -1961,6 +1961,21 @@ end
         # Refine orbit (both optical and radar astrometry)
         orbit1 = orbitdetermination(od1, orbit0, params)
 
+        @testset "Fitting epoch with radar" begin
+            jd0 = epoch(orbit0) + PE.J2000
+            fixed = jtls(od1, orbit1, params; jd0)
+            @test !iszero(fixed)
+            @test epoch(fixed) + PE.J2000 == jd0
+            @test noptical(fixed) == noptical(od1)
+            @test nradar(fixed) == nradar(od1)
+            @test abs(nrms(fixed) - nrms(orbit1)) < 0.01
+            buffer = NEOs.JTLSBuffer(od1, fixed, params; jd0)
+            @test buffer.prbuffer.prop.dparams.jd0 == jd0
+            buffered = jtls(od1, fixed, params; jd0, buffer)
+            @test !iszero(buffered)
+            @test epoch(buffered) + PE.J2000 == jd0
+        end
+
         # Values by November 11, 2026
 
         # Check type
@@ -2061,6 +2076,7 @@ end
 
         # Orbit Determination with only the observations from 2020
         orbit = initialorbitdetermination(od, params)
+        seed = orbit
 
         @testset "Covariance on the boundary of the admissible region" begin
             # Move the boundary just inside the fitted semimajor axis. Such a
@@ -2089,6 +2105,37 @@ end
 
         # Linkage
         orbit = linkage(od, orbit, params)
+
+        @testset "Fitting epoch" begin
+            jd0 = epoch(seed) + PE.J2000
+            Γs = copy(covariances(od))
+            fixed = linkage(od, seed, params; jd0)
+            @test !iszero(fixed)
+            @test epoch(fixed) + PE.J2000 == jd0
+            @test noptical(fixed) == noptical(od)
+            @test notout(fixed) == notout(orbit)
+            @test abs(nrms(fixed) - nrms(orbit)) < 0.01
+            @test covariances(od) == Γs
+
+            buffer = NEOs.JTLSBuffer(od, fixed, params; jd0)
+            @test buffer.prbuffer.prop.dparams.jd0 == jd0
+            buffered = jtls(od, fixed, params; jd0, buffer)
+            @test !iszero(buffered)
+            @test epoch(buffered) + PE.J2000 == jd0
+            @test noptical(buffered) == noptical(od)
+            # Omitting jd0 still selects the weighted mean observational epoch.
+            ordinary = jtls(od, fixed, params)
+            @test !iszero(ordinary)
+            @test epoch(ordinary) == meanepoch(od)
+            for invalid in (NaN, Inf, -Inf)
+                @test_throws ArgumentError("Reference epoch must be finite") jtls(
+                    od, seed, params; jd0 = invalid)
+                @test_throws ArgumentError("Reference epoch must be finite") linkage(
+                    od, seed, params; jd0 = invalid)
+                @test_throws ArgumentError("Reference epoch must be finite") NEOs.JTLSBuffer(
+                    od, seed, params; jd0 = invalid)
+            end
+        end
 
         # Values by November 11, 2026
 
