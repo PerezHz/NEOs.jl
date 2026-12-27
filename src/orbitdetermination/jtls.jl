@@ -554,7 +554,8 @@ function linkage(
     maxiter <= 0 && return orbit
     # Initialize buffer and set of residuals
     Ndof = dof(od)
-    jd = epoch(porbit) + PE.J2000
+    # The residual buffer must also cover the epoch of the subsequent fits.
+    jd = something(jd0, epoch(porbit) + PE.J2000)
     q00 = initialcondition(porbit, jd, Ndof, params)
     buffer = PropresBuffer(od, q00, jd, params)
     res = init_residuals(T, od, porbit)

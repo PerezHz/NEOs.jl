@@ -2145,6 +2145,14 @@ end
             @test abs(nrms(fixed) - nrms(orbit)) < 0.01
             @test covariances(od) == Γs
 
+            # The scaled fits reuse the residual buffer beyond the last observation.
+            later = dtutc2jdtdb(date(last(optical))) + 15
+            extended = linkage(od, seed, params; jd0 = later)
+            @test !iszero(extended)
+            @test epoch(extended) + PE.J2000 == later
+            @test notout(extended) == notout(orbit)
+            @test covariances(od) == Γs
+
             buffer = NEOs.JTLSBuffer(od, fixed, params; jd0)
             @test buffer.prbuffer.prop.dparams.jd0 == jd0
             buffered = jtls(od, fixed, params; jd0, buffer)
