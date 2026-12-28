@@ -18,7 +18,7 @@ struct AttributableMCMC{S <: SystematicRanging} <: AbstractShortArcMethod
     draws::Int
     warmup::Int
     maxfailures::Int
-    function AttributableMCMC(; domain = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05)),
+    function AttributableMCMC(; domain = DEFAULT_RANGING_DOMAIN,
                                 prior = AttributablePrior(domain), grid = MOVGrid(size = (48, 48)),
                                 nsigma = 3, chains::Int = 4, draws::Int = 10000,
                                 warmup::Int = 1500, maxfailures::Int = 100)
@@ -93,7 +93,7 @@ function attributablescore(ctx, A, proposal, method)
         # The native prior is per unit solid angle, angular rates, range
         # and range rate. The state transformation cancels in this chart.
         logdensity = orbit.loglikelihood + lp + x[5] + log(cos(x[2]))
-        return (; orbit.state, orbit.chi2, orbit.loglikelihood, logdensity)
+        return (; orbit.state, orbit.chi2, orbit.loglikelihood, logdensity, first_range = r)
     end
 end
 
@@ -109,9 +109,7 @@ without refitting the angular coordinates.
 shortarcod(od::OpticalODProblem, method::AttributableMCMC; kwargs...) =
     shortarcod(od, Parameters(method), method; kwargs...)
 
-function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::AttributableMCMC;
-                    anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
-                    context = nothing, nchunks::Int = 1, mapchunks = map) where {D,T}
+function rangingtrial(od, params, method::AttributableMCMC, anchor, timing_sigma, rng, nchunks, mapchunks)
     base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
     trk = base.anchor
     isnothing(trk) && throw(ArgumentError("AttributableMCMC requires a ranging anchor"))
@@ -130,5 +128,5 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::At
         attributablescore(ctx, A, proposal, method)
     end
     initial = (; method = m, timing_sigma, failures, accepted = count(>(0), raster.masses))
-    return chainsolution(ctx, method, initial, nothing, chains, nominal, context)
+    return chainsolution(ctx, method, initial, nothing, chains), ctx
 end

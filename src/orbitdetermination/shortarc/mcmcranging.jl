@@ -99,9 +99,7 @@ checks fail. No probabilities are assigned in that case.
 shortarcod(od::OpticalODProblem, method::MCMCRanging; kwargs...) =
     shortarcod(od, Parameters(method), method; kwargs...)
 
-function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::MCMCRanging;
-                    anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
-                    context = nothing, nchunks::Int = 1, mapchunks = map) where {D,T}
+function rangingtrial(od, params, method::MCMCRanging, anchor, timing_sigma, rng, nchunks, mapchunks)
     initial, ctx, target, proposal = statisticalranging(od, params, method.initial, anchor,
                                                        timing_sigma, rng, nchunks, mapchunks)
     setup = chainproposal(initial, proposal, method.chains)
@@ -126,10 +124,10 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::MC
             return endpointfit!(work, ctx, proposal, u, m, target, params.bwdoffset)
         end
     end
-    return chainsolution(ctx, method, diagnostics(initial), first_attempt, chains, nominal, context)
+    return chainsolution(ctx, method, diagnostics(initial), first_attempt, chains), ctx
 end
 
-function chainsolution(ctx, method, initial, first_attempt, chains, nominal, context)
+function chainsolution(ctx, method, initial, first_attempt, chains)
     T = typeof(ctx.jd)
     samples = ShortArcOrbit{T}[]
     stats = effective = weights = nothing
@@ -159,6 +157,5 @@ function chainsolution(ctx, method, initial, first_attempt, chains, nominal, con
     info = (; status, measure = :mcmc, method, initial, first_attempt,
              timing_sigma = initial.timing_sigma, mask = ctx.idxs, anchor = ctx.anchor,
              stats, effective, bwdoffset = ctx.params.bwdoffset)
-    sol = ShortArcSolution(ctx.od.dynamics, ctx.jd, samples, info; weights, payload = (; chains))
-    return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
+    return ShortArcSolution(ctx.od.dynamics, ctx.jd, samples, info; weights, payload = (; chains))
 end

@@ -1,3 +1,5 @@
+const DEFAULT_RANGING_DOMAIN = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
+
 """
     StatisticalRanging(; prior, domain, trials = 1000, nsigma = 3, angles = :gaussian,
                        pilot = 0, broad = 0.1, tol = 1e-5, maxiter = 8)
@@ -32,7 +34,7 @@ struct StatisticalRanging{P} <: AbstractShortArcMethod
     broad::Float64
     tol::Float64
     maxiter::Int
-    function StatisticalRanging(; prior, domain = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05)),
+    function StatisticalRanging(; prior, domain = DEFAULT_RANGING_DOMAIN,
                                 trials::Int = 1000, nsigma = 3, angles = :gaussian,
                                 pilot::Int = 0, broad = 0.1, tol = 1e-5, maxiter::Int = 8)
         priorcoordinates(prior) isa CartesianCoordinates ||
@@ -233,7 +235,7 @@ function endpointbatch(rng, proposal, method, ctx, target, offset, trials, noise
 end
 
 """
-    shortarcod(od, [params,] method::StatisticalRanging; kwargs...)
+    shortarcod(od, [params,] method::StatisticalRanging; max_range, kwargs...)
 
 Attempt `method.trials` draws. Use a seeded `rng` for reproducibility. The
 timing uncertainties, nominal selection and batching options are the same
@@ -242,16 +244,21 @@ Inspect `diagnostics(sol)` for the effective sample size, draws outside the
 prior and numerical failures. `sol.payload.origins` gives the endpoint draws
 (east, north, range at each epoch), log proposal densities, log Jacobians and
 iteration counts. Pilot counts are reported separately in `diagnostics(sol).pilot`.
+
+With the default domain and a matching flat `AttributablePrior`, double the
+upper range limit up to `max_range` (default 40 au) if at least 1% of the
+probability lies at or above 90% of the limit. Repeat the entire fit with
+the wider domain and prior. Keep only the last fit, including on failure.
+Set `max_range` to the initial upper limit to disable retries. Other domains
+are fixed unless a larger limit is requested with a matching flat prior.
+Inspect `diagnostics(sol)` for the final `domain`, `retries` and `edge_mass`.
 """
 shortarcod(od::OpticalODProblem, method::StatisticalRanging; kwargs...) =
     shortarcod(od, Parameters(method), method; kwargs...)
 
-function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::StatisticalRanging;
-                    anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
-                    context = nothing, nchunks::Int = 1, mapchunks = map) where {D,T}
-    sol, ctx, _, _ = statisticalranging(od, params, method, anchor, timing_sigma, rng,
-                                       nchunks, mapchunks)
-    return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
+function rangingtrial(od, params, method::StatisticalRanging, anchor, timing_sigma, rng, nchunks, mapchunks)
+    sol, ctx, _, _ = statisticalranging(od, params, method, anchor, timing_sigma, rng, nchunks, mapchunks)
+    return sol, ctx
 end
 
 function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchunks, mapchunks;

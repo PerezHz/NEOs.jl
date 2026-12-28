@@ -328,6 +328,8 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     @test diagnostics(none).status == :no_solution
     @test diagnostics(none).outside == 3
     @test isnothing(sampleweights(none))
+    @test isnothing(diagnostics(none).edge_mass)
+    @test diagnostics(none).retries == 0
 
     # Two accepted singleton observations at different stations suffice.
     data = read_optical_mpc80(joinpath(@__DIR__, "data", "2024BX1.txt"))[1:16]
@@ -347,6 +349,62 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
         @test x.loglikelihood ≈ l atol = 1e-4
     end
     @test epoch(masked) == (dtutc2jdtdb(date(data[2])) + dtutc2jdtdb(date(data[15]))) / 2
+end
+
+@testset "Ranging domain extension" begin
+    # Two endpoints and no bound-orbit constraint leave the range poorly
+    # determined. The upper edge retains mass even after several retries.
+    pair = ODProblem(newtonian!, obs[[1, 4]]; debias = ZeroDebiasing)
+    domain = FlatRangePrior((0.0001, 5.), (-0.05, 0.05))
+    prior = AttributablePrior(domain; bound = false)
+    m = StatisticalRanging(; prior, trials = 128, maxiter = 15)
+    p = Parameters(m; threads = false)
+    @test_throws ArgumentError shortarcod(pair, p, m; max_range = 4.)
+    @test_throws ArgumentError shortarcod(pair, p, m; max_range = Inf)
+    @test_throws ArgumentError shortarcod(pair, p, StatisticalRanging(prior = CustomPrior());
+                                         max_range = 10.)
+    rng = Xoshiro(89)
+    fixed = shortarcod(pair, p, m; rng, max_range = 5.)
+    d = diagnostics(fixed)
+    @test d.domain == domain
+    @test d.retries == 0
+    @test d.edge_mass >= 0.01
+    @test d.edge_mass ≈ sum(w for (w, o) in zip(sampleweights(fixed), fixed.payload.origins)
+                            if o.u[3] >= 4.5)
+
+    # The second fit uses fresh draws from the same stream. Neither the
+    # weights nor the nominal selection should include the discarded fit.
+    wider = FlatRangePrior((0.0001, 7.), domain.vρ)
+    direct = StatisticalRanging(; domain = wider, prior = AttributablePrior(wider; bound = false),
+                                 trials = m.trials, maxiter = m.maxiter)
+    ref = shortarcod(pair, p, direct; rng)
+    @test diagnostics(ref).retries == 0
+    sol = shortarcod(pair, p, m; rng = Xoshiro(89), max_range = 7., nominal = MinimumChiSquare())
+    @test diagnostics(sol).retries == 1
+    @test diagnostics(sol).method == direct
+    @test orbits(sol) == orbits(ref)
+    @test sampleweights(sol) == sampleweights(ref)
+    @test nominalorbit(sol) == argmin(x -> x.chi2, orbits(ref))
+    @test any(o -> o.u[3] > 5, sol.payload.origins)
+
+    auto = shortarcod(pair, p, m; rng = Xoshiro(89))
+    d = diagnostics(auto)
+    @test d.retries == 3
+    @test d.domain == d.method.prior.prior == FlatRangePrior((0.0001, 40.), domain.vρ)
+    @test d.edge_mass >= 0.01
+    @test m.domain == domain
+
+    # Rebuild the initial proposal on the new domain, preserving the
+    # angular limits, chain settings and the bound-orbit flag.
+    opts = (; chains = 2, draws = 20, warmup = 3, maxfailures = 2, nsigma = 2.5)
+    init = (; trials = 64, pilot = 8, broad = 0.3, angles = :uniform, maxiter = 10, tol = 1e-6)
+    mc = MCMCRanging(; prior, opts..., init...)
+    @test NEOs.withdomain(mc, wider) ==
+          MCMCRanging(; domain = wider, prior = direct.prior, opts..., init...)
+    grid = MOVGrid(size = (8, 8), refine = false)
+    attr = AttributableMCMC(; prior, grid, opts...)
+    @test NEOs.withdomain(attr, wider) ==
+          AttributableMCMC(; domain = wider, prior = direct.prior, grid, opts...)
 end
 
 @testset "MCMC ranging" begin
@@ -372,6 +430,8 @@ end
     sol = shortarcod(od, p, m; rng = Xoshiro(32))
     info = diagnostics(sol)
     @test info.status == :nonconverged
+    @test isnothing(info.edge_mass)
+    @test info.retries == 0
     @test isnothing(info.first_attempt)
     @test !info.stats.converged
     @test length(info.stats.rhat) == 8
@@ -422,6 +482,8 @@ end
     p = Parameters(m; threads = false)
     sol = shortarcod(od, p, m; rng = Xoshiro(32))
     @test diagnostics(sol).status == :nonconverged
+    @test isnothing(diagnostics(sol).edge_mass)
+    @test diagnostics(sol).retries == 0
     @test isnothing(sampleweights(sol))
     @test isempty(orbits(sol))
     @test length(diagnostics(sol).stats.rhat) == 8
@@ -434,6 +496,7 @@ end
     for chain in sol.payload.chains
         @test length(chain.samples) == m.draws
         x = first(chain.samples)
+        @test first(domain.ρ) <= x.first_range <= last(domain.ρ)
         z = NEOs.physicalcoordinates(ctx, x.z)
         @test NEOs.chaincoordinates(ctx, z) ≈ x.z
         wrapped = collect(z)
