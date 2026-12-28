@@ -363,6 +363,7 @@ end
     p = Parameters(sparse; threads = false)
     failed = shortarcod(od, p, sparse; rng = Xoshiro(32))
     @test diagnostics(failed).status == :initialization_failed
+    @test isnothing(diagnostics(failed).first_attempt)
     @test isnothing(failed.payload.chains)
     @test isnothing(sampleweights(failed))
 
@@ -371,6 +372,7 @@ end
     sol = shortarcod(od, p, m; rng = Xoshiro(32))
     info = diagnostics(sol)
     @test info.status == :nonconverged
+    @test isnothing(info.first_attempt)
     @test !info.stats.converged
     @test length(info.stats.rhat) == 8
     @test info.initial.measure == :cartesian_posterior
@@ -392,6 +394,21 @@ end
     end
     batched = shortarcod(od, p, m; rng = Xoshiro(32), nchunks = 2)
     @test sol.payload.chains == batched.payload.chains
+
+    # A narrow prior at the near end of a wide search can leave too few
+    # accepted draws for a pilot uniform in range.
+    near = AttributablePrior(FlatRangePrior((0.0008, 0.0012), (-0.02, 0.02)); bound = false)
+    wide = FlatRangePrior((0.0008, 5.), domain.vρ)
+    retry = MCMCRanging(prior = near, domain = wide, trials = 512, pilot = 256,
+                        chains = 2, draws = 20, warmup = 3)
+    retried = shortarcod(od, p, retry; rng = Xoshiro(32))
+    d = diagnostics(retried)
+    @test d.first_attempt.pilot.accepted < 4
+    @test d.initial.pilot.accepted >= 4
+    @test !isnothing(d.initial.box)
+    @test d.initial.method == retry.initial
+    @test d.status == :nonconverged
+    @test length(retried.payload.chains) == retry.chains
 end
 
 @testset "Short-arc geometry and observation model" begin

@@ -74,14 +74,16 @@ function endpointvalues(proposal, z)
     return SVector(a[1], a[2], z[3], b[1], b[2], z[3] + z[6] * proposal.span)
 end
 
-function endpointdraw(rng, proposal, method, noise, box)
+function endpointdraw(rng, proposal, method, noise, box, pilotrange)
     @unpack broad = method
     domain = isnothing(box) || rand(rng) < broad ? method.domain : box
-    ρ = rand(rng, Uniform(domain.ρ...))
+    ρ = rand(rng, isnothing(pilotrange) ? Uniform(domain.ρ...) : pilotrange)
     v = rand(rng, Uniform(domain.vρ...))
     z = SVector(ntuple(_ -> rand(rng, noise), 4))
     logproposal = proposal.logproposal + sum(x -> logpdf(noise, x), z)
-    if !isnothing(box)
+    if !isnothing(pilotrange)
+        logproposal += logpdf(pilotrange, ρ) + log(domain.ρ[2] - domain.ρ[1])
+    elseif !isnothing(box)
         # Both components contribute inside the pilot box, regardless
         # of which one supplied the draw.
         ratio = broad
@@ -198,9 +200,9 @@ function endpointfit!(work, ctx, proposal, u, method, target, offset)
 end
 
 function endpointbatch(rng, proposal, method, ctx, target, offset, trials, noise, box,
-                       nchunks, mapchunks)
+                       nchunks, mapchunks; pilotrange = nothing)
     T = typeof(ctx.jd)
-    points = [endpointdraw(rng, proposal, method, noise, box) for _ in 1:trials]
+    points = [endpointdraw(rng, proposal, method, noise, box, pilotrange) for _ in 1:trials]
     chunks = Iterators.partition(enumerate(points), cld(trials, nchunks))
     results = mapchunks(chunks) do chunk
         work = endpointbuffer(ctx, proposal)
@@ -252,7 +254,8 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::St
     return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
 end
 
-function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchunks, mapchunks)
+function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchunks, mapchunks;
+                            pilotrange = nothing)
     base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
     method.prior isa AttributablePrior && isnothing(base.anchor) &&
         throw(ArgumentError("AttributablePrior requires a ranging anchor"))
@@ -265,7 +268,7 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
     pilot = box = nothing
     if method.pilot > 0
         initial = endpointbatch(rng, proposal, method, ctx, target, offset, method.pilot,
-                                noise, nothing, nchunks, mapchunks)
+                                noise, nothing, nchunks, mapchunks; pilotrange)
         pilot = (; accepted = length(initial.samples), initial.outside, initial.failures)
         if pilot.accepted >= 4 && method.broad < 1
             # Pad the supported draws in the proposal coordinates, not

@@ -8,6 +8,10 @@ Monte Carlo. Use [`StatisticalRanging`](@ref) with the given `prior`, `trials`,
 `pilot`, `maxiter` and remaining keywords to initialize the chains. Its range
 and angular limits apply throughout sampling.
 
+If too few pilot orbits survive to narrow the search and initialization
+fails, retry once with a pilot uniform in log range. This requires a
+positive lower range limit. Both pilots are discarded.
+
 Retain `draws` transitions per chain after `warmup`, including repeated
 states. Allow at most `maxfailures` numerical failures per chain, including
 warm-up. Rejections outside the support do not count against this limit.
@@ -99,6 +103,16 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::MC
     initial, ctx, target, proposal = statisticalranging(od, params, method.initial, anchor,
                                                        timing_sigma, rng, nchunks, mapchunks)
     setup = chainproposal(initial, proposal, method.chains)
+    first_attempt = nothing
+    m = method.initial
+    if isnothing(setup) && m.pilot >= 4 && m.trials - m.pilot >= max(7, method.chains) &&
+       m.broad < 1 && first(m.domain.ρ) > 0 && diagnostics(initial).pilot.accepted < 4
+        first_attempt = diagnostics(initial)
+        pilotrange = LogUniform(m.domain.ρ...)
+        initial, ctx, target, proposal = statisticalranging(od, params, m, anchor, timing_sigma,
+                                                           rng, nchunks, mapchunks; pilotrange)
+        setup = chainproposal(initial, proposal, method.chains)
+    end
     samples = ShortArcOrbit{T}[]
     chains = stats = effective = weights = nothing
     status = :initialization_failed
@@ -126,7 +140,7 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::MC
             end
         end
     end
-    info = (; status, measure = :mcmc, method, initial = diagnostics(initial),
+    info = (; status, measure = :mcmc, method, initial = diagnostics(initial), first_attempt,
              timing_sigma = initial.info.timing_sigma, mask = ctx.idxs, anchor = ctx.anchor,
              stats, effective, bwdoffset = ctx.params.bwdoffset)
     sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload = (; chains))

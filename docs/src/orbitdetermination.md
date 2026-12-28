@@ -432,9 +432,15 @@ diagnostics(sol).status, diagnostics(sol).stats
 
 Use the weighted statistical ranging sample to start the chains at
 different range quantiles and estimate a common covariance. Keep the
-proposals fixed during warm-up and sampling. Choose a Gaussian random
-walk or an independent Gaussian draw at each step and apply the Hastings
-ratio for the chosen proposal. The target includes the endpoint Jacobian,
+proposals fixed during warm-up and sampling. If initialization fails and
+fewer than four pilot orbits survived, retry once with a pilot uniform
+in log range, provided the lower range limit is positive and the pilot
+can narrow the proposal. Only the discarded pilot changes distribution.
+Inspect `diagnostics(sol).first_attempt` for the original counts on retry.
+
+Choose a Gaussian random walk or an independent Gaussian draw at each
+step and apply the Hastings ratio for the chosen proposal.
+The target includes the endpoint Jacobian,
 but not the proposal density of the initial statistical ranging sample.
 
 By default, discard 1500 warm-up transitions and keep 10000 draws in each
