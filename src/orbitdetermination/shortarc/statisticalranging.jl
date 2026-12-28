@@ -14,6 +14,7 @@ By default draw the whitened angular residuals independently from a standard
 normal truncated to `-nsigma` and `nsigma`. Use `angles = :uniform` for uniform
 draws, or `angles = :guided` to guide the endpoint errors by constant motion
 through the intermediate observations of a single ground-based tracklet.
+Use the pilot residuals to adjust the mean errors for range and range rate.
 Use the independent Gaussian for other arcs or if the pilot indicates
 that guiding would increase the scatter of the importance weights.
 These limits restrict the sample, not the definition of the prior.
@@ -142,7 +143,38 @@ function angularscore(guide, proposal, u, residuals, w, chi2)
     # second moments for N(m, Σ) sampled from N(μ, Σ) and N(0, I).
     logmass = w + (chi2 - dot(b, b) + dot(m, H, m))/2
     δ = m - μ
-    return logmass, dot(δ, H, δ) - c - dot(m, J, m)
+    return logmass, dot(δ, H, δ) - c - dot(m, J, m), SVector{4}(m)
+end
+
+function angularnoise(guide, initial, proposal)
+    # Keep support away from the linear fit when the motion is curved.
+    T = eltype(guide.μ)
+    guided = MvNormal(zeros(T, 4), guide.Σ)
+    independent = MvNormal(zeros(T, 4), Matrix{T}(I, 4, 4))
+    mixture(μ) = MixtureModel([guided + μ, independent], [0.9, 0.1])
+    fixed = mixture(guide.μ)
+    (isnothing(initial) || length(initial.scores) < 4) && return fixed
+
+    # Fall back only if the estimated increase exceeds one standard error.
+    lw, d = first.(initial.scores), getindex.(initial.scores, 2)
+    w = exp.(lw .- maximum(lw))
+    w ./= sum(w)
+    score = dot(w, d)
+    score > norm(w .* (d .- score)) && return nothing
+
+    # Fit ρ*m = ρ*b₀ + b₁ + v*b₂ to avoid dividing by small pilot ranges.
+    ρ = [o.u[3] for o in initial.origins]
+    v = [(o.u[6] - o.u[3]) / proposal.span for o in initial.origins]
+    X = hcat(ρ, ones(T, length(ρ)), v)
+    rank(X) == 3 || return fixed
+    Y = stack(last, initial.scores)' .* ρ
+    B = Matrix((X \ Y)')
+    all(isfinite, B) || return fixed
+    return function (r, rate)
+        r > 0 || return fixed
+        μ = B * [one(T), inv(r), rate/r]
+        return all(isfinite, μ) ? mixture(μ) : fixed
+    end
 end
 
 function endpointvalues(proposal, z)
@@ -156,6 +188,7 @@ function endpointdraw(rng, proposal, method, noise, box, pilotrange)
     domain = isnothing(box) || rand(rng) < broad ? method.domain : box
     ρ = rand(rng, isnothing(pilotrange) ? Uniform(domain.ρ...) : pilotrange)
     v = rand(rng, Uniform(domain.vρ...))
+    noise isa Function && (noise = noise(ρ, v))
     if noise isa MixtureModel
         # Count out-of-bounds draws as zero weight. Do not condition the
         # two components separately or change their mixture probabilities.
@@ -307,7 +340,7 @@ function endpointbatch(rng, proposal, method, ctx, target, offset, trials, noise
     samples, logweights = ShortArcOrbit{T}[], T[]
     origins = NamedTuple{(:u, :logproposal, :logjac, :iter), Tuple{SVector{6,T},T,T,Int}}[]
     failures = Dict{Symbol,Int}()
-    scores = isnothing(guide) ? nothing : Tuple{T,T}[]
+    scores = isnothing(guide) ? nothing : Tuple{T,T,SVector{4,T}}[]
     for x in Iterators.flatten(results)
         if x isa Symbol
             failures[x] = get(failures, x, 0) + 1
@@ -367,7 +400,7 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
     proposal = endpointproposal(ctx, method)
     @unpack trials, angles, nsigma = method
     guide = angularguide(ctx, proposal, method)
-    pilot = box = nothing
+    initial = pilot = box = nothing
     if method.pilot > 0
         pilot_nsigma = min(3, nsigma)
         initial = endpointbatch(rng, proposal, method, ctx, target, offset, method.pilot,
@@ -375,14 +408,6 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
                                 pilotrange, guide)
         pilot = (; nsigma = pilot_nsigma, accepted = length(initial.samples),
                  initial.outside, initial.failures)
-        if !isnothing(guide) && pilot.accepted >= 4
-            # Fall back only if the estimated increase exceeds one standard error.
-            lw, d = first.(initial.scores), last.(initial.scores)
-            w = exp.(lw .- maximum(lw))
-            w ./= sum(w)
-            score = dot(w, d)
-            score > norm(w .* (d .- score)) && (guide = nothing)
-        end
         if pilot.accepted >= 4 && method.broad < 1
             # Pad the supported draws in the proposal coordinates, not
             # the instantaneous range and rate at the anchor.
@@ -398,16 +423,12 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
             end
         end
     end
+    noise = isnothing(guide) ? nothing : angularnoise(guide, initial, proposal)
     if angles == :uniform
         noise = Uniform(-nsigma, nsigma)
-    elseif isnothing(guide)
+    elseif isnothing(noise)
         angles = :gaussian
         noise = truncated(Normal(), -nsigma, nsigma)
-    else
-        # Keep support away from the linear fit when the motion is curved.
-        T = typeof(ctx.jd)
-        noise = MixtureModel([MvNormal(guide.μ, guide.Σ), MvNormal(zeros(T, 4), Matrix{T}(I, 4, 4))],
-                             [0.9, 0.1])
     end
     function production(box, box_retry)
         batch = endpointbatch(rng, proposal, method, ctx, target, offset, trials - method.pilot,

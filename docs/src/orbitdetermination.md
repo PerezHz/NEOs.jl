@@ -387,6 +387,13 @@ integrating out the angular errors. Switch to independent draws if the
 estimated increase exceeds one standard error. Inspect
 `diagnostics(sol).angles` for the proposal used after the pilot.
 
+If the guide is retained, fit the four conditional means ``m`` from the pilot
+by least squares, ``\rho m = \rho b_0 + b_1 + v b_2``, where ``\rho`` is the
+first range and ``v`` is the range difference divided by the observing span.
+Use ``b_0 + b_1/\rho + b_2 v/\rho`` as the mean of the guided component for
+each subsequent draw, keeping its covariance fixed. If the fit is rank
+deficient, keep the constant motion mean.
+
 The range and rate proposal is uniform unless a pilot is requested:
 
 ```julia

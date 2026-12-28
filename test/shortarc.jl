@@ -451,6 +451,36 @@ end
     @test all(o -> maximum(abs, NEOs.endpointcoordinates(proposal, o.u)[[1, 2, 4, 5]]) <= 1,
               limited.payload.origins)
 
+    # Reconstruct the conditional proposal from the pilot, without a range box.
+    m = StatisticalRanging(; opts..., angles = :guided, pilot = 16, broad = 1.)
+    result, context, target, prop =
+        NEOs.statisticalranging(problem, p, m, nothing, nothing, Xoshiro(39), 1, map)
+    @test diagnostics(result).angles == :guided
+    guide = NEOs.angularguide(context, prop, m)
+    pilot = NEOs.endpointbatch(Xoshiro(39), prop, m, context, target, p.bwdoffset, m.pilot,
+                               NEOs.Uniform(-3., 3.), nothing, 1, map; guide)
+    points = [NEOs.endpointcoordinates(prop, o.u) for o in pilot.origins]
+    X = stack(x -> [x[3], 1., x[6]], points)
+    B = (stack(last, pilot.scores) .* X[1:1, :]) / X
+    @test norm(B[:, 2:3]) > 0
+    empty!(logs)
+    for (x, o) in zip(orbits(result), result.payload.origins)
+        y = NEOs.endpointcoordinates(prop, o.u)
+        z = y[[1, 2, 4, 5]]
+        μ = B * [y[3], 1., y[6]] / y[3]
+        l = prop.logproposal + log(0.9 * exp(NEOs.logpdf(NEOs.MvNormal(μ, guide.Σ), z)) +
+                                   0.1 * exp(NEOs.logpdf(independent, z)))
+        @test o.logproposal ≈ l atol = 1e-9
+        push!(logs, x.loglikelihood - l - o.logjac)
+    end
+    w = exp.(logs .- maximum(logs))
+    @test sampleweights(result) ≈ w ./ sum(w)
+
+    # A pilot at a single range and rate cannot determine the coefficients.
+    singular = (; pilot.scores, origins = fill(first(pilot.origins), length(pilot.scores)))
+    fixed = NEOs.angularnoise(guide, singular, prop)
+    @test NEOs.logpdf(fixed, zeros(4)) ≈ NEOs.logpdf(NEOs.angularnoise(guide, nothing, prop), zeros(4))
+
     # A midpoint displaced by -12 sigma guides both endpoint errors to
     # +4 sigma in declination. These draws contribute to the final sample.
     shifted = NEOs.parse_optical_ades(replace(psv, "-0.0002" => "-0.0012"))
