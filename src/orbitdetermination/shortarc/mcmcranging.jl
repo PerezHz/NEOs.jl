@@ -12,6 +12,10 @@ By default the first pilot is uniform in range. If initialization fails,
 retry once with a pilot uniform in log range, provided the first pilot
 was not already uniform in log range, the lower range limit is positive
 and the pilot can narrow the proposal. Both pilots are discarded.
+If the Gaussian initializer has an effective sample size below 1% of
+the non-pilot trials, try guided endpoint errors once where available.
+Keep the new proposal only if it improves the effective sample size
+and provides distinct starts for all chains.
 
 Retain `draws` transitions per chain after `warmup`, including repeated
 states. Allow at most `maxfailures` numerical failures per chain, including
@@ -109,12 +113,29 @@ function rangingtrial(od, params, method::MCMCRanging, anchor, timing_sigma, rng
     m = method.initial
     retry = isnothing(setup) && m.pilot_log_fraction < 1 &&
             m.trials - m.pilot >= max(7, method.chains)
-    pilotrange = retry ? pilotdistribution(m, 1.0) : nothing
-    if !isnothing(pilotrange)
+    pilotrange = retry ? pilotdistribution(m, 1.0) : pilotdistribution(m)
+    if retry && !isnothing(pilotrange)
         first_attempt = diagnostics(initial)
         initial, ctx, target, proposal = statisticalranging(od, params, m, anchor, timing_sigma,
                                                            rng, nchunks, mapchunks; pilotrange)
         setup = chainproposal(initial, proposal, method.chains)
+    end
+    # A proposal can give distinct starts and still depend on very few orbits.
+    d = diagnostics(initial)
+    guided_retry = nothing
+    weak = m.angles == :gaussian && !isnothing(setup) && d.effective < 0.01 * (m.trials - m.pilot)
+    guide = weak ? angularguide(ctx, proposal) : nothing
+    if !isnothing(guide)
+        candidate, _, _, _ = statisticalranging(od, params, m, anchor, timing_sigma, rng,
+                                                 nchunks, mapchunks; pilotrange, guide)
+        alt = diagnostics(candidate)
+        guided_retry = (; gaussian = d.effective, candidate = alt.effective)
+        if alt.angles == :guided && !isnothing(alt.effective) && alt.effective > d.effective
+            guided = chainproposal(candidate, proposal, method.chains)
+            if !isnothing(guided)
+                setup, d = guided, alt
+            end
+        end
     end
     chains = samplechains(rng, setup, method, nchunks, mapchunks) do
         work = endpointbuffer(ctx, proposal)
@@ -127,7 +148,7 @@ function rangingtrial(od, params, method::MCMCRanging, anchor, timing_sigma, rng
             return endpointfit!(work, ctx, proposal, u, m, target, params.bwdoffset)
         end
     end
-    return chainsolution(ctx, method, diagnostics(initial), first_attempt, chains), ctx
+    return chainsolution(ctx, method, (; d..., guided_retry), first_attempt, chains), ctx
 end
 
 function chainsolution(ctx, method, initial, first_attempt, chains)

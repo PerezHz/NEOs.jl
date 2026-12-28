@@ -486,6 +486,14 @@ proposal and `pilot_log_fraction < 1`. Only the discarded pilot changes
 distribution.
 Inspect `diagnostics(sol).first_attempt` for the original counts on retry.
 
+If the Gaussian initializer still has an effective sample size below 1%
+of the non-pilot trials, try guided endpoint errors once on an eligible
+tracklet. Keep the pilot range distribution and use the guided proposal
+only if it improves the effective sample size and supplies distinct
+starts. Inspect `diagnostics(sol).initial.guided_retry` for the two
+effective sample sizes and `diagnostics(sol).initial.angles` for the
+proposal used.
+
 Choose a Gaussian random walk or an independent Gaussian draw at each
 step and apply the Hastings ratio for the chosen proposal.
 The target includes the endpoint Jacobian,

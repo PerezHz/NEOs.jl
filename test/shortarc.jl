@@ -184,7 +184,7 @@ end
     guided = StatisticalRanging(; prior = BoundedCartesianPrior(rmin = 0., rmax = 10., vmax = 1.),
                                  angles = :guided)
     proposal = NEOs.endpointproposal(ctx, guided)
-    @test isnothing(NEOs.angularguide(ctx, proposal, guided))
+    @test isnothing(NEOs.angularguide(ctx, proposal))
     method = ManifoldOfVariations(grid = MOVGrid(size = (6, 6), refine = false))
     sol = shortarcod(problem, method)
     anchor = diagnostics(sol).anchor
@@ -456,7 +456,7 @@ end
     result, context, target, prop =
         NEOs.statisticalranging(problem, p, m, nothing, nothing, Xoshiro(39), 1, map)
     @test diagnostics(result).angles == :guided
-    guide = NEOs.angularguide(context, prop, m)
+    guide = NEOs.angularguide(context, prop)
     pilot = NEOs.endpointbatch(Xoshiro(39), prop, m, context, target, p.bwdoffset, m.pilot,
                                NEOs.Uniform(-3., 3.), nothing, 1, map; guide)
     points = [NEOs.endpointcoordinates(prop, o.u) for o in pilot.origins]
@@ -516,6 +516,21 @@ end
             @test result.payload.origins != direct.payload.origins
         end
     end
+
+    # The endpoint errors can give distinct starting orbits even when
+    # only a few draws fit a displaced middle observation.
+    shifted = replace(psv, "0.0001|-0.0002" => "0.0008|0.0000")
+    offset = ODProblem(newtonian!, NEOs.parse_optical_ades(shifted);
+                       weights = SourceWeights, debias = ZeroDebiasing)
+    mc = MCMCRanging(; opts..., trials = 512, pilot = 32, nsigma = 5,
+                     chains = 2, draws = 20, warmup = 3)
+    retried = shortarcod(offset, p, mc; rng = Xoshiro(111))
+    d = diagnostics(retried).initial
+    @test d.guided_retry.gaussian < 0.01 * (mc.initial.trials - mc.initial.pilot)
+    @test d.angles == :guided
+    @test d.effective == d.guided_retry.candidate > d.guided_retry.gaussian
+    @test !isnothing(retried.payload.chains)
+    @test isnothing(diagnostics(shortarcod(problem, p, mc; rng = Xoshiro(111))).initial.guided_retry)
 
     # Neither an excluded middle position nor a separate tracklet guides the draws.
     setoutlier!(problem.weights, 2, true)

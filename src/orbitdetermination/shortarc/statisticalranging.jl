@@ -91,9 +91,9 @@ function endpointproposal(ctx, method)
     return (; idxs, times, span, sites, L, logproposal)
 end
 
-function angularguide(ctx, proposal, method)
+function angularguide(ctx, proposal)
     @unpack od, idxs = ctx
-    method.angles == :guided && length(idxs) > 2 || return nothing
+    length(idxs) > 2 || return nothing
     ref = od.optical[first(idxs)]
     istwoliner(observatory(ref)) && return nothing
     any(t -> issubset(idxs, opticalindices(t)), od.tracklets) || return nothing
@@ -390,7 +390,8 @@ function rangingtrial(od, params, method::StatisticalRanging, anchor, timing_sig
 end
 
 function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchunks, mapchunks;
-                            pilotrange = pilotdistribution(method), expand_box = false)
+                            pilotrange = pilotdistribution(method), expand_box = false,
+                            guide = nothing)
     base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
     method.prior isa AttributablePrior && isnothing(base.anchor) &&
         throw(ArgumentError("AttributablePrior requires a ranging anchor"))
@@ -399,7 +400,7 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
     ctx = rangingoffset(base, last(method.domain.ρ), target.likelihood, mapchunks)
     proposal = endpointproposal(ctx, method)
     @unpack trials, angles, nsigma = method
-    guide = angularguide(ctx, proposal, method)
+    angles == :guided && (guide = angularguide(ctx, proposal))
     initial = pilot = box = nothing
     if method.pilot > 0
         pilot_nsigma = min(3, nsigma)
@@ -429,6 +430,8 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
     elseif isnothing(noise)
         angles = :gaussian
         noise = truncated(Normal(), -nsigma, nsigma)
+    else
+        angles = :guided
     end
     function production(box, box_retry)
         batch = endpointbatch(rng, proposal, method, ctx, target, offset, trials - method.pilot,
