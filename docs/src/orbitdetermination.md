@@ -359,14 +359,35 @@ diagnostics(sol)
 The prior above is flat in Cartesian phase volume, subject to limits on
 heliocentric distance [au], speed [au/day] and orbital energy. The sampling
 box is separate: `domain` limits the first range and the change in range
-divided by the observing span. At each endpoint, transform two independent
+divided by the observing span. At each endpoint, transform two angular
 deviates between `-nsigma` and `nsigma` by the Cholesky factor of the
 measurement covariance. The full likelihood includes all accepted positions,
 including both endpoints, and any observer position uncertainty.
 
-By default, draw the angular deviates from a standard normal truncated to
-these limits. Use `angles = :uniform` for uniform draws instead. The range
-and rate proposal is uniform unless a pilot is requested:
+By default, draw the angular deviates independently from a standard normal
+truncated to these limits. Use `angles = :uniform` for uniform draws instead.
+
+For a single ground-based tracklet with at least three accepted positions,
+use `angles = :guided` to draw the four endpoint errors together. Fit constant
+angular motion to the accepted positions using their measurement covariances.
+Draw from the resulting Gaussian with probability 0.9 and from independent
+standard normals otherwise. Discard draws outside the same angular limits
+(by default, three standard deviations per coordinate). Use the full mixture
+density for the importance weights. The constant motion guides the draws
+only, not the orbit propagation or the likelihood. For other arcs use the
+independent Gaussian proposal.
+
+With at least four accepted pilot orbits, use their intermediate residuals
+to check whether curvature makes the constant motion fit a poor guide.
+At each pair of ranges, approximate the conditional angular distribution
+by a Gaussian. Compare the log second moments of the importance weights
+for the guided and independent Gaussians, ignoring truncation and the
+mixture for this check only. Average the differences over the pilot,
+integrating out the angular errors. Switch to independent draws if the
+estimated increase exceeds one standard error. Inspect
+`diagnostics(sol).angles` for the proposal used after the pilot.
+
+The range and rate proposal is uniform unless a pilot is requested:
 
 ```julia
 method = StatisticalRanging(; prior, trials = 1024, pilot = 256)

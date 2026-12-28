@@ -178,7 +178,13 @@ end
     """
     problem = ODProblem(newtonian!, NEOs.parse_optical_ades(psv); debias = ZeroDebiasing)
     @test nobs.(problem.tracklets) == [2, 1]
-    grouped = only(reduce_tracklets(NEOs.parse_optical_ades(replace(psv, "|second" => "|first"))))
+    combined = NEOs.parse_optical_ades(replace(psv, "|second" => "|first"))
+    grouped = only(reduce_tracklets(combined))
+    ctx = NEOs.ShortArcContext(ODProblem(newtonian!, combined; debias = ZeroDebiasing), params)
+    guided = StatisticalRanging(; prior = BoundedCartesianPrior(rmin = 0., rmax = 10., vmax = 1.),
+                                 angles = :guided)
+    proposal = NEOs.endpointproposal(ctx, guided)
+    @test isnothing(NEOs.angularguide(ctx, proposal, guided))
     method = ManifoldOfVariations(grid = MOVGrid(size = (6, 6), refine = false))
     sol = shortarcod(problem, method)
     anchor = diagnostics(sol).anchor
@@ -397,6 +403,84 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
         @test x.loglikelihood ≈ l atol = 1e-4
     end
     @test epoch(masked) == (dtutc2jdtdb(date(data[2])) + dtutc2jdtdb(date(data[15]))) / 2
+end
+
+@testset "Guided endpoint errors" begin
+    # The midpoint crosses RA zero and is displaced by (+1, -2) sigma
+    # from the straight line through two equally precise endpoints.
+    psv = """
+    # version=2022
+    trkSub|mode|stn|obsTime|ra|dec|rmsRA|rmsDec|trkID
+    TEST|CCD|F52|2024-01-01T06:00:00Z|359.9990|0.0000|0.36|0.36|first
+    TEST|CCD|F52|2024-01-01T06:10:00Z|0.0001|-0.0002|0.36|0.36|first
+    TEST|CCD|F52|2024-01-01T06:20:00Z|0.0010|0.0000|0.36|0.36|first
+    """
+    data = NEOs.parse_optical_ades(psv)
+    problem = ODProblem(newtonian!, data; weights = SourceWeights, debias = ZeroDebiasing)
+    domain = FlatRangePrior((0.9, 1.1), (-0.01, 0.01))
+    prior = BoundedCartesianPrior(rmin = 0.1, rmax = 10., vmax = 1.)
+    opts = (; domain, prior, trials = 64, maxiter = 15)
+    method = StatisticalRanging(; opts..., angles = :guided)
+    p = Parameters(method; threads = false)
+    ctx = NEOs.ShortArcContext(problem, p)
+    proposal = NEOs.endpointproposal(ctx, method)
+    sol = shortarcod(problem, p, method; rng = Xoshiro(39))
+    @test !isempty(orbits(sol))
+    @test diagnostics(sol).angles == :guided
+    @test diagnostics(sol).accepted + diagnostics(sol).outside == method.trials
+    # The midpoint adds [I/2 I/2] to the whitened design matrix.
+    eye = Matrix{Float64}(I, 2, 2)
+    guided = NEOs.MvNormal([-1, 2, -1, 2] / 3, I - [eye eye; eye eye] / 6)
+    independent = NEOs.MvNormal(zeros(4), Matrix{Float64}(I, 4, 4))
+    logs = Float64[]
+    for (x, o) in zip(orbits(sol), sol.payload.origins)
+        z = NEOs.endpointcoordinates(proposal, o.u)[[1, 2, 4, 5]]
+        @test maximum(abs, z) <= 3
+        l = proposal.logproposal + log(0.9 * exp(NEOs.logpdf(guided, z)) +
+                                       0.1 * exp(NEOs.logpdf(independent, z)))
+        @test o.logproposal ≈ l atol = 1e-7
+        push!(logs, x.loglikelihood - l - o.logjac)
+    end
+    w = exp.(logs .- maximum(logs))
+    @test sampleweights(sol) ≈ w ./ sum(w) rtol = 1e-7
+    tight = StatisticalRanging(; opts..., angles = :guided, nsigma = 1)
+    limited = shortarcod(problem, p, tight; rng = Xoshiro(39))
+    @test 0 < diagnostics(limited).outside < method.trials
+    @test all(o -> maximum(abs, NEOs.endpointcoordinates(proposal, o.u)[[1, 2, 4, 5]]) <= 1,
+              limited.payload.origins)
+
+    # At small ranges diurnal parallax bends the apparent path. Only
+    # the nearby pilot should revert to independent endpoint errors.
+    for (ρ, angles) in ((1., :guided), (0.002, :gaussian))
+        box = FlatRangePrior((0.9ρ, 1.1ρ), (-1e-5, 1e-5))
+        settings = (; opts..., domain = box, pilot = 32)
+        m = StatisticalRanging(; settings..., angles = :guided)
+        result = shortarcod(problem, p, m; rng = Xoshiro(39), nchunks = 3)
+        info = diagnostics(result)
+        @test info.pilot.accepted == m.pilot
+        @test info.angles == angles
+        @test info.accepted > 0
+        direct = shortarcod(problem, p, StatisticalRanging(; settings...); rng = Xoshiro(39))
+        @test info.box == diagnostics(direct).box
+        if angles == :gaussian
+            @test result.payload.origins == direct.payload.origins
+            @test sampleweights(result) == sampleweights(direct)
+        else
+            @test result.payload.origins != direct.payload.origins
+        end
+    end
+
+    # Neither an excluded middle position nor a separate tracklet guides the draws.
+    setoutlier!(problem.weights, 2, true)
+    split = replace(psv, "0.0010|0.0000|0.36|0.36|first" => "0.0010|0.0000|0.36|0.36|second")
+    other = ODProblem(newtonian!, NEOs.parse_optical_ades(split); debias = ZeroDebiasing)
+    for od in (problem, other)
+        direct = shortarcod(od, p, StatisticalRanging(; opts...); rng = Xoshiro(39))
+        fallback = shortarcod(od, p, method; rng = Xoshiro(39))
+        @test diagnostics(fallback).angles == :gaussian
+        @test fallback.payload.origins == direct.payload.origins
+        @test sampleweights(fallback) == sampleweights(direct)
+    end
 end
 
 @testset "Ranging domain extension" begin

@@ -10,8 +10,12 @@ prior, e.g. [`BoundedCartesianPrior`](@ref) or [`AttributablePrior`](@ref).
 Draw the first topocentric range
 [au] and the range difference divided by the receiving time span [au/day]
 uniformly on `domain`, by default `FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))`.
-Draw each whitened angular residual from a standard normal truncated to
-`-nsigma` and `nsigma`, or uniformly within those limits with `angles = :uniform`.
+By default draw the whitened angular residuals independently from a standard
+normal truncated to `-nsigma` and `nsigma`. Use `angles = :uniform` for uniform
+draws, or `angles = :guided` to guide the endpoint errors by constant motion
+through the intermediate observations of a single ground-based tracklet.
+Use the independent Gaussian for other arcs or if the pilot indicates
+that guiding would increase the scatter of the importance weights.
 These limits restrict the sample, not the definition of the prior.
 
 Use the first `pilot` trials to estimate a smaller range and rate box.
@@ -47,7 +51,7 @@ struct StatisticalRanging{P} <: AbstractShortArcMethod
             throw(ArgumentError("Expected a Cartesian prior"))
         trials > 0 && maxiter > 0 && isfinite(nsigma) && nsigma > 0 &&
             isfinite(tol) && tol > 0 || throw(ArgumentError("Invalid sampling or fit limits"))
-        angles in (:uniform, :gaussian) || throw(ArgumentError("Unknown angular proposal"))
+        angles in (:uniform, :gaussian, :guided) || throw(ArgumentError("Unknown angular proposal"))
         0 <= pilot < trials && 0 <= pilot_log_fraction <= 1 && 0 < broad <= 1 ||
             throw(ArgumentError("Invalid pilot count or proposal fraction"))
         new{typeof(prior)}(prior, domain, trials, nsigma, angles, pilot, pilot_log_fraction,
@@ -85,6 +89,61 @@ function endpointproposal(ctx, method)
     return (; idxs, times, span, sites, L, logproposal)
 end
 
+function angularguide(ctx, proposal, method)
+    @unpack od, idxs = ctx
+    method.angles == :guided && length(idxs) > 2 || return nothing
+    ref = od.optical[first(idxs)]
+    istwoliner(observatory(ref)) && return nothing
+    any(t -> issubset(idxs, opticalindices(t)), od.tracklets) || return nothing
+
+    # For whitened endpoint errors z, the intermediate residuals under
+    # constant motion are r + A*z. The endpoints contribute z itself.
+    function offset(i)
+        x = od.optical[i]
+        east = rem2pi(ra(x) - ra(ref), RoundNearest) * cos(dec(ref))
+        return rad2arcsec.(SVector(east, dec(x) - dec(ref))) - SVector(debias(od)[i])
+    end
+    a, b = offset(first(idxs)), offset(last(idxs))
+    T = typeof(ctx.jd)
+    middle = view(idxs, 2:length(idxs)-1)
+    factors = [cholesky(Symmetric(covariances(od.weights, i))).L for i in middle]
+    A = zeros(T, 2 * length(middle), 4)
+    r = zeros(T, size(A, 1))
+    for (j, i) in enumerate(middle)
+        t = (dtutc2et(date(od.optical[i])) / daysec - first(proposal.times)) / proposal.span
+        L = factors[j]
+        rows = 2j-1:2j
+        A[rows, :] = L \ hcat((1-t) * proposal.L[1], t * proposal.L[2])
+        r[rows] = L \ (offset(i) - (1-t)*a - t*b)
+    end
+    H = Symmetric(I + A' * A)
+    F = cholesky(H; check = false)
+    issuccess(F) || return nothing
+    μ = -(F \ (A' * r))
+    Σ = Matrix(inv(F))
+    all(isfinite, μ) && isposdef(Symmetric(Σ)) || return nothing
+    D = cholesky(Symmetric(2I - Σ))
+    return (; A, factors, μ, Σ, H, J = inv(D), c = (logdet(F) - logdet(D))/2)
+end
+
+function angularscore(guide, proposal, u, residuals, w, chi2)
+    @unpack A, factors, μ, Σ, H, J, c = guide
+    # At the sampled ranges, replace the straight-line offsets by those
+    # of the fitted orbit. The conditional angular mean changes to m.
+    z = endpointcoordinates(proposal, u)
+    b = -(A * SVector(z[1], z[2], z[4], z[5]))
+    for (j, L) in enumerate(factors)
+        r = residuals[j+1]
+        b[2j-1:2j] .+= L \ SVector(ra(r), dec(r))
+    end
+    m = -(Σ * (A' * b))
+    # Integrate out the angular errors in the pilot weight. Compare log
+    # second moments for N(m, Σ) sampled from N(μ, Σ) and N(0, I).
+    logmass = w + (chi2 - dot(b, b) + dot(m, H, m))/2
+    δ = m - μ
+    return logmass, dot(δ, H, δ) - c - dot(m, J, m)
+end
+
 function endpointvalues(proposal, z)
     a = proposal.L[1] * SVector(z[1], z[2])
     b = proposal.L[2] * SVector(z[4], z[5])
@@ -96,8 +155,16 @@ function endpointdraw(rng, proposal, method, noise, box, pilotrange)
     domain = isnothing(box) || rand(rng) < broad ? method.domain : box
     ρ = rand(rng, isnothing(pilotrange) ? Uniform(domain.ρ...) : pilotrange)
     v = rand(rng, Uniform(domain.vρ...))
-    z = SVector(ntuple(_ -> rand(rng, noise), 4))
-    logproposal = proposal.logproposal + sum(x -> logpdf(noise, x), z)
+    if noise isa MixtureModel
+        # Count out-of-bounds draws as zero weight. Do not condition the
+        # two components separately or change their mixture probabilities.
+        z = SVector{4}(rand(rng, noise))
+        maximum(abs, z) <= method.nsigma || return nothing
+        logproposal = proposal.logproposal + logpdf(noise, z)
+    else
+        z = SVector(ntuple(_ -> rand(rng, noise), 4))
+        logproposal = proposal.logproposal + sum(x -> logpdf(noise, x), z)
+    end
     if !isnothing(pilotrange)
         logproposal += logpdf(pilotrange, ρ) + log(domain.ρ[2] - domain.ρ[1])
     elseif !isnothing(box)
@@ -217,25 +284,29 @@ function endpointfit!(work, ctx, proposal, u, method, target, offset)
 end
 
 function endpointbatch(rng, proposal, method, ctx, target, offset, trials, noise, box,
-                       nchunks, mapchunks; pilotrange = nothing)
+                       nchunks, mapchunks; pilotrange = nothing, guide = nothing)
     T = typeof(ctx.jd)
     points = [endpointdraw(rng, proposal, method, noise, box, pilotrange) for _ in 1:trials]
     chunks = Iterators.partition(enumerate(points), cld(trials, nchunks))
     results = mapchunks(chunks) do chunk
         work = endpointbuffer(ctx, proposal)
         map(chunk) do (i, point)
+            isnothing(point) && return :outside
             @unpack u, logproposal = point
             fit = endpointfit!(work, ctx, proposal, u, method, target, offset)
             fit isa Symbol && return fit
             w = fit.logdensity - logproposal
             isfinite(w) || return :weight
             orbit = ShortArcOrbit(i, fit.state, fit.chi2, fit.loglikelihood)
-            return (; orbit, w, fit.logjac, fit.iter)
+            score = isnothing(guide) ? nothing :
+                    angularscore(guide, proposal, u, work.residuals, w, fit.chi2)
+            return (; orbit, w, fit.logjac, fit.iter, score)
         end
     end
     samples, logweights = ShortArcOrbit{T}[], T[]
     origins = NamedTuple{(:u, :logproposal, :logjac, :iter), Tuple{SVector{6,T},T,T,Int}}[]
     failures = Dict{Symbol,Int}()
+    scores = isnothing(guide) ? nothing : Tuple{T,T}[]
     for x in Iterators.flatten(results)
         if x isa Symbol
             failures[x] = get(failures, x, 0) + 1
@@ -244,9 +315,10 @@ function endpointbatch(rng, proposal, method, ctx, target, offset, trials, noise
         push!(samples, x.orbit)
         push!(logweights, x.w)
         push!(origins, (; points[x.orbit.id]..., x.logjac, x.iter))
+        isnothing(scores) || push!(scores, x.score)
     end
     outside = pop!(failures, :outside, 0)
-    return (; samples, logweights, origins, failures, outside)
+    return (; samples, logweights, origins, failures, outside, scores)
 end
 
 """
@@ -256,9 +328,10 @@ Start with `method.trials` draws. Use a seeded `rng` for reproducibility. The
 timing uncertainties, nominal selection and batching options are the same
 as for [`SystematicRanging`](@ref). Only [`AttributablePrior`](@ref) needs an anchor.
 Inspect `diagnostics(sol)` for the effective sample size, draws outside the
-prior and numerical failures. `sol.payload.origins` gives the endpoint draws
+prior or angular limits and numerical failures. `sol.payload.origins` gives the endpoint draws
 (east, north, range at each epoch), log proposal densities, log Jacobians and
 iteration counts. Pilot counts are reported separately in `diagnostics(sol).pilot`.
+`diagnostics(sol).angles` reports the angular proposal used after the pilot.
 
 If at least 2% of the probability lies in or above the upper 5% of the pilot
 range interval, extend its upper end by 20% of its width, up to the domain
@@ -292,12 +365,20 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
     ctx = rangingoffset(base, last(method.domain.ρ), target.likelihood, mapchunks)
     proposal = endpointproposal(ctx, method)
     @unpack trials, angles, nsigma = method
-    noise = Uniform(-nsigma, nsigma)
+    guide = angularguide(ctx, proposal, method)
     pilot = box = nothing
     if method.pilot > 0
         initial = endpointbatch(rng, proposal, method, ctx, target, offset, method.pilot,
-                                noise, nothing, nchunks, mapchunks; pilotrange)
+                                Uniform(-nsigma, nsigma), nothing, nchunks, mapchunks; pilotrange, guide)
         pilot = (; accepted = length(initial.samples), initial.outside, initial.failures)
+        if !isnothing(guide) && pilot.accepted >= 4
+            # Fall back only if the estimated increase exceeds one standard error.
+            lw, d = first.(initial.scores), last.(initial.scores)
+            w = exp.(lw .- maximum(lw))
+            w ./= sum(w)
+            score = dot(w, d)
+            score > norm(w .* (d .- score)) && (guide = nothing)
+        end
         if pilot.accepted >= 4 && method.broad < 1
             # Pad the supported draws in the proposal coordinates, not
             # the instantaneous range and rate at the anchor.
@@ -313,8 +394,16 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
             end
         end
     end
-    if angles == :gaussian
+    if angles == :uniform
+        noise = Uniform(-nsigma, nsigma)
+    elseif isnothing(guide)
+        angles = :gaussian
         noise = truncated(Normal(), -nsigma, nsigma)
+    else
+        # Keep support away from the linear fit when the motion is curved.
+        T = typeof(ctx.jd)
+        noise = MixtureModel([MvNormal(guide.μ, guide.Σ), MvNormal(zeros(T, 4), Matrix{T}(I, 4, 4))],
+                             [0.9, 0.1])
     end
     function production(box, box_retry)
         batch = endpointbatch(rng, proposal, method, ctx, target, offset, trials - method.pilot,
@@ -323,7 +412,7 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
         weights = isempty(samples) ? nothing : exp.(logweights .- maximum(logweights))
         effective = isnothing(weights) ? nothing : sum(weights)^2 / sum(abs2, weights)
         status = isempty(samples) ? :no_solution : isempty(failures) ? :success : :partial
-        info = (; status, measure = :cartesian_posterior, method, timing_sigma, mask = ctx.idxs,
+        info = (; status, measure = :cartesian_posterior, method, angles, timing_sigma, mask = ctx.idxs,
                  anchor = ctx.anchor, trials, pilot, box, box_retry, accepted = length(samples),
                  effective, outside, failures, bwdoffset = ctx.params.bwdoffset)
         # Preserve the common density for uniform proposals.
