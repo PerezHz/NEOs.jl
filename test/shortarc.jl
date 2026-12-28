@@ -213,6 +213,7 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     @test_throws ArgumentError StatisticalRanging(; prior, pilot_log_fraction = 1.1)
     @test_throws ArgumentError StatisticalRanging(; prior, broad = 0)
     m = StatisticalRanging(; domain, prior, trials = 8, angles = :uniform)
+    @test m.nsigma == 5
     p = Parameters(m; threads = false)
     sol = shortarcod(od, p, m; rng = Xoshiro(32))
     info = diagnostics(sol)
@@ -271,17 +272,18 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     @test isnothing(NEOs.pilotdistribution(StatisticalRanging(; prior, domain = zero, pilot = 4)))
     @test isnothing(NEOs.pilotdistribution(StatisticalRanging(; prior, pilot = 4, broad = 1)))
 
-    # A uniform pilot reproduces the first draws of the original sample.
+    # A uniform pilot uses the same ranges as the first draws of the original sample.
     uniform = StatisticalRanging(; domain, prior, trials = 8, pilot = 4, pilot_log_fraction = 0)
     box = diagnostics(shortarcod(od, p, uniform; rng = Xoshiro(32))).box
     @test all(sol.payload.origins[1:uniform.pilot]) do o
         NEOs.insupport(box, (o.u[3], (o.u[6] - o.u[3])/span), ctx)
     end
 
-    # Recover the unchanged production density from the physical endpoint draws.
+    # Recover the production density from the physical endpoint draws.
     @test mixed.angles == :gaussian
     adaptive = shortarcod(od, p, mixed; rng = Xoshiro(32), nchunks = 3)
     d = diagnostics(adaptive)
+    @test d.pilot.nsigma == 3
     @test d.pilot.accepted == mixed.pilot
     @test d.accepted == mixed.trials - mixed.pilot
     @test !isnothing(d.box)
@@ -435,7 +437,7 @@ end
     logs = Float64[]
     for (x, o) in zip(orbits(sol), sol.payload.origins)
         z = NEOs.endpointcoordinates(proposal, o.u)[[1, 2, 4, 5]]
-        @test maximum(abs, z) <= 3
+        @test maximum(abs, z) <= 5
         l = proposal.logproposal + log(0.9 * exp(NEOs.logpdf(guided, z)) +
                                        0.1 * exp(NEOs.logpdf(independent, z)))
         @test o.logproposal ≈ l atol = 1e-7
@@ -448,6 +450,21 @@ end
     @test 0 < diagnostics(limited).outside < method.trials
     @test all(o -> maximum(abs, NEOs.endpointcoordinates(proposal, o.u)[[1, 2, 4, 5]]) <= 1,
               limited.payload.origins)
+
+    # A midpoint displaced by -12 sigma guides both endpoint errors to
+    # +4 sigma in declination. These draws contribute to the final sample.
+    shifted = NEOs.parse_optical_ades(replace(psv, "-0.0002" => "-0.0012"))
+    offset = ODProblem(newtonian!, shifted; weights = SourceWeights, debias = ZeroDebiasing)
+    wide = StatisticalRanging(; opts..., angles = :guided, pilot = 16)
+    tail = shortarcod(offset, p, wide; rng = Xoshiro(39))
+    @test diagnostics(tail).pilot.nsigma == 3
+    @test diagnostics(tail).angles == :guided
+    @test any(zip(tail.payload.origins, sampleweights(tail))) do (o, w)
+        z = NEOs.endpointcoordinates(proposal, o.u)
+        w > 0 && 3 < z[2] <= 5 && 3 < z[5] <= 5
+    end
+    narrow = StatisticalRanging(; opts..., angles = :guided, pilot = 16, nsigma = 2)
+    @test diagnostics(shortarcod(offset, p, narrow; rng = Xoshiro(39))).pilot.nsigma == 2
 
     # At small ranges diurnal parallax bends the apparent path. Only
     # the nearby pilot should revert to independent endpoint errors.
@@ -554,6 +571,7 @@ end
 
     # Six points cannot span the six-dimensional proposal.
     sparse = MCMCRanging(; prior, domain, trials = 6, pilot = 0)
+    @test sparse.initial.nsigma == 3
     p = Parameters(sparse; threads = false)
     failed = shortarcod(od, p, sparse; rng = Xoshiro(32))
     @test diagnostics(failed).status == :initialization_failed

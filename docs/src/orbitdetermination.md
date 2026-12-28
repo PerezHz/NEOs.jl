@@ -365,17 +365,17 @@ measurement covariance. The full likelihood includes all accepted positions,
 including both endpoints, and any observer position uncertainty.
 
 By default, draw the angular deviates independently from a standard normal
-truncated to these limits. Use `angles = :uniform` for uniform draws instead.
+truncated at five standard deviations per coordinate (`nsigma = 5`).
+Use `angles = :uniform` for uniform draws instead.
 
 For a single ground-based tracklet with at least three accepted positions,
 use `angles = :guided` to draw the four endpoint errors together. Fit constant
 angular motion to the accepted positions using their measurement covariances.
 Draw from the resulting Gaussian with probability 0.9 and from independent
 standard normals otherwise. Discard draws outside the same angular limits
-(by default, three standard deviations per coordinate). Use the full mixture
-density for the importance weights. The constant motion guides the draws
-only, not the orbit propagation or the likelihood. For other arcs use the
-independent Gaussian proposal.
+and use the full mixture density for the importance weights. The constant
+motion guides the draws only, not the orbit propagation or the likelihood.
+For other arcs use the independent Gaussian proposal.
 
 With at least four accepted pilot orbits, use their intermediate residuals
 to check whether curvature makes the constant motion fit a poor guide.
@@ -393,9 +393,12 @@ The range and rate proposal is uniform unless a pilot is requested:
 method = StatisticalRanging(; prior, trials = 1024, pilot = 256)
 ```
 
-Here the first 256 trials do not enter the posterior. Draw each pilot
-range uniformly in log range with probability `pilot_log_fraction` (default
-0.2) and uniformly in range otherwise. This gives nearby solutions more
+Here the first 256 trials do not enter the posterior. Draw their angular
+deviates uniformly within ±`min(3, nsigma)`. Set `nsigma = 3` to use the
+previous three-sigma limits for both the pilot and the final sample.
+Draw each pilot range uniformly in log range with probability
+`pilot_log_fraction` (default 0.2) and uniformly in range otherwise.
+This gives nearby solutions more
 chances to enter the box. The rates remain uniform. Set `pilot_log_fraction = 0`
 to use only uniform ranges. A zero lower range limit, fewer than four
 pilot trials or `broad = 1` also gives a uniform pilot.

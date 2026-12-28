@@ -1,7 +1,7 @@
 const DEFAULT_RANGING_DOMAIN = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
 
 """
-    StatisticalRanging(; prior, domain, trials = 1000, nsigma = 3, angles = :gaussian,
+    StatisticalRanging(; prior, domain, trials = 1000, nsigma = 5, angles = :gaussian,
                        pilot = 0, pilot_log_fraction = 0.2, broad = 0.1, tol = 1e-5,
                        maxiter = 8)
 
@@ -19,6 +19,7 @@ that guiding would increase the scatter of the importance weights.
 These limits restrict the sample, not the definition of the prior.
 
 Use the first `pilot` trials to estimate a smaller range and rate box.
+Draw the pilot angular residuals uniformly within ±`min(3, nsigma)`.
 When the pilot can narrow the proposal and the lower range limit is positive,
 draw a fraction `pilot_log_fraction` of the pilot ranges uniformly in log range.
 Draw the other ranges and all rates uniformly. Discard the pilot and sample
@@ -44,7 +45,7 @@ struct StatisticalRanging{P} <: AbstractShortArcMethod
     tol::Float64
     maxiter::Int
     function StatisticalRanging(; prior, domain = DEFAULT_RANGING_DOMAIN,
-                                trials::Int = 1000, nsigma = 3, angles = :gaussian,
+                                trials::Int = 1000, nsigma = 5, angles = :gaussian,
                                 pilot::Int = 0, pilot_log_fraction = 0.2, broad = 0.1,
                                 tol = 1e-5, maxiter::Int = 8)
         priorcoordinates(prior) isa CartesianCoordinates ||
@@ -368,9 +369,12 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
     guide = angularguide(ctx, proposal, method)
     pilot = box = nothing
     if method.pilot > 0
+        pilot_nsigma = min(3, nsigma)
         initial = endpointbatch(rng, proposal, method, ctx, target, offset, method.pilot,
-                                Uniform(-nsigma, nsigma), nothing, nchunks, mapchunks; pilotrange, guide)
-        pilot = (; accepted = length(initial.samples), initial.outside, initial.failures)
+                                Uniform(-pilot_nsigma, pilot_nsigma), nothing, nchunks, mapchunks;
+                                pilotrange, guide)
+        pilot = (; nsigma = pilot_nsigma, accepted = length(initial.samples),
+                 initial.outside, initial.failures)
         if !isnothing(guide) && pilot.accepted >= 4
             # Fall back only if the estimated increase exceeds one standard error.
             lw, d = first.(initial.scores), last.(initial.scores)

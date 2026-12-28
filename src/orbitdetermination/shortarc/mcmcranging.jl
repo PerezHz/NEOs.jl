@@ -1,12 +1,12 @@
 """
     MCMCRanging(; prior, chains = 4, draws = 10000, warmup = 1500,
                 maxfailures = 100, trials = 4096, pilot = trials ÷ 2,
-                pilot_log_fraction = 0.0, maxiter = 15, kwargs...)
+                pilot_log_fraction = 0.0, nsigma = 3, maxiter = 15, kwargs...)
 
 Sample the first and last accepted observations jointly by Markov chain
 Monte Carlo. Use [`StatisticalRanging`](@ref) with the given `prior`, `trials`,
-`pilot`, `maxiter` and remaining keywords to initialize the chains. Its range
-and angular limits apply throughout sampling.
+`pilot`, `nsigma`, `maxiter` and remaining keywords to initialize the chains.
+Keep the endpoint errors within ±`nsigma` throughout sampling.
 
 By default the first pilot is uniform in range. If initialization fails,
 retry once with a pilot uniform in log range, provided the first pilot
@@ -25,9 +25,10 @@ struct MCMCRanging{S <: StatisticalRanging} <: AbstractShortArcMethod
     maxfailures::Int
     function MCMCRanging(; prior, chains::Int = 4, draws::Int = 10000, warmup::Int = 1500,
                          maxfailures::Int = 100, trials::Int = 4096, pilot::Int = trials ÷ 2,
-                         pilot_log_fraction = 0.0, maxiter::Int = 15, kwargs...)
+                         pilot_log_fraction = 0.0, nsigma = 3, maxiter::Int = 15, kwargs...)
         checkchains(chains, draws, warmup, maxfailures)
-        initial = StatisticalRanging(; prior, trials, pilot, pilot_log_fraction, maxiter, kwargs...)
+        initial = StatisticalRanging(; prior, trials, pilot, pilot_log_fraction, nsigma,
+                                      maxiter, kwargs...)
         return new{typeof(initial)}(initial, chains, draws, warmup, maxfailures)
     end
 end
