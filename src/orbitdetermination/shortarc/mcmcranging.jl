@@ -1,16 +1,17 @@
 """
     MCMCRanging(; prior, chains = 4, draws = 10000, warmup = 1500,
                 maxfailures = 100, trials = 4096, pilot = trials ÷ 2,
-                maxiter = 15, kwargs...)
+                pilot_log_fraction = 0.0, maxiter = 15, kwargs...)
 
 Sample the first and last accepted observations jointly by Markov chain
 Monte Carlo. Use [`StatisticalRanging`](@ref) with the given `prior`, `trials`,
 `pilot`, `maxiter` and remaining keywords to initialize the chains. Its range
 and angular limits apply throughout sampling.
 
-If initialization fails, retry once with a pilot uniform in log range,
-provided the lower range limit is positive and the pilot can narrow the
-proposal. Both pilots are discarded.
+By default the first pilot is uniform in range. If initialization fails,
+retry once with a pilot uniform in log range, provided the first pilot
+was not already uniform in log range, the lower range limit is positive
+and the pilot can narrow the proposal. Both pilots are discarded.
 
 Retain `draws` transitions per chain after `warmup`, including repeated
 states. Allow at most `maxfailures` numerical failures per chain, including
@@ -24,9 +25,9 @@ struct MCMCRanging{S <: StatisticalRanging} <: AbstractShortArcMethod
     maxfailures::Int
     function MCMCRanging(; prior, chains::Int = 4, draws::Int = 10000, warmup::Int = 1500,
                          maxfailures::Int = 100, trials::Int = 4096, pilot::Int = trials ÷ 2,
-                         maxiter::Int = 15, kwargs...)
+                         pilot_log_fraction = 0.0, maxiter::Int = 15, kwargs...)
         checkchains(chains, draws, warmup, maxfailures)
-        initial = StatisticalRanging(; prior, trials, pilot, maxiter, kwargs...)
+        initial = StatisticalRanging(; prior, trials, pilot, pilot_log_fraction, maxiter, kwargs...)
         return new{typeof(initial)}(initial, chains, draws, warmup, maxfailures)
     end
 end
@@ -105,10 +106,11 @@ function rangingtrial(od, params, method::MCMCRanging, anchor, timing_sigma, rng
     setup = chainproposal(initial, proposal, method.chains)
     first_attempt = nothing
     m = method.initial
-    if isnothing(setup) && m.pilot >= 4 && m.trials - m.pilot >= max(7, method.chains) &&
-       m.broad < 1 && first(m.domain.ρ) > 0
+    retry = isnothing(setup) && m.pilot_log_fraction < 1 &&
+            m.trials - m.pilot >= max(7, method.chains)
+    pilotrange = retry ? pilotdistribution(m, 1.0) : nothing
+    if !isnothing(pilotrange)
         first_attempt = diagnostics(initial)
-        pilotrange = LogUniform(m.domain.ρ...)
         initial, ctx, target, proposal = statisticalranging(od, params, m, anchor, timing_sigma,
                                                            rng, nchunks, mapchunks; pilotrange)
         setup = chainproposal(initial, proposal, method.chains)

@@ -23,7 +23,8 @@ using AstroMOID: wisric_moid
 using DataFrames: AsTable, DataFrame, nrow, groupby, combine
 using Dates: epochms2datetime
 using DelimitedFiles: readdlm
-using Distributions: Chisq, LogUniform, MvNormal, Normal, Uniform, cdf, logpdf, quantile, truncated
+using Distributions: Chisq, LogUniform, MixtureModel, MvNormal, Normal, Uniform, cdf, logpdf,
+                     quantile, truncated
 using Healpix: Resolution, ang2pixRing
 using HORIZONS: smb_spk
 using LinearAlgebra: inv!

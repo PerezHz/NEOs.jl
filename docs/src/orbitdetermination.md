@@ -372,7 +372,13 @@ and rate proposal is uniform unless a pilot is requested:
 method = StatisticalRanging(; prior, trials = 1024, pilot = 256)
 ```
 
-Here the first 256 trials are uniform and do not enter the posterior.
+Here the first 256 trials do not enter the posterior. Draw each pilot
+range uniformly in log range with probability `pilot_log_fraction` (default
+0.2) and uniformly in range otherwise. This gives nearby solutions more
+chances to enter the box. The rates remain uniform. Set `pilot_log_fraction = 0`
+to use only uniform ranges. A zero lower range limit, fewer than four
+pilot trials or `broad = 1` also gives a uniform pilot.
+
 Enclose the accepted pilot draws in a box, extend each side by 10% of
 the sampled span and clip to the original domain. Of the remaining 768
 trials, draw a fraction `broad` (default 0.1) from the full domain and
@@ -381,6 +387,14 @@ pilot draws survive or the box has zero area. Inspect `diagnostics(sol).pilot`
 for the pilot counts and `diagnostics(sol).box` for the smaller domain.
 The weights use the full mixture density, including both contributions
 inside the box. Neither option changes the prior.
+
+If at least 2% of the posterior mass falls in or above the upper 5% of
+the box's range interval, increase the upper range by 20% of the interval
+width, without exceeding the domain. If the box grows, discard the 768
+draws and draw 768 replacements once, using the new mixture density.
+`diagnostics(sol).box_retry` gives the original box, edge mass and counts
+when this happens. This does not change the range rate limits or the prior,
+and is independent of the global domain extension controlled by `max_range`.
 
 Let `F` map a Cartesian state to the two sets of east and north residuals and
 geometric ranges. Divide the posterior by the density of the draw and by
@@ -430,13 +444,15 @@ sol = shortarcod(od, method; rng = Xoshiro(42))
 diagnostics(sol).status, diagnostics(sol).stats
 ```
 
+By default the initial pilot for `MCMCRanging` is uniform in range.
 Use the weighted statistical ranging sample to start the chains at
 different range quantiles and estimate a common covariance. Keep the
 proposals fixed during warm-up and sampling. Even when many pilot orbits
 survive, concentrated weights can give two chains the same starting orbit.
 If initialization fails, retry once with a pilot uniform in log range,
-provided the lower range limit is positive and the pilot can narrow the
-proposal. Only the discarded pilot changes distribution.
+provided the lower range limit is positive, the pilot can narrow the
+proposal and `pilot_log_fraction < 1`. Only the discarded pilot changes
+distribution.
 Inspect `diagnostics(sol).first_attempt` for the original counts on retry.
 
 Choose a Gaussian random walk or an independent Gaussian draw at each

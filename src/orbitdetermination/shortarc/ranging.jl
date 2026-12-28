@@ -5,9 +5,9 @@ ranginglimits(m::MCMCRanging) = ranginglimits(m.initial)
 ranginglimits(m::AttributableMCMC) = (m.initial.domain, m.initial.prior === m.initial.domain)
 
 function endpointoptions(m, domain)
-    @unpack trials, nsigma, angles, pilot, broad, tol, maxiter = m
+    @unpack trials, nsigma, angles, pilot, pilot_log_fraction, broad, tol, maxiter = m
     prior = AttributablePrior(domain; bound = m.prior.bound)
-    return (; prior, domain, trials, nsigma, angles, pilot, broad, tol, maxiter)
+    return (; prior, domain, trials, nsigma, angles, pilot, pilot_log_fraction, broad, tol, maxiter)
 end
 
 withdomain(m::StatisticalRanging, domain) = StatisticalRanging(; endpointoptions(m, domain)...)

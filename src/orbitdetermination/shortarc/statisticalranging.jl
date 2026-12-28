@@ -2,7 +2,8 @@ const DEFAULT_RANGING_DOMAIN = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
 
 """
     StatisticalRanging(; prior, domain, trials = 1000, nsigma = 3, angles = :gaussian,
-                       pilot = 0, broad = 0.1, tol = 1e-5, maxiter = 8)
+                       pilot = 0, pilot_log_fraction = 0.2, broad = 0.1, tol = 1e-5,
+                       maxiter = 8)
 
 Sample orbits from the first and last accepted observations. Specify a Cartesian
 prior, e.g. [`BoundedCartesianPrior`](@ref) or [`AttributablePrior`](@ref).
@@ -13,10 +14,13 @@ Draw each whitened angular residual from a standard normal truncated to
 `-nsigma` and `nsigma`, or uniformly within those limits with `angles = :uniform`.
 These limits restrict the sample, not the definition of the prior.
 
-Use the first `pilot` trials as uniform draws to estimate a smaller range
-and rate box. Discard those draws and sample the remaining trials inside
-that box, retaining a fraction `broad` over the full domain. Use the full
-domain alone if fewer than four pilot orbits survive or the box has zero area.
+Use the first `pilot` trials to estimate a smaller range and rate box.
+When the pilot can narrow the proposal and the lower range limit is positive,
+draw a fraction `pilot_log_fraction` of the pilot ranges uniformly in log range.
+Draw the other ranges and all rates uniformly. Discard the pilot and sample
+the remaining trials inside that box, retaining a fraction `broad` over the
+full domain. Use the full domain alone if fewer than four pilot orbits
+survive or the box has zero area.
 
 Solve for the six state components using the optical model at both epochs.
 The tolerance [arcsec] applies to the norm of the two angular errors and the
@@ -31,26 +35,37 @@ struct StatisticalRanging{P} <: AbstractShortArcMethod
     nsigma::Float64
     angles::Symbol
     pilot::Int
+    pilot_log_fraction::Float64
     broad::Float64
     tol::Float64
     maxiter::Int
     function StatisticalRanging(; prior, domain = DEFAULT_RANGING_DOMAIN,
                                 trials::Int = 1000, nsigma = 3, angles = :gaussian,
-                                pilot::Int = 0, broad = 0.1, tol = 1e-5, maxiter::Int = 8)
+                                pilot::Int = 0, pilot_log_fraction = 0.2, broad = 0.1,
+                                tol = 1e-5, maxiter::Int = 8)
         priorcoordinates(prior) isa CartesianCoordinates ||
             throw(ArgumentError("Expected a Cartesian prior"))
         trials > 0 && maxiter > 0 && isfinite(nsigma) && nsigma > 0 &&
             isfinite(tol) && tol > 0 || throw(ArgumentError("Invalid sampling or fit limits"))
         angles in (:uniform, :gaussian) || throw(ArgumentError("Unknown angular proposal"))
-        0 <= pilot < trials && 0 < broad <= 1 ||
-            throw(ArgumentError("Invalid pilot count or uniform fraction"))
-        new{typeof(prior)}(prior, domain, trials, nsigma, angles, pilot, broad, tol, maxiter)
+        0 <= pilot < trials && 0 <= pilot_log_fraction <= 1 && 0 < broad <= 1 ||
+            throw(ArgumentError("Invalid pilot count or proposal fraction"))
+        new{typeof(prior)}(prior, domain, trials, nsigma, angles, pilot, pilot_log_fraction,
+                           broad, tol, maxiter)
     end
 end
 
 Parameters(::StatisticalRanging; kwargs...) = Parameters(ManifoldOfVariations(); kwargs...)
 
 rangearea(box::FlatRangePrior) = (box.ρ[2] - box.ρ[1]) * (box.vρ[2] - box.vρ[1])
+
+# A log-range pilot needs a positive lower limit and a proposal it can narrow.
+function pilotdistribution(m::StatisticalRanging, fraction = m.pilot_log_fraction)
+    ρ = m.domain.ρ
+    m.pilot >= 4 && m.broad < 1 && first(ρ) > 0 && fraction > 0 || return nothing
+    fraction == 1 && return LogUniform(ρ...)
+    return MixtureModel([Uniform(ρ...), LogUniform(ρ...)], [1 - fraction, fraction])
+end
 
 # The proposal uses the fixed measurement covariances. The likelihood also
 # includes the range-dependent contribution from the observer's position.
@@ -237,7 +252,7 @@ end
 """
     shortarcod(od, [params,] method::StatisticalRanging; max_range, kwargs...)
 
-Attempt `method.trials` draws. Use a seeded `rng` for reproducibility. The
+Start with `method.trials` draws. Use a seeded `rng` for reproducibility. The
 timing uncertainties, nominal selection and batching options are the same
 as for [`SystematicRanging`](@ref). Only [`AttributablePrior`](@ref) needs an anchor.
 Inspect `diagnostics(sol)` for the effective sample size, draws outside the
@@ -245,11 +260,16 @@ prior and numerical failures. `sol.payload.origins` gives the endpoint draws
 (east, north, range at each epoch), log proposal densities, log Jacobians and
 iteration counts. Pilot counts are reported separately in `diagnostics(sol).pilot`.
 
+If at least 2% of the probability lies in or above the upper 5% of the pilot
+range interval, extend its upper end by 20% of its width, up to the domain
+limit. If the box grows, discard and redraw the non-pilot trials once.
+`diagnostics(sol).box_retry` records the discarded batch or `nothing`.
+
 With the default domain and a matching flat `AttributablePrior`, double the
 upper range limit up to `max_range` (default 40 au) if at least 1% of the
 probability lies at or above 90% of the limit. Repeat the entire fit with
 the wider domain and prior. Keep only the last fit, including on failure.
-Set `max_range` to the initial upper limit to disable retries. Other domains
+Set `max_range` to the initial upper limit to disable domain extensions. Other domains
 are fixed unless a larger limit is requested with a matching flat prior.
 Inspect `diagnostics(sol)` for the final `domain`, `retries` and `edge_mass`.
 """
@@ -257,12 +277,13 @@ shortarcod(od::OpticalODProblem, method::StatisticalRanging; kwargs...) =
     shortarcod(od, Parameters(method), method; kwargs...)
 
 function rangingtrial(od, params, method::StatisticalRanging, anchor, timing_sigma, rng, nchunks, mapchunks)
-    sol, ctx, _, _ = statisticalranging(od, params, method, anchor, timing_sigma, rng, nchunks, mapchunks)
+    sol, ctx, _, _ = statisticalranging(od, params, method, anchor, timing_sigma, rng,
+                                        nchunks, mapchunks; expand_box = true)
     return sol, ctx
 end
 
 function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchunks, mapchunks;
-                            pilotrange = nothing)
+                            pilotrange = pilotdistribution(method), expand_box = false)
     base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
     method.prior isa AttributablePrior && isnothing(base.anchor) &&
         throw(ArgumentError("AttributablePrior requires a ranging anchor"))
@@ -295,19 +316,34 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
     if angles == :gaussian
         noise = truncated(Normal(), -nsigma, nsigma)
     end
-    batch = endpointbatch(rng, proposal, method, ctx, target, offset, trials - method.pilot,
-                          noise, box, nchunks, mapchunks)
-    @unpack samples, logweights, origins, failures, outside = batch
-    weights = isempty(samples) ? nothing : exp.(logweights .- maximum(logweights))
-    effective = isnothing(weights) ? nothing : sum(weights)^2 / sum(abs2, weights)
-    status = isempty(samples) ? :no_solution : isempty(failures) ? :success : :partial
-    info = (; status, measure = :cartesian_posterior, method, timing_sigma, mask = ctx.idxs,
-             anchor = ctx.anchor, trials, pilot, box, accepted = length(samples), effective,
-             outside, failures, bwdoffset = ctx.params.bwdoffset)
-    # Preserve the common density for uniform proposals.
-    logproposal = angles == :uniform && isnothing(box) ?
-                  proposal.logproposal - 4log(2nsigma) : nothing
-    payload = (; origins, logproposal)
-    sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload)
+    function production(box, box_retry)
+        batch = endpointbatch(rng, proposal, method, ctx, target, offset, trials - method.pilot,
+                              noise, box, nchunks, mapchunks)
+        @unpack samples, logweights, origins, failures, outside = batch
+        weights = isempty(samples) ? nothing : exp.(logweights .- maximum(logweights))
+        effective = isnothing(weights) ? nothing : sum(weights)^2 / sum(abs2, weights)
+        status = isempty(samples) ? :no_solution : isempty(failures) ? :success : :partial
+        info = (; status, measure = :cartesian_posterior, method, timing_sigma, mask = ctx.idxs,
+                 anchor = ctx.anchor, trials, pilot, box, box_retry, accepted = length(samples),
+                 effective, outside, failures, bwdoffset = ctx.params.bwdoffset)
+        # Preserve the common density for uniform proposals.
+        logproposal = angles == :uniform && isnothing(box) ?
+                      proposal.logproposal - 4log(2nsigma) : nothing
+        payload = (; origins, logproposal)
+        return ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload)
+    end
+    sol = production(box, nothing)
+    if expand_box && !isnothing(box) && !isnothing(sampleweights(sol))
+        lo, hi = box.ρ
+        upper = min(hi + 0.2 * (hi - lo), last(method.domain.ρ))
+        if upper > hi
+            mass = edgemass(method, sol, hi - 0.05 * (hi - lo))
+            if mass >= 0.02
+                d = diagnostics(sol)
+                retry = (; box, edge_mass = mass, d.accepted, d.outside, d.failures)
+                sol = production(FlatRangePrior((lo, upper), box.vρ), retry)
+            end
+        end
+    end
     return sol, ctx, target, proposal
 end

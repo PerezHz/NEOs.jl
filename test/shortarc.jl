@@ -203,6 +203,8 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     @test_throws ArgumentError StatisticalRanging(; prior, tol = Inf)
     @test_throws ArgumentError StatisticalRanging(; prior, angles = :other)
     @test_throws ArgumentError StatisticalRanging(; prior, trials = 4, pilot = 4)
+    @test_throws ArgumentError StatisticalRanging(; prior, pilot_log_fraction = -0.1)
+    @test_throws ArgumentError StatisticalRanging(; prior, pilot_log_fraction = 1.1)
     @test_throws ArgumentError StatisticalRanging(; prior, broad = 0)
     m = StatisticalRanging(; domain, prior, trials = 8, angles = :uniform)
     p = Parameters(m; threads = false)
@@ -252,9 +254,25 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     w = exp.(logs .- maximum(logs))
     @test sampleweights(sol) ≈ w ./ sum(w) rtol = 1e-4
 
-    # Recover the total proposal density from the physical endpoint draws.
-    # The pilot uses the same uniform draws as the start of the first run.
+    # Only the discarded pilot gives extra weight to nearby ranges.
     mixed = StatisticalRanging(; domain, prior, trials = 36, pilot = 4, broad = 0.5)
+    pilot = NEOs.pilotdistribution(mixed)
+    lo, hi = domain.ρ
+    for ρ in (lo, sqrt(lo*hi), hi)
+        @test NEOs.pdf(pilot, ρ) ≈ 0.8/(hi-lo) + 0.2/(ρ*log(hi/lo))
+    end
+    zero = FlatRangePrior((0.0, hi), domain.vρ)
+    @test isnothing(NEOs.pilotdistribution(StatisticalRanging(; prior, domain = zero, pilot = 4)))
+    @test isnothing(NEOs.pilotdistribution(StatisticalRanging(; prior, pilot = 4, broad = 1)))
+
+    # A uniform pilot reproduces the first draws of the original sample.
+    uniform = StatisticalRanging(; domain, prior, trials = 8, pilot = 4, pilot_log_fraction = 0)
+    box = diagnostics(shortarcod(od, p, uniform; rng = Xoshiro(32))).box
+    @test all(sol.payload.origins[1:uniform.pilot]) do o
+        NEOs.insupport(box, (o.u[3], (o.u[6] - o.u[3])/span), ctx)
+    end
+
+    # Recover the unchanged production density from the physical endpoint draws.
     @test mixed.angles == :gaussian
     adaptive = shortarcod(od, p, mixed; rng = Xoshiro(32), nchunks = 3)
     d = diagnostics(adaptive)
@@ -262,9 +280,6 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     @test d.accepted == mixed.trials - mixed.pilot
     @test !isnothing(d.box)
     @test isnothing(adaptive.payload.logproposal)
-    @test all(sol.payload.origins[1:mixed.pilot]) do o
-        NEOs.insupport(d.box, (o.u[3], (o.u[6] - o.u[3])/span), ctx)
-    end
     L = [cholesky(Symmetric(NEOs.covariances(od.weights, i))).L for i in idxs]
     norm1 = sqrt(2π) * NEOs.erf(mixed.nsigma/sqrt(2))
     area = (d.box.ρ[2] - d.box.ρ[1]) * (d.box.vρ[2] - d.box.vρ[1])
@@ -287,10 +302,43 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     @test serial.payload.origins == adaptive.payload.origins
     @test sampleweights(serial) == sampleweights(adaptive)
 
+    # A crowded upper edge changes only the proposal, even with a fixed
+    # domain. Reproduce the replacement batch from the same random stream.
+    for seed in (1, 4, 5)
+        rng = Xoshiro(seed)
+        initial, context, target, proposal =
+            NEOs.statisticalranging(od, p, mixed, nothing, nothing, rng, 1, map)
+        box = diagnostics(initial).box
+        lo, hi = box.ρ
+        mass = sum(w for (w, o) in zip(sampleweights(initial), initial.payload.origins)
+                   if o.u[3] >= hi - 0.05 * (hi - lo); init = 0.0)
+        result = shortarcod(od, p, mixed; rng = Xoshiro(seed), max_range = last(domain.ρ))
+        info = diagnostics(result)
+        @test info.retries == 0
+        @test info.domain == domain
+        if hi == last(domain.ρ) || mass < 0.02
+            @test isnothing(info.box_retry)
+            @test orbits(result) == orbits(initial)
+            @test sampleweights(result) == sampleweights(initial)
+            continue
+        end
+        @test info.box_retry.edge_mass ≈ mass
+        @test info.box_retry.box == box
+        @test info.box.ρ == (lo, min(hi + 0.2 * (hi - lo), last(domain.ρ)))
+        @test info.box.vρ == box.vρ
+        noise = NEOs.truncated(NEOs.Normal(), -mixed.nsigma, mixed.nsigma)
+        batch = NEOs.endpointbatch(rng, proposal, mixed, context, target, p.bwdoffset,
+                                   mixed.trials - mixed.pilot, noise, info.box, 1, map)
+        @test batch.origins == result.payload.origins
+        w = exp.(batch.logweights .- maximum(batch.logweights))
+        @test sampleweights(result) ≈ w ./ sum(w)
+    end
+
     # A sparse pilot is discarded even when it cannot narrow the domain.
     sparse = StatisticalRanging(; domain, prior, trials = m.trials, pilot = 2, angles = :uniform)
     fallback = shortarcod(od, p, sparse; rng = Xoshiro(32))
     @test isnothing(diagnostics(fallback).box)
+    @test isnothing(diagnostics(fallback).box_retry)
     @test fallback.payload.origins == sol.payload.origins[3:end]
 
     # Changing only the prior changes the weights, not the draws or the fits.
@@ -399,6 +447,10 @@ end
     opts = (; chains = 2, draws = 20, warmup = 3, maxfailures = 2, nsigma = 2.5)
     init = (; trials = 64, pilot = 8, broad = 0.3, angles = :uniform, maxiter = 10, tol = 1e-6)
     mc = MCMCRanging(; prior, opts..., init...)
+    @test mc.initial.pilot_log_fraction == 0
+    sr = StatisticalRanging(; prior, init..., pilot_log_fraction = 0.5)
+    @test NEOs.withdomain(sr, wider) ==
+          StatisticalRanging(; domain = wider, prior = direct.prior, init..., pilot_log_fraction = 0.5)
     @test NEOs.withdomain(mc, wider) ==
           MCMCRanging(; domain = wider, prior = direct.prior, opts..., init...)
     grid = MOVGrid(size = (8, 8), refine = false)
@@ -484,6 +536,13 @@ end
     full = shortarcod(od, p, MCMCRanging(; opts..., broad = 1.0); rng = Xoshiro(32))
     @test diagnostics(full).status == :initialization_failed
     @test isnothing(diagnostics(full).first_attempt)
+
+    # Do not repeat an already log-uniform pilot.
+    logpilot = MCMCRanging(; opts..., pilot_log_fraction = 1)
+    @test NEOs.pilotdistribution(logpilot.initial) == NEOs.LogUniform(domain.ρ...)
+    failed = shortarcod(od, p, logpilot; rng = Xoshiro(32))
+    @test diagnostics(failed).status == :initialization_failed
+    @test isnothing(diagnostics(failed).first_attempt)
 end
 
 @testset "Attributable MCMC" begin
