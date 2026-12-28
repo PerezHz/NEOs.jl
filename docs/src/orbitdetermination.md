@@ -432,10 +432,11 @@ diagnostics(sol).status, diagnostics(sol).stats
 
 Use the weighted statistical ranging sample to start the chains at
 different range quantiles and estimate a common covariance. Keep the
-proposals fixed during warm-up and sampling. If initialization fails and
-fewer than four pilot orbits survived, retry once with a pilot uniform
-in log range, provided the lower range limit is positive and the pilot
-can narrow the proposal. Only the discarded pilot changes distribution.
+proposals fixed during warm-up and sampling. Even when many pilot orbits
+survive, concentrated weights can give two chains the same starting orbit.
+If initialization fails, retry once with a pilot uniform in log range,
+provided the lower range limit is positive and the pilot can narrow the
+proposal. Only the discarded pilot changes distribution.
 Inspect `diagnostics(sol).first_attempt` for the original counts on retry.
 
 Choose a Gaussian random walk or an independent Gaussian draw at each

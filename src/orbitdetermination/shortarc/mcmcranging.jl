@@ -8,9 +8,9 @@ Monte Carlo. Use [`StatisticalRanging`](@ref) with the given `prior`, `trials`,
 `pilot`, `maxiter` and remaining keywords to initialize the chains. Its range
 and angular limits apply throughout sampling.
 
-If too few pilot orbits survive to narrow the search and initialization
-fails, retry once with a pilot uniform in log range. This requires a
-positive lower range limit. Both pilots are discarded.
+If initialization fails, retry once with a pilot uniform in log range,
+provided the lower range limit is positive and the pilot can narrow the
+proposal. Both pilots are discarded.
 
 Retain `draws` transitions per chain after `warmup`, including repeated
 states. Allow at most `maxfailures` numerical failures per chain, including
@@ -106,7 +106,7 @@ function rangingtrial(od, params, method::MCMCRanging, anchor, timing_sigma, rng
     first_attempt = nothing
     m = method.initial
     if isnothing(setup) && m.pilot >= 4 && m.trials - m.pilot >= max(7, method.chains) &&
-       m.broad < 1 && first(m.domain.ρ) > 0 && diagnostics(initial).pilot.accepted < 4
+       m.broad < 1 && first(m.domain.ρ) > 0
         first_attempt = diagnostics(initial)
         pilotrange = LogUniform(m.domain.ρ...)
         initial, ctx, target, proposal = statisticalranging(od, params, m, anchor, timing_sigma,

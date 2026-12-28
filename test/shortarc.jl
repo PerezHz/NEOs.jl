@@ -469,6 +469,21 @@ end
     @test d.initial.method == retry.initial
     @test d.status == :nonconverged
     @test length(retried.payload.chains) == retry.chains
+
+    # Even with a full pilot, concentrated weights can give several chains
+    # the same starting orbit. Retry once, without relaxing the checks.
+    opts = (; prior, domain, trials = 48, pilot = 32, chains = 16, draws = 20, warmup = 0)
+    crowded = shortarcod(od, p, MCMCRanging(; opts...); rng = Xoshiro(32))
+    d = diagnostics(crowded)
+    @test d.first_attempt.pilot.accepted == opts.pilot
+    @test d.first_attempt.accepted == opts.chains
+    @test d.status == :initialization_failed
+    @test isnothing(sampleweights(crowded))
+
+    # A pilot cannot narrow a proposal drawn entirely from the full domain.
+    full = shortarcod(od, p, MCMCRanging(; opts..., broad = 1.0); rng = Xoshiro(32))
+    @test diagnostics(full).status == :initialization_failed
+    @test isnothing(diagnostics(full).first_attempt)
 end
 
 @testset "Attributable MCMC" begin
