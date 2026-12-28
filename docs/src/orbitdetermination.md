@@ -417,6 +417,41 @@ branch. Check `diagnostics(sol).effective`, `outside` and `failures` before
 interpreting the ensemble. A small effective sample size can occur even
 when all the endpoint solves converge.
 
+### Markov chain Monte Carlo ranging
+
+Use `MCMCRanging` to sample the same endpoint posterior with several
+Metropolis-Hastings chains:
+
+```julia
+using Random: Xoshiro
+plane = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
+method = MCMCRanging(prior = AttributablePrior(plane))
+sol = shortarcod(od, method; rng = Xoshiro(42))
+diagnostics(sol).status, diagnostics(sol).stats
+```
+
+Use the weighted statistical ranging sample to start the chains at
+different range quantiles and estimate a common covariance. Keep the
+proposals fixed during warm-up and sampling. Choose a Gaussian random
+walk or an independent Gaussian draw at each step and apply the Hastings
+ratio for the chosen proposal. The target includes the endpoint Jacobian,
+but not the proposal density of the initial statistical ranging sample.
+
+By default, discard 1500 warm-up transitions and keep 10000 draws in each
+of four chains. Check the two whitened angular residuals and range at the
+first epoch, the two whitened angular residuals and range difference per
+day at the last epoch, then heliocentric eccentricity and perihelion
+distance. Require split R-hat at most 1.01 and bulk and tail effective
+sample sizes of at least 400 for each quantity. These checks cannot rule
+out a missed mode or a branch outside the sampling domain.
+
+On success, all retained draws have equal mass, including repetitions
+after rejected proposals. A `:partial` result also passed the chain checks
+but encountered numerical failures. Inspect `sol.payload.chains` for the
+individual draws, proposals used, acceptance flags and failure counts.
+No probabilities are assigned if initialization fails, a chain exceeds
+`maxfailures` or the chains fail the convergence checks.
+
 ### Orbital classes
 
 For any weighted short-arc solution, sum the masses of the orbits in each

@@ -39,7 +39,7 @@ using PlanetaryEphemeris: au, su, ea, mo, yr, RE, Rx, Ry, Rz, R_sun, α_p_sun,
       allocate_c2t_jpl_de440
 using Preferences: @load_preference, @set_preferences!
 using QuadGK: quadgk
-using Random: AbstractRNG, default_rng, randn!
+using Random: AbstractRNG, Xoshiro, default_rng, randn!
 using Roots: Bisection, find_zero, find_zeros
 using SatelliteToolboxTransformations: DCM, EARTH_ANGULAR_SPEED, EopIau1980, EopIau2000A,
       GCRF, ITRF, J2000, JD_J2000, OrbitStateVector, PEF, TIRS, T_ECIs, T_ECIs_IAU_2006,
@@ -122,7 +122,7 @@ export AbstractNominalSelector, NoNominal, AutomaticNominal, MinimumChiSquare, N
 export skycontours
 export MOVGrid, ManifoldOfVariations, ConfidenceSet, MOVSurface
 export SystematicRanging, FlatRangePrior, PowerLawRangePrior
-export StatisticalRanging, BoundedCartesianPrior, AttributablePrior
+export StatisticalRanging, MCMCRanging, BoundedCartesianPrior, AttributablePrior
 # Impact monitoring
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
        valsecchi_circle

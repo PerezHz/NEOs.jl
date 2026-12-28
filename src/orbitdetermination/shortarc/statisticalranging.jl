@@ -68,6 +68,12 @@ function endpointproposal(ctx, method)
     return (; idxs, times, span, sites, L, logproposal)
 end
 
+function endpointvalues(proposal, z)
+    a = proposal.L[1] * SVector(z[1], z[2])
+    b = proposal.L[2] * SVector(z[4], z[5])
+    return SVector(a[1], a[2], z[3], b[1], b[2], z[3] + z[6] * proposal.span)
+end
+
 function endpointdraw(rng, proposal, method, noise, box)
     @unpack broad = method
     domain = isnothing(box) || rand(rng) < broad ? method.domain : box
@@ -84,9 +90,7 @@ function endpointdraw(rng, proposal, method, noise, box)
         end
         logproposal += log(ratio)
     end
-    a = proposal.L[1] * SVector(z[1], z[2])
-    b = proposal.L[2] * SVector(z[3], z[4])
-    u = SVector(a[1], a[2], ρ, b[1], b[2], ρ + v * proposal.span)
+    u = endpointvalues(proposal, SVector(z[1], z[2], ρ, z[3], z[4], v))
     return (; u, logproposal)
 end
 
@@ -168,6 +172,31 @@ function solveendpoints!(work, ctx, proposal, u, method, params)
     return :nonconverged
 end
 
+# Density per unit endpoint volume. Only independent draws require a
+# further correction for the density of the proposal.
+function endpointfit!(work, ctx, proposal, u, method, target, offset)
+    @unpack residuals, full = work
+    # Reserve the full range in the buffers, but integrate only
+    # the extra light time to the first emission for this draw.
+    p = Parameters(ctx.params; bwdoffset = offset + u[3] / c_au_per_day)
+    fit = solveendpoints!(work, ctx, proposal, u, method, p)
+    fit isa Symbol && return fit
+    @unpack q, logjac, iter = fit
+    propres!(residuals, ctx.od, q, ctx.jd, p; buffer = full, idxs = ctx.idxs)
+    l = loglikelihood(target.likelihood, residuals, ctx)
+    if !isfinite(l)
+        empty!(residuals)
+        append!(residuals, init_optical_residuals(typeof(ctx.jd), ctx.od, ctx.idxs))
+        return :propagation
+    end
+    lp = logdensity(target, q, ctx; loglike = l, jet = fit.jet)
+    lp isa Symbol && return lp
+    lp == -Inf && return :outside
+    isfinite(lp - logjac) || return :weight
+    return (; state = SVector{6}(q), chi2 = sum(chi2, residuals), loglikelihood = l,
+            logdensity = lp - logjac, logjac, iter)
+end
+
 function endpointbatch(rng, proposal, method, ctx, target, offset, trials, noise, box,
                        nchunks, mapchunks)
     T = typeof(ctx.jd)
@@ -175,30 +204,14 @@ function endpointbatch(rng, proposal, method, ctx, target, offset, trials, noise
     chunks = Iterators.partition(enumerate(points), cld(trials, nchunks))
     results = mapchunks(chunks) do chunk
         work = endpointbuffer(ctx, proposal)
-        @unpack idxs, jd = ctx
-        @unpack residuals, full = work
         map(chunk) do (i, point)
             @unpack u, logproposal = point
-            # Reserve the full range in the buffers, but integrate only
-            # the extra light time to the first emission for this draw.
-            p = Parameters(ctx.params; bwdoffset = offset + u[3] / c_au_per_day)
-            fit = solveendpoints!(work, ctx, proposal, u, method, p)
+            fit = endpointfit!(work, ctx, proposal, u, method, target, offset)
             fit isa Symbol && return fit
-            @unpack q, logjac, iter = fit
-            propres!(residuals, ctx.od, q, jd, p; buffer = full, idxs)
-            l = loglikelihood(target.likelihood, residuals, ctx)
-            if !isfinite(l)
-                empty!(residuals)
-                append!(residuals, init_optical_residuals(T, ctx.od, idxs))
-                return :propagation
-            end
-            lp = logdensity(target, q, ctx; loglike = l, jet = fit.jet)
-            lp isa Symbol && return lp
-            lp == -Inf && return :outside
-            w = lp - logproposal - logjac
+            w = fit.logdensity - logproposal
             isfinite(w) || return :weight
-            orbit = ShortArcOrbit(i, q, sum(chi2, residuals), l)
-            return (; orbit, w, logjac, iter)
+            orbit = ShortArcOrbit(i, fit.state, fit.chi2, fit.loglikelihood)
+            return (; orbit, w, fit.logjac, fit.iter)
         end
     end
     samples, logweights = ShortArcOrbit{T}[], T[]
@@ -234,6 +247,12 @@ shortarcod(od::OpticalODProblem, method::StatisticalRanging; kwargs...) =
 function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::StatisticalRanging;
                     anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
                     context = nothing, nchunks::Int = 1, mapchunks = map) where {D,T}
+    sol, ctx, _, _ = statisticalranging(od, params, method, anchor, timing_sigma, rng,
+                                       nchunks, mapchunks)
+    return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
+end
+
+function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchunks, mapchunks)
     base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
     method.prior isa AttributablePrior && isnothing(base.anchor) &&
         throw(ArgumentError("AttributablePrior requires a ranging anchor"))
@@ -280,5 +299,5 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::St
                   proposal.logproposal - 4log(2nsigma) : nothing
     payload = (; origins, logproposal)
     sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload)
-    return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
+    return sol, ctx, target, proposal
 end

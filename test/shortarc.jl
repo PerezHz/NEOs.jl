@@ -349,6 +349,51 @@ NEOs.logprior(::CustomPrior, state, ctx) = -sum(abs2, state)
     @test epoch(masked) == (dtutc2jdtdb(date(data[2])) + dtutc2jdtdb(date(data[15]))) / 2
 end
 
+@testset "MCMC ranging" begin
+    domain = FlatRangePrior((0.0008, 0.0012), (-0.003, -0.001))
+    prior = BoundedCartesianPrior(rmin = 0.1, rmax = 10., vmax = 1.)
+    @test_throws ArgumentError MCMCRanging(; prior, chains = 1)
+    @test_throws ArgumentError MCMCRanging(; prior, draws = 9)
+    @test_throws ArgumentError MCMCRanging(; prior, warmup = -1)
+    @test_throws ArgumentError MCMCRanging(; prior, maxfailures = -1)
+    @test_throws ArgumentError MCMCRanging(prior = domain)
+
+    # Six points cannot span the six-dimensional proposal.
+    sparse = MCMCRanging(; prior, domain, trials = 6, pilot = 0)
+    p = Parameters(sparse; threads = false)
+    failed = shortarcod(od, p, sparse; rng = Xoshiro(32))
+    @test diagnostics(failed).status == :initialization_failed
+    @test isnothing(failed.payload.chains)
+    @test isnothing(sampleweights(failed))
+
+    # Deliberately short chains should be available for inspection only.
+    m = MCMCRanging(; prior, domain, trials = 128, pilot = 0, chains = 2, draws = 20, warmup = 3)
+    sol = shortarcod(od, p, m; rng = Xoshiro(32))
+    info = diagnostics(sol)
+    @test info.status == :nonconverged
+    @test !info.stats.converged
+    @test length(info.stats.rhat) == 8
+    @test info.initial.measure == :cartesian_posterior
+    @test isempty(orbits(sol))
+    @test isnothing(sampleweights(sol))
+    @test isnothing(nominalorbit(sol))
+    @test length(sol.payload.chains) == m.chains
+    ctx = NEOs.ShortArcContext(od, p)
+    proposal = NEOs.endpointproposal(ctx, m.initial)
+    for c in sol.payload.chains
+        @test length(c.samples) == length(c.accepted) == m.draws
+        @test all(i -> c.accepted[i] || c.samples[i] == c.samples[i-1], 2:m.draws)
+        # The prior is constant. Keep the endpoint Jacobian, but not the
+        # importance correction for the initial statistical ranging draws.
+        @test all(x -> x.logdensity ≈ x.loglikelihood - x.logjac, c.samples)
+        @test all(x -> NEOs.insupport(domain, (x.z[3], x.z[6]), ctx), c.samples)
+        u = NEOs.endpointvalues(proposal, first(c.samples).z)
+        @test NEOs.endpointcoordinates(proposal, u) ≈ first(c.samples).z
+    end
+    batched = shortarcod(od, p, m; rng = Xoshiro(32), nchunks = 2)
+    @test sol.payload.chains == batched.payload.chains
+end
+
 @testset "Short-arc geometry and observation model" begin
     ctx = NEOs.ShortArcContext(od, params)
     @test ctx.anchor == first(od.tracklets)

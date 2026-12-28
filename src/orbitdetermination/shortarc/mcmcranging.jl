@@ -1,0 +1,134 @@
+"""
+    MCMCRanging(; prior, chains = 4, draws = 10000, warmup = 1500,
+                maxfailures = 100, trials = 4096, pilot = trials ÷ 2,
+                maxiter = 15, kwargs...)
+
+Sample the first and last accepted observations jointly by Markov chain
+Monte Carlo. Use [`StatisticalRanging`](@ref) with the given `prior`, `trials`,
+`pilot`, `maxiter` and remaining keywords to initialize the chains. Its range
+and angular limits apply throughout sampling.
+
+Retain `draws` transitions per chain after `warmup`, including repeated
+states. Allow at most `maxfailures` numerical failures per chain, including
+warm-up. Rejections outside the support do not count against this limit.
+"""
+struct MCMCRanging{S <: StatisticalRanging} <: AbstractShortArcMethod
+    initial::S
+    chains::Int
+    draws::Int
+    warmup::Int
+    maxfailures::Int
+    function MCMCRanging(; prior, chains::Int = 4, draws::Int = 10000, warmup::Int = 1500,
+                         maxfailures::Int = 100, trials::Int = 4096, pilot::Int = trials ÷ 2,
+                         maxiter::Int = 15, kwargs...)
+        chains >= 2 && draws >= 10 && warmup >= 0 && maxfailures >= 0 ||
+            throw(ArgumentError("Invalid number of chains, draws, warm-up or failure limit"))
+        initial = StatisticalRanging(; prior, trials, pilot, maxiter, kwargs...)
+        return new{typeof(initial)}(initial, chains, draws, warmup, maxfailures)
+    end
+end
+
+Parameters(m::MCMCRanging; kwargs...) = Parameters(m.initial; kwargs...)
+
+# Invert endpointvalues. The angular errors are in units of the measurement
+# uncertainties. Sampling the range difference as a rate improves the scaling.
+function endpointcoordinates(proposal, u)
+    a = proposal.L[1] \ SVector(u[1], u[2])
+    b = proposal.L[2] \ SVector(u[4], u[5])
+    return SVector(a[1], a[2], u[3], b[1], b[2], (u[6] - u[3]) / proposal.span)
+end
+
+function chainproposal(initial, proposal, chains)
+    w = sampleweights(initial)
+    isnothing(w) && return nothing
+    count(>(0), w) >= max(7, chains) || return nothing
+    z = [endpointcoordinates(proposal, x.u) for x in initial.payload.origins]
+    μ = sum(w[i] * z[i] for i in eachindex(w))
+    Σ = sum(w[i] * (z[i] - μ) * (z[i] - μ)' for i in eachindex(w))
+    F = cholesky(Symmetric(Matrix(Σ)); check = false)
+    issuccess(F) || return nothing
+    # Disperse the starts in range and freeze both proposals before warm-up.
+    ids = sortperm(z; by = x -> x[3])
+    cdf = cumsum(w[ids])
+    starts = [z[ids[searchsortedfirst(cdf, p)]] for p in Base.range(0.03, 0.97; length = chains)]
+    allunique(starts) || return nothing
+    independent = MvNormal(collect(μ), Symmetric(1.25^2 * Matrix(Σ)))
+    move = gaussianwalk(0.78 * F.L; independent, fraction = 0.25)
+    return (; starts, move)
+end
+
+function endpointchains(rng, setup, ctx, proposal, target, offset, method, nchunks, mapchunks)
+    @unpack initial, chains, draws, warmup, maxfailures = method
+    # Draw seeds in chain order, independently of the scheduling of chunks.
+    seeds = rand(rng, UInt64, chains)
+    chunks = Iterators.partition(1:chains, cld(chains, nchunks))
+    results = mapchunks(chunks) do chunk
+        work = endpointbuffer(ctx, proposal)
+        function score(z)
+            insupport(initial.domain, (z[3], z[6]), ctx) || return :outside
+            maximum(abs, z[SVector(1, 2, 4, 5)]) <= initial.nsigma || return :outside
+            # The transformation from z to u is linear with constant determinant.
+            # The importance density of the initial draws does not enter here.
+            u = endpointvalues(proposal, z)
+            return endpointfit!(work, ctx, proposal, u, initial, target, offset)
+        end
+        map(chunk) do j
+            metropolishastings(Xoshiro(seeds[j]), score, setup.move, setup.starts[j];
+                               draws, warmup, maxfailures)
+        end
+    end
+    return reduce(vcat, results)
+end
+
+"""
+    shortarcod(od, [params,] method::MCMCRanging; kwargs...)
+
+Use the same options as [`StatisticalRanging`](@ref). Check the chains
+separately before assigning equal mass to the retained draws in chain
+order. Inspect `diagnostics(sol).stats` for the six endpoint coordinates,
+heliocentric eccentricity and perihelion distance, in that order.
+`sol.payload.chains` retains the individual traces even if the convergence
+checks fail. No probabilities are assigned in that case.
+"""
+shortarcod(od::OpticalODProblem, method::MCMCRanging; kwargs...) =
+    shortarcod(od, Parameters(method), method; kwargs...)
+
+function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::MCMCRanging;
+                    anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
+                    context = nothing, nchunks::Int = 1, mapchunks = map) where {D,T}
+    initial, ctx, target, proposal = statisticalranging(od, params, method.initial, anchor,
+                                                       timing_sigma, rng, nchunks, mapchunks)
+    setup = chainproposal(initial, proposal, method.chains)
+    samples = ShortArcOrbit{T}[]
+    chains = stats = effective = weights = nothing
+    status = :initialization_failed
+    if !isnothing(setup)
+        chains = endpointchains(rng, setup, ctx, proposal, target, params.bwdoffset, method,
+                                nchunks, mapchunks)
+        if any(c -> c.status == :failure_limit, chains)
+            status = :failure_limit
+        else
+            sun = SVector{6}(ctx.params.eph_su(ctx.jd - JD_J2000))
+            trace = Array{T}(undef, method.draws, method.chains, 8)
+            for (j, chain) in enumerate(chains), (i, x) in enumerate(chain.samples)
+                @unpack e, q = orbitshape(x.state - sun)
+                trace[i, j, :] .= (x.z..., e, q)
+            end
+            stats = mhdiagnostics(trace)
+            status = :nonconverged
+            if stats.converged && all(c -> c.status == :success, chains)
+                status = all(c -> isempty(c.failures), chains) ? :success : :partial
+                effective = minimum(stats.bulk)
+                for chain in chains, x in chain.samples
+                    push!(samples, ShortArcOrbit(length(samples) + 1, x.state, x.chi2, x.loglikelihood))
+                end
+                weights = ones(T, length(samples))
+            end
+        end
+    end
+    info = (; status, measure = :mcmc, method, initial = diagnostics(initial),
+             timing_sigma = initial.info.timing_sigma, mask = ctx.idxs, anchor = ctx.anchor,
+             stats, effective, bwdoffset = ctx.params.bwdoffset)
+    sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload = (; chains))
+    return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
+end

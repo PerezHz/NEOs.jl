@@ -14,6 +14,15 @@ const ORBIT_CLASSES = (
     unbound = x -> x.e >= 1
 )
 
+function orbitshape(state)
+    r, v = state[SVector(1, 2, 3)], state[SVector(4, 5, 6)]
+    h = cross(r, v)
+    # Avoid singular angular elements and cancellation in a * (1 - e).
+    e = norm(cross(v, h) / μ_S - r / norm(r))
+    q = dot(h, h) / (μ_S * (1 + e))
+    return (; h, e, q)
+end
+
 """
     orbitprobabilities(sol, [params]; classes = NEOs.ORBIT_CLASSES)
 
@@ -37,12 +46,8 @@ function orbitprobabilities(sol::AbstractShortArcSolution, params::Parameters = 
     for (orbit, w) in zip(orbits(sol), weights)
         iszero(w) && continue
         state = R * (orbit.state - sun)
-        r, v = state[SVector(1, 2, 3)], state[SVector(4, 5, 6)]
-        h = cross(r, v)
+        @unpack h, e, q = orbitshape(state)
         iszero(h) && throw(ArgumentError("Undefined orbital plane"))
-        # Avoid singular angular elements and cancellation in a * (1 - e).
-        e = norm(cross(v, h) / μ_S - r / norm(r))
-        q = dot(h, h) / (μ_S * (1 + e))
         a = e == 1 ? Inf : q / (1 - e)
         Q = e < 1 ? a * (1 + e) : Inf
         i = atand(hypot(h[1], h[2]), h[3])
