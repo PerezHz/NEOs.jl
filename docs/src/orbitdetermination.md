@@ -499,13 +499,20 @@ step and apply the Hastings ratio for the chosen proposal.
 The target includes the endpoint Jacobian,
 but not the proposal density of the initial statistical ranging sample.
 
-By default, discard 1500 warm-up transitions and keep 10000 draws in each
+By default, discard 1500 warm-up transitions and check 10000 draws in each
 of four chains. Check the two whitened angular residuals and range at the
 first epoch, the two whitened angular residuals and range difference per
 day at the last epoch, then heliocentric eccentricity and perihelion
 distance. Require split R-hat at most 1.01 and bulk and tail effective
 sample sizes of at least 400 for each quantity. These checks cannot rule
 out a missed mode or a branch outside the sampling domain.
+
+If all chains moved but the checks fail, continue each chain once for
+another `draws` transitions with the same proposal and random stream.
+Do not repeat warm-up or reset the failure counts. Check the combined
+draws before assigning probabilities. Inspect `diagnostics(sol).extended`
+to see whether the chains were extended. Set `extend = false` in either
+MCMC constructor to keep a fixed number of draws.
 
 On success, all retained draws have equal mass, including repetitions
 after rejected proposals. A `:partial` result also passed the chain checks

@@ -1,6 +1,6 @@
 """
     AttributableMCMC(; domain, prior = AttributablePrior(domain), grid, nsigma = 3,
-                       chains = 4, draws = 10000, warmup = 1500, maxfailures = 100)
+                       chains = 4, draws = 10000, warmup = 1500, maxfailures = 100, extend = true)
 
 Sample direction, east and north angular rates, log range and range rate
 jointly at the ranging anchor. Use an [`AttributablePrior`](@ref) and the
@@ -10,6 +10,7 @@ same default search domain as [`SystematicRanging`](@ref). The default
 Limit the anchor range and rate to `domain`. As in [`MCMCRanging`](@ref),
 also limit the first range and range difference per day to `domain` and
 the whitened angular residuals at the endpoints to ±`nsigma`.
+Use the same chain extension and failure limits as [`MCMCRanging`](@ref).
 """
 struct AttributableMCMC{S <: SystematicRanging} <: AbstractShortArcMethod
     initial::S
@@ -18,16 +19,17 @@ struct AttributableMCMC{S <: SystematicRanging} <: AbstractShortArcMethod
     draws::Int
     warmup::Int
     maxfailures::Int
+    extend::Bool
     function AttributableMCMC(; domain = DEFAULT_RANGING_DOMAIN,
                                 prior = AttributablePrior(domain), grid = MOVGrid(size = (48, 48)),
                                 nsigma = 3, chains::Int = 4, draws::Int = 10000,
-                                warmup::Int = 1500, maxfailures::Int = 100)
+                                warmup::Int = 1500, maxfailures::Int = 100, extend::Bool = true)
         checkchains(chains, draws, warmup, maxfailures)
         prior isa AttributablePrior || throw(ArgumentError("Expected an attributable prior"))
         isfinite(nsigma) && nsigma > 0 || throw(ArgumentError("Invalid angular limit"))
         initial = SystematicRanging(; grid, domain, prior = prior.prior, bound = prior.bound,
                                     sampler = :raster)
-        return new{typeof(initial)}(initial, nsigma, chains, draws, warmup, maxfailures)
+        return new{typeof(initial)}(initial, nsigma, chains, draws, warmup, maxfailures, extend)
     end
 end
 
@@ -124,9 +126,9 @@ function rangingtrial(od, params, method::AttributableMCMC, anchor, timing_sigma
         score = attributablescore(ctx, A, proposal, method)
         all(x -> mhpoint(score, x) isa NamedTuple, setup.starts) || (setup = nothing)
     end
-    chains = samplechains(rng, setup, method, nchunks, mapchunks) do
+    chains, stats = samplechains(ctx, rng, setup, method, nchunks, mapchunks) do
         attributablescore(ctx, A, proposal, method)
     end
     initial = (; method = m, timing_sigma, failures, accepted = count(>(0), raster.masses))
-    return chainsolution(ctx, method, initial, nothing, chains), ctx
+    return chainsolution(ctx, method, initial, nothing, chains, stats), ctx
 end

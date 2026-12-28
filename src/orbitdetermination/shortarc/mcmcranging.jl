@@ -1,6 +1,6 @@
 """
     MCMCRanging(; prior, chains = 4, draws = 10000, warmup = 1500,
-                maxfailures = 100, trials = 4096, pilot = trials ÷ 2,
+                maxfailures = 100, extend = true, trials = 4096, pilot = trials ÷ 2,
                 pilot_log_fraction = 0.0, nsigma = 3, maxiter = 15, kwargs...)
 
 Sample the first and last accepted observations jointly by Markov chain
@@ -18,8 +18,10 @@ Keep the new proposal only if it improves the effective sample size
 and provides distinct starts for all chains.
 
 Retain `draws` transitions per chain after `warmup`, including repeated
-states. Allow at most `maxfailures` numerical failures per chain, including
-warm-up. Rejections outside the support do not count against this limit.
+states. If the completed chains fail the convergence checks, continue
+each chain once for another `draws` transitions unless `extend = false`.
+Allow at most `maxfailures` numerical failures per chain across warm-up
+and both blocks. Rejections outside the support do not count against this limit.
 """
 struct MCMCRanging{S <: StatisticalRanging} <: AbstractShortArcMethod
     initial::S
@@ -27,13 +29,15 @@ struct MCMCRanging{S <: StatisticalRanging} <: AbstractShortArcMethod
     draws::Int
     warmup::Int
     maxfailures::Int
+    extend::Bool
     function MCMCRanging(; prior, chains::Int = 4, draws::Int = 10000, warmup::Int = 1500,
-                         maxfailures::Int = 100, trials::Int = 4096, pilot::Int = trials ÷ 2,
+                         maxfailures::Int = 100, extend::Bool = true, trials::Int = 4096,
+                         pilot::Int = trials ÷ 2,
                          pilot_log_fraction = 0.0, nsigma = 3, maxiter::Int = 15, kwargs...)
         checkchains(chains, draws, warmup, maxfailures)
         initial = StatisticalRanging(; prior, trials, pilot, pilot_log_fraction, nsigma,
                                       maxiter, kwargs...)
-        return new{typeof(initial)}(initial, chains, draws, warmup, maxfailures)
+        return new{typeof(initial)}(initial, chains, draws, warmup, maxfailures, extend)
     end
 end
 
@@ -76,20 +80,49 @@ function chainproposal(z, w, chains, rangeindex; angular = nothing)
     return (; starts, move)
 end
 
-function samplechains(scorebuffer, rng, setup, method, nchunks, mapchunks)
-    isnothing(setup) && return nothing
+function samplechains(scorebuffer, ctx, rng, setup, method, nchunks, mapchunks)
+    isnothing(setup) && return nothing, nothing
     @unpack chains, draws, warmup, maxfailures = method
     # Draw seeds in chain order, independently of the scheduling of chunks.
     seeds = rand(rng, UInt64, chains)
     chunks = Iterators.partition(1:chains, cld(chains, nchunks))
-    results = mapchunks(chunks) do chunk
-        score = scorebuffer()
-        map(chunk) do j
-            metropolishastings(Xoshiro(seeds[j]), score, setup.move, setup.starts[j];
-                               draws, warmup, maxfailures)
+    function sample(previous)
+        results = mapchunks(chunks) do chunk
+            score = scorebuffer()
+            map(chunk) do j
+                if isnothing(previous)
+                    stream = Xoshiro(seeds[j])
+                    chain = metropolishastings(stream, score, setup.move, setup.starts[j];
+                                               draws, warmup, maxfailures)
+                else
+                    chain, stream = previous[j]
+                    chain = mhsteps!(stream, score, setup.move, last(chain.samples), chain,
+                                     draws, 0, maxfailures)
+                end
+                return chain, stream
+            end
         end
+        return reduce(vcat, results)
     end
-    return reduce(vcat, results)
+    runs = sample(nothing)
+    traces = first.(runs)
+    stats = chainstats(ctx, traces)
+    if method.extend && !isnothing(stats) && !stats.converged && all(c -> c.status == :success, traces)
+        traces = first.(sample(runs))
+        stats = chainstats(ctx, traces)
+    end
+    return traces, stats
+end
+
+function chainstats(ctx, chains)
+    any(c -> c.status == :failure_limit, chains) && return nothing
+    sun = SVector{6}(ctx.params.eph_su(ctx.jd - JD_J2000))
+    trace = Array{typeof(ctx.jd)}(undef, length(first(chains).samples), length(chains), 8)
+    for (j, chain) in enumerate(chains), (i, x) in enumerate(chain.samples)
+        @unpack e, q = orbitshape(x.state - sun)
+        trace[i, j, :] .= (x.z..., e, q)
+    end
+    return mhdiagnostics(trace)
 end
 
 """
@@ -137,7 +170,7 @@ function rangingtrial(od, params, method::MCMCRanging, anchor, timing_sigma, rng
             end
         end
     end
-    chains = samplechains(rng, setup, method, nchunks, mapchunks) do
+    chains, stats = samplechains(ctx, rng, setup, method, nchunks, mapchunks) do
         work = endpointbuffer(ctx, proposal)
         function score(z)
             insupport(m.domain, (z[3], z[6]), ctx) || return :outside
@@ -148,38 +181,30 @@ function rangingtrial(od, params, method::MCMCRanging, anchor, timing_sigma, rng
             return endpointfit!(work, ctx, proposal, u, m, target, params.bwdoffset)
         end
     end
-    return chainsolution(ctx, method, (; d..., guided_retry), first_attempt, chains), ctx
+    return chainsolution(ctx, method, (; d..., guided_retry), first_attempt, chains, stats), ctx
 end
 
-function chainsolution(ctx, method, initial, first_attempt, chains)
+function chainsolution(ctx, method, initial, first_attempt, chains, stats)
     T = typeof(ctx.jd)
     samples = ShortArcOrbit{T}[]
-    stats = effective = weights = nothing
-    status = :initialization_failed
-    if !isnothing(chains)
-        if any(c -> c.status == :failure_limit, chains)
-            status = :failure_limit
-        else
-            sun = SVector{6}(ctx.params.eph_su(ctx.jd - JD_J2000))
-            trace = Array{T}(undef, method.draws, method.chains, 8)
-            for (j, chain) in enumerate(chains), (i, x) in enumerate(chain.samples)
-                @unpack e, q = orbitshape(x.state - sun)
-                trace[i, j, :] .= (x.z..., e, q)
-            end
-            stats = mhdiagnostics(trace)
-            status = :nonconverged
-            if stats.converged && all(c -> c.status == :success, chains)
-                status = all(c -> isempty(c.failures), chains) ? :success : :partial
-                effective = minimum(stats.bulk)
-                for chain in chains, x in chain.samples
-                    push!(samples, ShortArcOrbit(length(samples) + 1, x.state, x.chi2, x.loglikelihood))
-                end
-                weights = ones(T, length(samples))
-            end
+    effective = weights = nothing
+    extended = !isnothing(chains) && any(c -> length(c.samples) > method.draws, chains)
+    if isnothing(chains)
+        status = :initialization_failed
+    elseif isnothing(stats)
+        status = :failure_limit
+    elseif !stats.converged || !all(c -> c.status == :success, chains)
+        status = :nonconverged
+    else
+        status = all(c -> isempty(c.failures), chains) ? :success : :partial
+        effective = minimum(stats.bulk)
+        for chain in chains, x in chain.samples
+            push!(samples, ShortArcOrbit(length(samples) + 1, x.state, x.chi2, x.loglikelihood))
         end
+        weights = ones(T, length(samples))
     end
     info = (; status, measure = :mcmc, method, initial, first_attempt,
              timing_sigma = initial.timing_sigma, mask = ctx.idxs, anchor = ctx.anchor,
-             stats, effective, bwdoffset = ctx.params.bwdoffset)
+             stats, extended, effective, bwdoffset = ctx.params.bwdoffset)
     return ShortArcSolution(ctx.od.dynamics, ctx.jd, samples, info; weights, payload = (; chains))
 end

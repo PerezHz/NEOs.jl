@@ -54,13 +54,21 @@ function metropolishastings(rng::AbstractRNG, target, propose, start; draws::Int
         throw(ArgumentError("Invalid chain length, warm-up or failure limit"))
     current = mhpoint(target, start)
     current isa Symbol && throw(ArgumentError("Invalid initial point: $current"))
-    samples = Vector{typeof(current)}(undef, draws)
-    kernels = Vector{Symbol}(undef, draws)
-    accepted = falses(draws)
-    failures = Dict{Symbol,Int}()
-    outside = nfailed = 0
-    status = :stuck
-    for i in 1-warmup:draws
+    chain = (; samples = typeof(current)[], accepted = falses(0), kernels = Symbol[],
+             outside = 0, failures = Dict{Symbol,Int}(), status = :stuck)
+    return mhsteps!(rng, target, propose, current, chain, draws, warmup, maxfailures)
+end
+
+# Append transitions without rescoring the last state or resetting the failure budget.
+function mhsteps!(rng, target, propose, current, chain, draws, warmup, maxfailures)
+    @unpack samples, accepted, kernels, outside, failures, status = chain
+    offset = length(samples)
+    nfailed = sum(values(failures))
+    resize!(samples, offset + draws)
+    resize!(kernels, offset + draws)
+    resize!(accepted, offset + draws)
+    for i in offset+1-warmup:offset+draws
+        i > offset && (accepted[i] = false)
         step = propose(rng, current.z)
         @unpack logforward, logreverse = step
         candidate = if !isfinite(logforward) || isnan(logreverse) || logreverse == Inf
@@ -75,7 +83,7 @@ function metropolishastings(rng::AbstractRNG, target, propose, start; draws::Int
             if isnan(ratio)
                 candidate = :nonfinite
             elseif log(rand(rng)) < ratio
-                if i > 0
+                if i > offset
                     accepted[i] = true
                     candidate.z != current.z && (status = :success)
                 end
@@ -88,13 +96,13 @@ function metropolishastings(rng::AbstractRNG, target, propose, start; draws::Int
             failures[candidate] = get(failures, candidate, 0) + 1
             nfailed += 1
         end
-        if i > 0
+        if i > offset
             samples[i] = current
             kernels[i] = step.kernel
         end
         if nfailed > maxfailures
             status = :failure_limit
-            n = max(i, 0)
+            n = max(i, offset)
             resize!(samples, n)
             resize!(kernels, n)
             resize!(accepted, n)

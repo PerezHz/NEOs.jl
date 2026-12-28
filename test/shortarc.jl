@@ -590,7 +590,7 @@ end
 
     # Rebuild the initial proposal on the new domain, preserving the
     # angular limits, chain settings and the bound-orbit flag.
-    opts = (; chains = 2, draws = 20, warmup = 3, maxfailures = 2, nsigma = 2.5)
+    opts = (; chains = 2, draws = 20, warmup = 3, maxfailures = 2, nsigma = 2.5, extend = false)
     init = (; trials = 64, pilot = 8, broad = 0.3, angles = :uniform, maxiter = 10, tol = 1e-6)
     mc = MCMCRanging(; prior, opts..., init...)
     @test mc.initial.pilot_log_fraction == 0
@@ -621,14 +621,17 @@ end
     failed = shortarcod(od, p, sparse; rng = Xoshiro(32))
     @test diagnostics(failed).status == :initialization_failed
     @test isnothing(diagnostics(failed).first_attempt)
+    @test !diagnostics(failed).extended
     @test isnothing(failed.payload.chains)
     @test isnothing(sampleweights(failed))
 
     # Deliberately short chains should be available for inspection only.
-    m = MCMCRanging(; prior, domain, trials = 128, pilot = 0, chains = 2, draws = 20, warmup = 3)
+    settings = (; prior, domain, trials = 128, pilot = 0, chains = 2, warmup = 3)
+    m = MCMCRanging(; settings..., draws = 20)
     sol = shortarcod(od, p, m; rng = Xoshiro(32))
     info = diagnostics(sol)
     @test info.status == :nonconverged
+    @test info.extended
     @test isnothing(info.edge_mass)
     @test info.retries == 0
     @test isnothing(info.first_attempt)
@@ -642,8 +645,8 @@ end
     ctx = NEOs.ShortArcContext(od, p)
     proposal = NEOs.endpointproposal(ctx, m.initial)
     for c in sol.payload.chains
-        @test length(c.samples) == length(c.accepted) == m.draws
-        @test all(i -> c.accepted[i] || c.samples[i] == c.samples[i-1], 2:m.draws)
+        @test length(c.samples) == length(c.accepted) == 2 * m.draws
+        @test all(i -> c.accepted[i] || c.samples[i] == c.samples[i-1], 2:length(c.samples))
         # The prior is constant. Keep the endpoint Jacobian, but not the
         # importance correction for the initial statistical ranging draws.
         @test all(x -> x.logdensity ≈ x.loglikelihood - x.logjac, c.samples)
@@ -651,8 +654,12 @@ end
         u = NEOs.endpointvalues(proposal, first(c.samples).z)
         @test NEOs.endpointcoordinates(proposal, u) ≈ first(c.samples).z
     end
-    batched = shortarcod(od, p, m; rng = Xoshiro(32), nchunks = 2)
+    # Changing the block and chunk boundaries must not change the trajectory.
+    fixed = MCMCRanging(; settings..., draws = 2 * m.draws, extend = false)
+    batched = shortarcod(od, p, fixed; rng = Xoshiro(32), nchunks = 2)
+    @test !diagnostics(batched).extended
     @test sol.payload.chains == batched.payload.chains
+    @test isequal(info.stats, diagnostics(batched).stats)
 
     # A narrow prior at the near end of a wide search can leave too few
     # accepted draws for a pilot uniform in range.
@@ -703,6 +710,7 @@ end
     p = Parameters(m; threads = false)
     sol = shortarcod(od, p, m; rng = Xoshiro(32))
     @test diagnostics(sol).status == :nonconverged
+    @test diagnostics(sol).extended
     @test isnothing(diagnostics(sol).edge_mass)
     @test diagnostics(sol).retries == 0
     @test isnothing(sampleweights(sol))
@@ -715,7 +723,7 @@ end
     ctx = NEOs.ShortArcContext(od, p)
     A = NEOs.AdmissibleRegion(ctx.anchor, p)
     for chain in sol.payload.chains
-        @test length(chain.samples) == m.draws
+        @test length(chain.samples) == 2 * m.draws
         x = first(chain.samples)
         @test first(domain.ρ) <= x.first_range <= last(domain.ρ)
         z = NEOs.physicalcoordinates(ctx, x.z)

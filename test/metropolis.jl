@@ -1,7 +1,7 @@
 module TestMetropolis
 
 using Test, LinearAlgebra, Statistics, Random, Distributions
-using NEOs: gaussianwalk, metropolishastings, mhdiagnostics, SVector
+using NEOs: gaussianwalk, metropolishastings, mhsteps!, mhdiagnostics, SVector
 
 @testset "Metropolis-Hastings transitions" begin
     # After two warm-up steps the next point is accepted, then every
@@ -31,6 +31,15 @@ using NEOs: gaussianwalk, metropolishastings, mhdiagnostics, SVector
     failed = metropolishastings(Xoshiro(1), start_only, invalid, 0; draws = 3)
     @test failed.status == :failure_limit
     @test failed.failures == Dict(:proposal => 1)
+
+    # A numerical failure in the first block still counts in the second.
+    rng = Xoshiro(7)
+    limit(z) = z < 2 ? 0.0 : :propagation
+    part = metropolishastings(rng, limit, step, 0; draws = 2, maxfailures = 1)
+    @test part.status == :success && part.failures[:propagation] == 1
+    continued = mhsteps!(rng, limit, step, last(part.samples), part, 2, 0, 1)
+    @test continued.status == :failure_limit
+    @test continued == metropolishastings(Xoshiro(7), limit, step, 0; draws = 4, maxfailures = 1)
 
     for (error, reason) in ((:propagation, :propagation), (NaN, :nonfinite), (Inf, :nonfinite))
         score = z -> iszero(z) ? 0.0 : error
@@ -93,7 +102,9 @@ end
     propose = gaussianwalk(I; independent = MixtureModel(modes), fraction = 0.25)
     args = (x -> logpdf(mixture, x), propose, [-7.])
     a = metropolishastings(Xoshiro(72), args...; draws = 16_000, warmup = 200)
-    b = metropolishastings(Xoshiro(72), args...; draws = 16_000, warmup = 200)
+    rng = Xoshiro(72)
+    part = metropolishastings(rng, args...; draws = 8000, warmup = 200)
+    b = mhsteps!(rng, args[1], propose, last(part.samples), part, 8000, 0, 0)
     @test a == b
     @test mean(x -> x.z[1] < 0, a.samples) ≈ 0.25 atol = 0.045
     @test Set(a.kernels[a.accepted]) == Set((:walk, :independent))

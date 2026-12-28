@@ -13,15 +13,15 @@ end
 withdomain(m::StatisticalRanging, domain) = StatisticalRanging(; endpointoptions(m, domain)...)
 
 function withdomain(m::MCMCRanging, domain)
-    @unpack chains, draws, warmup, maxfailures = m
-    return MCMCRanging(; endpointoptions(m.initial, domain)..., chains, draws, warmup, maxfailures)
+    @unpack chains, draws, warmup, maxfailures, extend = m
+    return MCMCRanging(; endpointoptions(m.initial, domain)..., chains, draws, warmup, maxfailures, extend)
 end
 
 function withdomain(m::AttributableMCMC, domain)
-    @unpack nsigma, chains, draws, warmup, maxfailures = m
+    @unpack nsigma, chains, draws, warmup, maxfailures, extend = m
     prior = AttributablePrior(domain; bound = m.initial.bound)
     return AttributableMCMC(; domain, prior, grid = m.initial.grid, nsigma, chains, draws,
-                            warmup, maxfailures)
+                            warmup, maxfailures, extend)
 end
 
 # Use the first topocentric range in all three parameterizations. Repeated
