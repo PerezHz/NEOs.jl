@@ -411,6 +411,43 @@ end
     @test length(retried.payload.chains) == retry.chains
 end
 
+@testset "Attributable MCMC" begin
+    domain = FlatRangePrior((0.0008, 0.0012), (-0.003, -0.001))
+    prior = AttributablePrior(domain; bound = false)
+    @test_throws ArgumentError AttributableMCMC(prior = domain)
+    @test_throws ArgumentError AttributableMCMC(nsigma = 0)
+    @test_throws ArgumentError AttributableMCMC(chains = 1)
+    grid = MOVGrid(size = (8, 8), refine = false)
+    m = AttributableMCMC(; domain, prior, grid, chains = 2, draws = 20, warmup = 3)
+    p = Parameters(m; threads = false)
+    sol = shortarcod(od, p, m; rng = Xoshiro(32))
+    @test diagnostics(sol).status == :nonconverged
+    @test isnothing(sampleweights(sol))
+    @test isempty(orbits(sol))
+    @test length(diagnostics(sol).stats.rhat) == 8
+    @test length(sol.payload.chains) == m.chains
+    batched = shortarcod(od, p, m; rng = Xoshiro(32), nchunks = 2)
+    @test sol.payload.chains == batched.payload.chains
+
+    ctx = NEOs.ShortArcContext(od, p)
+    A = NEOs.AdmissibleRegion(ctx.anchor, p)
+    for chain in sol.payload.chains
+        @test length(chain.samples) == m.draws
+        x = first(chain.samples)
+        z = NEOs.physicalcoordinates(ctx, x.z)
+        @test NEOs.chaincoordinates(ctx, z) ≈ x.z
+        wrapped = collect(z)
+        wrapped[1] += 2π
+        @test NEOs.chaincoordinates(ctx, wrapped) ≈ x.z
+        @test NEOs.insupport(domain, (z[5], z[6]), ctx)
+        @test NEOs.to_state(A, collect(z), ctx) ≈ x.state
+        # Compare with the Cartesian density, including the change from
+        # RA rate to east rate and from range to log range.
+        lj = NEOs.logabsdetjac(A, z, ctx) + log(z[5]) - log(cos(z[2]))
+        @test x.logdensity - x.loglikelihood ≈ NEOs.logprior(prior, x.state, ctx) + lj atol = 1e-7
+    end
+end
+
 @testset "Short-arc geometry and observation model" begin
     ctx = NEOs.ShortArcContext(od, params)
     @test ctx.anchor == first(od.tracklets)

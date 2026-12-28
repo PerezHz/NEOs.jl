@@ -34,6 +34,7 @@ include("shortarc/mov.jl")
 include("shortarc/systematicranging.jl")
 include("shortarc/statisticalranging.jl")
 include("shortarc/mcmcranging.jl")
+include("shortarc/attributablemcmc.jl")
 include("shortarc/automatic.jl")
 
 # Default naive initial conditions for iod

@@ -1,0 +1,134 @@
+"""
+    AttributableMCMC(; domain, prior = AttributablePrior(domain), grid, nsigma = 3,
+                       chains = 4, draws = 10000, warmup = 1500, maxfailures = 100)
+
+Sample direction, east and north angular rates, log range and range rate
+jointly at the ranging anchor. Use an [`AttributablePrior`](@ref) and the
+same default search domain as [`SystematicRanging`](@ref). The default
+48 by 48 grid supplies starting points and proposal scales, not sample masses.
+
+Limit the anchor range and rate to `domain`. As in [`MCMCRanging`](@ref),
+also limit the first range and range difference per day to `domain` and
+the whitened angular residuals at the endpoints to ±`nsigma`.
+"""
+struct AttributableMCMC{S <: SystematicRanging} <: AbstractShortArcMethod
+    initial::S
+    nsigma::Float64
+    chains::Int
+    draws::Int
+    warmup::Int
+    maxfailures::Int
+    function AttributableMCMC(; domain = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05)),
+                                prior = AttributablePrior(domain), grid = MOVGrid(size = (48, 48)),
+                                nsigma = 3, chains::Int = 4, draws::Int = 10000,
+                                warmup::Int = 1500, maxfailures::Int = 100)
+        checkchains(chains, draws, warmup, maxfailures)
+        prior isa AttributablePrior || throw(ArgumentError("Expected an attributable prior"))
+        isfinite(nsigma) && nsigma > 0 || throw(ArgumentError("Invalid angular limit"))
+        initial = SystematicRanging(; grid, domain, prior = prior.prior, bound = prior.bound,
+                                    sampler = :raster)
+        return new{typeof(initial)}(initial, nsigma, chains, draws, warmup, maxfailures)
+    end
+end
+
+Parameters(m::AttributableMCMC; kwargs...) = Parameters(m.initial; kwargs...)
+
+# Center right ascension on the anchor to avoid a discontinuity at zero.
+function chaincoordinates(A, z)
+    return SVector(rem2pi(z[1] - A.anchor.ra, RoundNearest), z[2], z[3] * cos(z[2]),
+                   z[4], log(z[5]), z[6])
+end
+
+function physicalcoordinates(A, x)
+    return SVector(mod2pi(x[1] + A.anchor.ra), x[2], x[3] / cos(x[2]), x[4], exp(x[5]), x[6])
+end
+
+function chainproposal(A::RangingFrame, raster, chains)
+    ids = findall(>(0), raster.masses)
+    length(ids) >= chains || return nothing
+    nodes = view(raster.nodes, ids)
+    z = [chaincoordinates(A, n.z) for n in nodes]
+    # Integrate the local angular Gaussian for the proposal only. The
+    # physical raster uses RA rate rather than east rate, hence cos²(Dec).
+    w = [raster.masses[i] * sqrt(det(n.covariance)) * cos(n.z[2])^2
+         for (i, n) in zip(ids, nodes)]
+    total = sum(w)
+    isfinite(total) && total > 0 || return nothing
+    w ./= total
+    angular = zeros(eltype(w), 4, 4)
+    for (n, weight) in zip(nodes, w)
+        J = Matrix{eltype(w)}(I, 4, 4)
+        J[3, 2] = -n.z[3] * sin(n.z[2])
+        J[3, 3] = cos(n.z[2])
+        angular .+= weight .* (J * n.covariance * J')
+    end
+    return chainproposal(z, w, chains, 5; angular)
+end
+
+function attributablescore(ctx, A, proposal, method)
+    @unpack od, idxs, params = ctx
+    T = typeof(ctx.jd)
+    res = init_optical_residuals(T, od, idxs)
+    buffer = PropresBuffer(od, zeros(T, 6), dtutc2jdtdb(date(A)), idxs, params)
+    m = method.initial
+    function score(x)
+        abs(x[1]) <= π && abs(x[2]) < π/2 && all(isfinite, x) || return :outside
+        z = physicalcoordinates(A, x)
+        ρ, v = z[5], z[6]
+        ρ > 0 && insupport(m.domain, (ρ, v), ctx) || return :outside
+        lp = logprior(m.prior, (ρ, v), ctx)
+        lp == -Inf && return :outside
+        orbit = attributableorbit!(ctx, A, z, res, buffer, 0)
+        orbit isa Symbol && return orbit
+        m.bound && !rangebound(orbit.state, ctx) && return :outside
+        # Match the endpoint proposal support, without solving for the state
+        # from the endpoints or including the endpoint proposal density.
+        a, b = first(res), last(res)
+        r = norm(losvector(first(buffer.optical))) / au
+        s = norm(losvector(last(buffer.optical))) / au
+        u = SVector(ra(a), dec(a), r, ra(b), dec(b), s)
+        y = endpointcoordinates(proposal, u)
+        insupport(m.domain, (y[3], y[6]), ctx) || return :outside
+        maximum(abs, y[SVector(1, 2, 4, 5)]) <= method.nsigma || return :outside
+        # The native prior is per unit solid angle, angular rates, range
+        # and range rate. The state transformation cancels in this chart.
+        logdensity = orbit.loglikelihood + lp + x[5] + log(cos(x[2]))
+        return (; orbit.state, orbit.chi2, orbit.loglikelihood, logdensity)
+    end
+end
+
+"""
+    shortarcod(od, [params,] method::AttributableMCMC; kwargs...)
+
+Use the same options and convergence checks as [`MCMCRanging`](@ref).
+The first six diagnostics refer to RA relative to the anchor, declination
+[rad], east and north rates [rad/day], natural log of range in au and
+range rate [au/day]. Each transition evaluates the original observations
+without refitting the angular coordinates.
+"""
+shortarcod(od::OpticalODProblem, method::AttributableMCMC; kwargs...) =
+    shortarcod(od, Parameters(method), method; kwargs...)
+
+function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::AttributableMCMC;
+                    anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
+                    context = nothing, nchunks::Int = 1, mapchunks = map) where {D,T}
+    base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
+    trk = base.anchor
+    isnothing(trk) && throw(ArgumentError("AttributableMCMC requires a ranging anchor"))
+    m = method.initial
+    A = RangingFrame(trk, observerstates(date(trk), observatory(trk), params)..., params.bwdoffset)
+    ctx, work = rangingbuffer(base, A, last(m.domain.ρ), OpticalGaussian(), mapchunks)
+    proposal = endpointproposal(ctx, m)
+    failures = Dict{Symbol,Int}()
+    raster = rangingraster(ctx, A, m, work, failures, nchunks, mapchunks)
+    setup = chainproposal(A, raster, method.chains)
+    if !isnothing(setup)
+        score = attributablescore(ctx, A, proposal, method)
+        all(x -> mhpoint(score, x) isa NamedTuple, setup.starts) || (setup = nothing)
+    end
+    chains = samplechains(rng, setup, method, nchunks, mapchunks) do
+        attributablescore(ctx, A, proposal, method)
+    end
+    initial = (; method = m, timing_sigma, failures, accepted = count(>(0), raster.masses))
+    return chainsolution(ctx, method, initial, nothing, chains, nominal, context)
+end

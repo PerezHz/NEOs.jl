@@ -352,12 +352,16 @@ end
 # Rescore the perturbed orbit for nominal selection and reporting only.
 # Its likelihood is not a second factor in the range-plane weights.
 function scatterorbit!(rng, node, ctx, A, res, buffer)
-    @unpack od, params, idxs = ctx
     F = cholesky(Symmetric(node.covariance); check = false)
     issuccess(F) || return :covariance
     z = collect(node.z)
     z[1:4] .+= F.L * randn(rng, 4)
     all(isfinite, z) && abs(z[2]) < π/2 || return :domain
+    return attributableorbit!(ctx, A, z, res, buffer, node.orbit.id)
+end
+
+function attributableorbit!(ctx, A, z, res, buffer, id)
+    @unpack od, params, idxs = ctx
     jd = dtutc2jdtdb(date(A)) - z[5] / c_au_per_day
     bwd, fwd = propres!(res, od, attr2bary(A, z), jd, params; buffer, idxs)
     l = loglikelihood(OpticalGaussian(), res, ctx)
@@ -368,7 +372,7 @@ function scatterorbit!(rng, node, ctx, A, res, buffer)
     end
     state = bwdfwdeph(ctx.jd - JD_J2000, bwd, fwd, false, false)
     all(isfinite, state) || return :propagation
-    return ShortArcOrbit(node.orbit.id, state, sum(chi2, res), l)
+    return ShortArcOrbit(id, state, sum(chi2, res), l)
 end
 
 function rangesample(rng, ctx, A, method, raster, work, failures, nchunks, mapchunks)

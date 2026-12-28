@@ -458,6 +458,27 @@ individual draws, proposals used, acceptance flags and failure counts.
 No probabilities are assigned if initialization fails, a chain exceeds
 `maxfailures` or the chains fail the convergence checks.
 
+To check the same attributable prior independently of the endpoint
+solver, use:
+
+```julia
+method = AttributableMCMC(domain = plane, prior = AttributablePrior(plane))
+sol = shortarcod(od, method; rng = Xoshiro(42))
+```
+
+Use a systematic ranging grid only to initialize the chains and estimate
+the proposal covariance. Sample right ascension relative to the anchor,
+declination, east and north angular rates, log range and range rate jointly.
+The target in these coordinates includes the factors cos(declination)
+for solid angle and range for the change to log range. Evaluate the
+likelihood of all observations at each proposed orbit, without refitting
+the angles. Apply the same endpoint limits as in `MCMCRanging` and the
+range and rate limits at the anchor. For a direct comparison, use the
+same `domain`, `nsigma` and `AttributablePrior` for both methods, with
+the prior supported within `domain`. The first six diagnostics refer to
+the sampled coordinates; the last two and the convergence checks are
+unchanged.
+
 ### Orbital classes
 
 For any weighted short-arc solution, sum the masses of the orbits in each

@@ -25,11 +25,15 @@ struct MCMCRanging{S <: StatisticalRanging} <: AbstractShortArcMethod
     function MCMCRanging(; prior, chains::Int = 4, draws::Int = 10000, warmup::Int = 1500,
                          maxfailures::Int = 100, trials::Int = 4096, pilot::Int = trials ÷ 2,
                          maxiter::Int = 15, kwargs...)
-        chains >= 2 && draws >= 10 && warmup >= 0 && maxfailures >= 0 ||
-            throw(ArgumentError("Invalid number of chains, draws, warm-up or failure limit"))
+        checkchains(chains, draws, warmup, maxfailures)
         initial = StatisticalRanging(; prior, trials, pilot, maxiter, kwargs...)
         return new{typeof(initial)}(initial, chains, draws, warmup, maxfailures)
     end
+end
+
+function checkchains(chains, draws, warmup, maxfailures)
+    chains >= 2 && draws >= 10 && warmup >= 0 && maxfailures >= 0 ||
+        throw(ArgumentError("Invalid number of chains, draws, warm-up or failure limit"))
 end
 
 Parameters(m::MCMCRanging; kwargs...) = Parameters(m.initial; kwargs...)
@@ -47,35 +51,33 @@ function chainproposal(initial, proposal, chains)
     isnothing(w) && return nothing
     count(>(0), w) >= max(7, chains) || return nothing
     z = [endpointcoordinates(proposal, x.u) for x in initial.payload.origins]
+    return chainproposal(z, w, chains, 3)
+end
+
+function chainproposal(z, w, chains, rangeindex; angular = nothing)
     μ = sum(w[i] * z[i] for i in eachindex(w))
-    Σ = sum(w[i] * (z[i] - μ) * (z[i] - μ)' for i in eachindex(w))
-    F = cholesky(Symmetric(Matrix(Σ)); check = false)
+    Σ = Matrix(sum(w[i] * (z[i] - μ) * (z[i] - μ)' for i in eachindex(w)))
+    isnothing(angular) || (Σ[1:4, 1:4] .+= angular)
+    F = cholesky(Symmetric(Σ); check = false)
     issuccess(F) || return nothing
     # Disperse the starts in range and freeze both proposals before warm-up.
-    ids = sortperm(z; by = x -> x[3])
+    ids = sortperm(z; by = x -> x[rangeindex])
     cdf = cumsum(w[ids])
     starts = [z[ids[searchsortedfirst(cdf, p)]] for p in Base.range(0.03, 0.97; length = chains)]
     allunique(starts) || return nothing
-    independent = MvNormal(collect(μ), Symmetric(1.25^2 * Matrix(Σ)))
+    independent = MvNormal(collect(μ), Symmetric(1.25^2 * Σ))
     move = gaussianwalk(0.78 * F.L; independent, fraction = 0.25)
     return (; starts, move)
 end
 
-function endpointchains(rng, setup, ctx, proposal, target, offset, method, nchunks, mapchunks)
-    @unpack initial, chains, draws, warmup, maxfailures = method
+function samplechains(scorebuffer, rng, setup, method, nchunks, mapchunks)
+    isnothing(setup) && return nothing
+    @unpack chains, draws, warmup, maxfailures = method
     # Draw seeds in chain order, independently of the scheduling of chunks.
     seeds = rand(rng, UInt64, chains)
     chunks = Iterators.partition(1:chains, cld(chains, nchunks))
     results = mapchunks(chunks) do chunk
-        work = endpointbuffer(ctx, proposal)
-        function score(z)
-            insupport(initial.domain, (z[3], z[6]), ctx) || return :outside
-            maximum(abs, z[SVector(1, 2, 4, 5)]) <= initial.nsigma || return :outside
-            # The transformation from z to u is linear with constant determinant.
-            # The importance density of the initial draws does not enter here.
-            u = endpointvalues(proposal, z)
-            return endpointfit!(work, ctx, proposal, u, initial, target, offset)
-        end
+        score = scorebuffer()
         map(chunk) do j
             metropolishastings(Xoshiro(seeds[j]), score, setup.move, setup.starts[j];
                                draws, warmup, maxfailures)
@@ -113,12 +115,26 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::MC
                                                            rng, nchunks, mapchunks; pilotrange)
         setup = chainproposal(initial, proposal, method.chains)
     end
+    chains = samplechains(rng, setup, method, nchunks, mapchunks) do
+        work = endpointbuffer(ctx, proposal)
+        function score(z)
+            insupport(m.domain, (z[3], z[6]), ctx) || return :outside
+            maximum(abs, z[SVector(1, 2, 4, 5)]) <= m.nsigma || return :outside
+            # The transformation from z to u is linear with constant determinant.
+            # The importance density of the initial draws does not enter here.
+            u = endpointvalues(proposal, z)
+            return endpointfit!(work, ctx, proposal, u, m, target, params.bwdoffset)
+        end
+    end
+    return chainsolution(ctx, method, diagnostics(initial), first_attempt, chains, nominal, context)
+end
+
+function chainsolution(ctx, method, initial, first_attempt, chains, nominal, context)
+    T = typeof(ctx.jd)
     samples = ShortArcOrbit{T}[]
-    chains = stats = effective = weights = nothing
+    stats = effective = weights = nothing
     status = :initialization_failed
-    if !isnothing(setup)
-        chains = endpointchains(rng, setup, ctx, proposal, target, params.bwdoffset, method,
-                                nchunks, mapchunks)
+    if !isnothing(chains)
         if any(c -> c.status == :failure_limit, chains)
             status = :failure_limit
         else
@@ -140,9 +156,9 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::MC
             end
         end
     end
-    info = (; status, measure = :mcmc, method, initial = diagnostics(initial), first_attempt,
-             timing_sigma = initial.info.timing_sigma, mask = ctx.idxs, anchor = ctx.anchor,
+    info = (; status, measure = :mcmc, method, initial, first_attempt,
+             timing_sigma = initial.timing_sigma, mask = ctx.idxs, anchor = ctx.anchor,
              stats, effective, bwdoffset = ctx.params.bwdoffset)
-    sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload = (; chains))
+    sol = ShortArcSolution(ctx.od.dynamics, ctx.jd, samples, info; weights, payload = (; chains))
     return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
 end
