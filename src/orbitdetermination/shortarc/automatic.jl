@@ -9,6 +9,8 @@ energy and a positive-definite covariance. The formal geocentric range
 uncertainty divided by range must be below `max_range_fraction`.
 If each of two disconnected admissible range intervals carries at least
 5% of the sample weight, keep the ensemble instead (`:multiple_ranges`).
+For statistical and MCMC ranging with a bound prior, check geocentric
+ranges at the common epoch.
 
 This does not rule out several modes within one interval or guarantee
 linear predictions at later epochs. Reconsider it on each new arc.
@@ -24,27 +26,44 @@ struct AutomaticNominal <: AbstractNominalSelector
     end
 end
 
-# For systematic ranging use the angles fitted to the entire arc, not
-# just the anchor tracklet. Only the heliocentric escape boundary matters.
-function rangingintervals(sol::ShortArcSolution, params::Parameters{T}) where {T}
-    hasproperty(sol.payload, :region) && return rangedomain(sol.payload.region)
-    hasproperty(sol.payload, :raster) || return T[]
-    nodes = sol.payload.raster.nodes
-    isempty(nodes) && return T[]
-    anchor = diagnostics(sol).anchor
-    z = argmin(x -> x.orbit.chi2, nodes).z
-    A = AdmissibleRegion(date(anchor), z[1:4]..., T(NaN), observatory(anchor),
-                         Parameters(params; a_max = T(Inf)))
+boundranging(method) = false
+boundranging(::ManifoldOfVariations) = true
+boundranging(m::SystematicRanging) = m.bound
+boundranging(m::StatisticalRanging) =
+    m.prior isa Union{AttributablePrior, BoundedCartesianPrior} && m.prior.bound
+boundranging(m::Union{MCMCRanging, AttributableMCMC}) = boundranging(m.initial)
+
+# Use the angles fitted to the entire arc, not just the anchor tracklet.
+# Only the heliocentric escape boundary matters outside the MOV.
+function rangingintervals(sol::ShortArcSolution, params::Parameters{T}, earth = nothing) where {T}
+    if !isnothing(earth)
+        state = argmin(x -> x.chi2, orbits(sol)).state
+        t, site = jdtdb2dtutc(epoch(sol)), search_observatory_code("500")
+        angles = deg2rad.(cartesian2attributable(state - earth)[1:4])
+    elseif hasproperty(sol.payload, :region)
+        return rangedomain(sol.payload.region)
+    elseif hasproperty(sol.payload, :raster)
+        nodes = sol.payload.raster.nodes
+        isempty(nodes) && return T[]
+        anchor = diagnostics(sol).anchor
+        t, site = date(anchor), observatory(anchor)
+        angles = argmin(x -> x.orbit.chi2, nodes).z[1:4]
+    else
+        return T[]
+    end
+    A = AdmissibleRegion(t, angles..., T(NaN), site, Parameters(params; a_max = T(Inf)))
     return rangedomain(A)
 end
 
 function rangecomponents(sol::ShortArcSolution, params::Parameters)
     weights = sampleweights(sol)
-    (isnothing(weights) || isnothing(sol.payload)) && return nothing
+    isnothing(weights) && return nothing
     method = get(diagnostics(sol), :method, nothing)
-    method isa Union{ManifoldOfVariations, SystematicRanging} || return nothing
-    method isa SystematicRanging && !method.bound && return nothing
-    intervals = rangingintervals(sol, params)
+    boundranging(method) || return nothing
+    # Endpoint ranges and anchor ranges refer to different observers and epochs.
+    earth = method isa Union{StatisticalRanging, MCMCRanging, AttributableMCMC} ?
+        SVector{6}(params.eph_ea(epoch(sol) - JD_J2000)) : nothing
+    intervals = rangingintervals(sol, params, earth)
     length(intervals) == 4 && intervals[2] < intervals[3] || return nothing
     method isa SystematicRanging && intervals[3] >= last(method.domain.ρ) && return nothing
     split = (intervals[2] + intervals[3]) / 2
@@ -53,7 +72,9 @@ function rangecomponents(sol::ShortArcSolution, params::Parameters)
     p = sol.payload
     near = far = zero(split)
     for (i, w) in enumerate(weights)
-        ρ = if method isa ManifoldOfVariations
+        ρ = if !isnothing(earth)
+            euclid3D(orbits(sol)[i].state - earth)
+        elseif method isa ManifoldOfVariations
             p.nodes[i].z[5]
         elseif isnothing(p.origins)
             p.raster.cells[orbits(sol)[i].id].range

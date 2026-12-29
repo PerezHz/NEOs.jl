@@ -181,6 +181,27 @@ end
     @test components.near ≈ sum(r.masses[near])
     @test components.far ≈ sum(r.masses[.!near])
 
+    # Give each sampler the same two-component ensemble, without the raster.
+    # The geocentric split differs slightly but separates the same samples.
+    for bound in (true, false)
+        prior = AttributablePrior(method.domain; bound)
+        for sampler in (StatisticalRanging, MCMCRanging, AttributableMCMC)
+            m = sampler(; domain = method.domain, prior)
+            measure = m isa StatisticalRanging ? :cartesian_posterior : :mcmc
+            s = ShortArcSolution(sol.dynamics, epoch(sol), orbits(sol),
+                                 (; status = :success, measure, method = m);
+                                 weights = sampleweights(sol))
+            parts = NEOs.rangecomponents(s, p)
+            if bound
+                @test parts.near ≈ components.near
+                @test parts.far ≈ components.far
+                @test min(parts.near, parts.far) >= 0.05
+            else
+                @test isnothing(parts)
+            end
+        end
+    end
+
     # Reusing the original parameters must still cover the light time of
     # the distant component at the first observation.
     ctx = NEOs.ShortArcContext(problem, p)
