@@ -53,9 +53,7 @@ struct SystematicRanging{P} <: AbstractShortArcMethod
                                samples::Int = 1000, maxtrials::Int = 10samples,
                                conditional = true, broad = 0.02, chi = 5, maxiter::Int = 10)
         sampler in (:importance, :rejection, :raster) || throw(ArgumentError("Unknown sampler"))
-        priorcoordinates(prior) isa RangeCoordinates ||
-            throw(ArgumentError("Expected a range and range-rate prior"))
-        prior isa PowerLawRangePrior && iszero(prior.exponent) && (prior = prior.domain)
+        prior = rangeprior(prior)
         sampler == :rejection && prior != domain &&
             throw(ArgumentError("Rejection requires a flat prior on the search domain"))
         grid.scale == :log && first(domain.ρ) <= 0 &&

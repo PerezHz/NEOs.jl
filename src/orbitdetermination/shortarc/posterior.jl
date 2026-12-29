@@ -5,6 +5,13 @@ struct CartesianCoordinates end
 priorcoordinates(prior) = RangeCoordinates()
 priorcoordinates(::BoundedCartesianPrior) = CartesianCoordinates()
 
+function rangeprior(prior)
+    priorcoordinates(prior) isa RangeCoordinates ||
+        throw(ArgumentError("Expected a range and range-rate prior"))
+    # Treat a zero power as flat also when checking the search limits.
+    return prior isa PowerLawRangePrior && iszero(prior.exponent) ? prior.domain : prior
+end
+
 """
     AttributablePrior(prior; bound = true)
 
@@ -17,8 +24,7 @@ struct AttributablePrior{P}
     prior::P
     bound::Bool
     function AttributablePrior(prior; bound::Bool = true)
-        priorcoordinates(prior) isa RangeCoordinates ||
-            throw(ArgumentError("Expected a range and range-rate prior"))
+        prior = rangeprior(prior)
         new{typeof(prior)}(prior, bound)
     end
 end

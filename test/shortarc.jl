@@ -588,6 +588,18 @@ end
     @test d.edge_mass >= 0.01
     @test m.domain == domain
 
+    # Equivalent flat priors must extend over the same range and draw the same orbits.
+    power = AttributablePrior(PowerLawRangePrior(domain, 0); bound = false)
+    same = StatisticalRanging(; prior = power, trials = m.trials, maxiter = m.maxiter)
+    extended = shortarcod(pair, p, same; rng = Xoshiro(89))
+    @test diagnostics(extended).domain == d.domain
+    @test orbits(extended) == orbits(auto)
+    @test sampleweights(extended) == sampleweights(auto)
+    @test MCMCRanging(; prior = power) == MCMCRanging(; prior)
+    @test AttributableMCMC(; prior = power) == AttributableMCMC(; prior)
+    logrange = AttributablePrior(PowerLawRangePrior(domain, -1))
+    @test NEOs.ranginglimits(StatisticalRanging(prior = logrange)) == (domain, false)
+
     # Rebuild the initial proposal on the new domain, preserving the
     # angular limits, chain settings and the bound-orbit flag.
     opts = (; chains = 2, draws = 20, warmup = 3, maxfailures = 2, nsigma = 2.5, extend = false)
