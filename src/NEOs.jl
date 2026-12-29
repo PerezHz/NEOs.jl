@@ -5,6 +5,7 @@ import Base: RefValue, isless, show, string, getindex, in, zero,
 import Dates: datetime2julian
 import Distributions: pdf
 import LinearAlgebra: issuccess
+import MCMCDiagnosticTools
 import PlanetaryEphemeris as PE
 import PlanetaryEphemeris: semimajoraxis, eccentricity, inclination, argperi, longascnode,
        meanmotion, meananomaly, timeperipass, numberofbodies, selecteph
@@ -22,7 +23,8 @@ using AstroMOID: wisric_moid
 using DataFrames: AsTable, DataFrame, nrow, groupby, combine
 using Dates: epochms2datetime
 using DelimitedFiles: readdlm
-using Distributions: Chisq, MvNormal, Normal, Uniform, cdf, quantile
+using Distributions: Chisq, LogUniform, MixtureModel, MvNormal, Normal, Uniform, cdf, logpdf,
+                     quantile, truncated
 using Healpix: Resolution, ang2pixRing
 using HORIZONS: smb_spk
 using LinearAlgebra: inv!
@@ -38,7 +40,7 @@ using PlanetaryEphemeris: au, su, ea, mo, yr, RE, Rx, Ry, Rz, R_sun, α_p_sun,
       allocate_c2t_jpl_de440
 using Preferences: @load_preference, @set_preferences!
 using QuadGK: quadgk
-using Random: AbstractRNG, default_rng, randn!
+using Random: AbstractRNG, Xoshiro, default_rng, randn!
 using Roots: Bisection, find_zero, find_zeros
 using SatelliteToolboxTransformations: DCM, EARTH_ANGULAR_SPEED, EopIau1980, EopIau2000A,
       GCRF, ITRF, J2000, JD_J2000, OrbitStateVector, PEF, TIRS, T_ECIs, T_ECIs_IAU_2006,
@@ -115,12 +117,13 @@ export BKFrame, BKOrbit, bary2bk, bk2bary, bklinear, bkmethod
 export AbstractIODMethod, Gauss, BernsteinKhushalani, TooShortArc
 export jtls, initialorbitdetermination, orbitdetermination, linkage
 export AbstractShortArcMethod, AbstractShortArcSolution, ShortArcSolution, ShortArcOrbit,
-       shortarcod, orbits, sampleweights, diagnostics, nominalorbit
+       shortarcod, orbits, sampleweights, diagnostics, nominalorbit, orbitprobabilities
 export AbstractNominalSelector, NoNominal, AutomaticNominal, MinimumChiSquare, NearestSkyMedian,
        MinimumExpectedLoss, SelectionContext, selectnominal, predictsky
 export skycontours
 export MOVGrid, ManifoldOfVariations, ConfidenceSet, MOVSurface
-export SystematicRanging, FlatRangePrior
+export SystematicRanging, FlatRangePrior, PowerLawRangePrior
+export StatisticalRanging, MCMCRanging, AttributableMCMC, BoundedCartesianPrior, AttributablePrior
 # Impact monitoring
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
        valsecchi_circle

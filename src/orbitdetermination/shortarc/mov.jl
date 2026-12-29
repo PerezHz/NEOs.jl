@@ -259,7 +259,7 @@ function rangingcontext(od, params, anchor, timing_sigma, nchunks; prefer_full_a
     return ctx, timing_sigma
 end
 
-function rangingbuffer(ctx, A, ρmax, likelihood, mapchunks)
+function rangingoffset(ctx, ρmax, likelihood, mapchunks)
     @unpack od, params = ctx
     offset = params.bwdoffset + ρmax / c_au_per_day
     p = Parameters(params; bwdoffset = offset)
@@ -275,7 +275,11 @@ function rangingbuffer(ctx, A, ρmax, likelihood, mapchunks)
         p = Parameters(p; eph_su = EphemerisEvaluationBuffer(p.eph_su, tlim, p.order).eph,
                           eph_ea = EphemerisEvaluationBuffer(p.eph_ea, tlim, p.order).eph)
     end
-    ctx = ShortArcContext(od, p, ctx.anchor, ctx.jd, ctx.idxs)
+    return ShortArcContext(od, p, ctx.anchor, ctx.jd, ctx.idxs)
+end
+
+function rangingbuffer(ctx, A, ρmax, likelihood, mapchunks)
+    ctx = rangingoffset(ctx, ρmax, likelihood, mapchunks)
     work = mapchunks === map ? AttributableBuffer(ctx, A) : nothing
     return ctx, work
 end

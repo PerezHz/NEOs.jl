@@ -338,9 +338,237 @@ truncates a likely solution. A small edge mass does not rule out an
 unresolved mode. For predictions, allow enough backward propagation
 time for light to travel from the most distant members.
 
+### Statistical ranging
+
+Instead of fitting four angular coordinates at each range and range rate,
+draw two directions and two distances following
+[Virtanen, Muinonen and Bowell (2001)](https://doi.org/10.1006/icar.2001.6592).
+We fix the first and last accepted observations. Solve for the state at the
+midpoint using the same optical model as for the residuals. Neither a tracklet
+velocity nor a preliminary orbit is required.
+
+```julia
+using Random: Xoshiro
+
+prior = BoundedCartesianPrior(rmin = 0.0, rmax = 10.0, vmax = 1.0, bound = true)
+method = StatisticalRanging(; prior, trials = 1000)
+sol = shortarcod(od, method; rng = Xoshiro(42))
+diagnostics(sol)
+```
+
+The prior above is flat in Cartesian phase volume, subject to limits on
+heliocentric distance [au], speed [au/day] and orbital energy. The sampling
+box is separate: `domain` limits the first range and the change in range
+divided by the observing span. At each endpoint, transform two angular
+deviates between `-nsigma` and `nsigma` by the Cholesky factor of the
+measurement covariance. The full likelihood includes all accepted positions,
+including both endpoints, and any observer position uncertainty.
+
+By default, draw the angular deviates independently from a standard normal
+truncated at five standard deviations per coordinate (`nsigma = 5`).
+Use `angles = :uniform` for uniform draws instead.
+
+For a single ground-based tracklet with at least three accepted positions,
+use `angles = :guided` to draw the four endpoint errors together. Fit constant
+angular motion to the accepted positions using their measurement covariances.
+Draw from the resulting Gaussian with probability 0.9 and from independent
+standard normals otherwise. Discard draws outside the same angular limits
+and use the full mixture density for the importance weights. The constant
+motion guides the draws only, not the orbit propagation or the likelihood.
+For other arcs use the independent Gaussian proposal.
+
+With at least four accepted pilot orbits, use their intermediate residuals
+to check whether curvature makes the constant motion fit a poor guide.
+At each pair of ranges, approximate the conditional angular distribution
+by a Gaussian. Compare the log second moments of the importance weights
+for the guided and independent Gaussians, ignoring truncation and the
+mixture for this check only. Average the differences over the pilot,
+integrating out the angular errors. Switch to independent draws if the
+estimated increase exceeds one standard error. Inspect
+`diagnostics(sol).angles` for the proposal used after the pilot.
+
+If the guide is retained, fit the four conditional means ``m`` from the pilot
+by least squares, ``\rho m = \rho b_0 + b_1 + v b_2``, where ``\rho`` is the
+first range and ``v`` is the range difference divided by the observing span.
+Use ``b_0 + b_1/\rho + b_2 v/\rho`` as the mean of the guided component for
+each subsequent draw, keeping its covariance fixed. If the fit is rank
+deficient, keep the constant motion mean.
+
+The range and rate proposal is uniform unless a pilot is requested:
+
+```julia
+method = StatisticalRanging(; prior, trials = 1024, pilot = 256)
+```
+
+Here the first 256 trials do not enter the posterior. Draw their angular
+deviates uniformly within ±`min(3, nsigma)`. Set `nsigma = 3` to use the
+previous three-sigma limits for both the pilot and the final sample.
+Draw each pilot range uniformly in log range with probability
+`pilot_log_fraction` (default 0.2) and uniformly in range otherwise.
+This gives nearby solutions more
+chances to enter the box. The rates remain uniform. Set `pilot_log_fraction = 0`
+to use only uniform ranges. A zero lower range limit, fewer than four
+pilot trials or `broad = 1` also gives a uniform pilot.
+
+Enclose the accepted pilot draws in a box, extend each side by 10% of
+the sampled span and clip to the original domain. Of the remaining 768
+trials, draw a fraction `broad` (default 0.1) from the full domain and
+the rest from this box. Use the full domain alone if fewer than four
+pilot draws survive or the box has zero area. Inspect `diagnostics(sol).pilot`
+for the pilot counts and `diagnostics(sol).box` for the smaller domain.
+The weights use the full mixture density, including both contributions
+inside the box. Neither option changes the prior.
+
+If at least 2% of the posterior mass falls in or above the upper 5% of
+the box's range interval, increase the upper range by 20% of the interval
+width, without exceeding the domain. If the box grows, discard the 768
+draws and draw 768 replacements once, using the new mixture density.
+`diagnostics(sol).box_retry` gives the original box, edge mass and counts
+when this happens. This does not change the range rate limits or the prior,
+and is independent of the global domain extension controlled by `max_range`.
+
+Let `F` map a Cartesian state to the two sets of east and north residuals and
+geometric ranges. Divide the posterior by the density of the draw and by
+`abs(det(dF/dx))` to obtain the importance weight. The latter factor is the
+change of variables from state to endpoint coordinates, not the MOV surface
+factor. See [Virtanen et al. (2005), Eq. 2.15](https://doi.org/10.1017/S1743921304008713).
+Use `predictsky` without additional conditional draws.
+
+To use the same range and range-rate prior as systematic ranging, specify
+how to distribute the other four coordinates:
+
+```julia
+plane = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
+method = StatisticalRanging(prior = AttributablePrior(plane), trials = 10000)
+```
+
+`AttributablePrior` requires a ranging anchor. It is uniform in solid angle
+and in the east and north angular rates. The range and instantaneous range
+rate refer to the anchor, not the endpoint proposal. At fixed time the
+Cartesian volume element contains a factor ``\rho^4``: two powers from
+position and two from transverse velocity. The prior divides by this
+factor and accounts for propagation and the change in emission time.
+The endpoint Jacobian in the importance weight is still required.
+
+By default each sampled state must be heliocentrically bound. Pass
+`AttributablePrior(plane; bound = false)` to remove this restriction.
+Identical range priors need not yield identical distributions: systematic
+ranging weights the best angular fit at each range and rate, whereas
+statistical ranging integrates over the angular uncertainty.
+
+Only the local solution reached from the short-time initial estimate is
+sampled. No weights can recover solutions outside the box or on another
+branch. Check `diagnostics(sol).effective`, `outside` and `failures` before
+interpreting the ensemble. A small effective sample size can occur even
+when all the endpoint solves converge.
+
+### Markov chain Monte Carlo ranging
+
+Use `MCMCRanging` to sample the same endpoint posterior with several
+Metropolis-Hastings chains:
+
+```julia
+using Random: Xoshiro
+plane = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
+method = MCMCRanging(prior = AttributablePrior(plane))
+sol = shortarcod(od, method; rng = Xoshiro(42))
+diagnostics(sol).status, diagnostics(sol).stats
+```
+
+By default the initial pilot for `MCMCRanging` is uniform in range.
+Use the weighted statistical ranging sample to start the chains at
+different range quantiles and estimate a common covariance. Keep the
+proposals fixed during warm-up and sampling. Even when many pilot orbits
+survive, concentrated weights can give two chains the same starting orbit.
+If initialization fails, retry once with a pilot uniform in log range,
+provided the lower range limit is positive, the pilot can narrow the
+proposal and `pilot_log_fraction < 1`. Only the discarded pilot changes
+distribution.
+Inspect `diagnostics(sol).first_attempt` for the original counts on retry.
+
+If the Gaussian initializer still has an effective sample size below 1%
+of the non-pilot trials, try guided endpoint errors once on an eligible
+tracklet. Keep the pilot range distribution and use the guided proposal
+only if it improves the effective sample size and supplies distinct
+starts. Inspect `diagnostics(sol).initial.guided_retry` for the two
+effective sample sizes and `diagnostics(sol).initial.angles` for the
+proposal used.
+
+Choose a Gaussian random walk or an independent Gaussian draw at each
+step and apply the Hastings ratio for the chosen proposal.
+The target includes the endpoint Jacobian,
+but not the proposal density of the initial statistical ranging sample.
+
+By default, discard 1500 warm-up transitions and check 10000 draws in each
+of four chains. Check the two whitened angular residuals and range at the
+first epoch, the two whitened angular residuals and range difference per
+day at the last epoch, then heliocentric eccentricity and perihelion
+distance. Require split R-hat at most 1.01 and bulk and tail effective
+sample sizes of at least 400 for each quantity. These checks cannot rule
+out a missed mode or a branch outside the sampling domain.
+
+If all chains moved but the checks fail, continue each chain once for
+another `draws` transitions with the same proposal and random stream.
+Do not repeat warm-up or reset the failure counts. Check the combined
+draws before assigning probabilities. Inspect `diagnostics(sol).extended`
+to see whether the chains were extended. Set `extend = false` in either
+MCMC constructor to keep a fixed number of draws.
+
+On success, all retained draws have equal mass, including repetitions
+after rejected proposals. A `:partial` result also passed the chain checks
+but encountered numerical failures. Inspect `sol.payload.chains` for the
+individual draws, proposals used, acceptance flags and failure counts.
+No probabilities are assigned if initialization fails, a chain exceeds
+`maxfailures` or the chains fail the convergence checks.
+
+To check the same attributable prior independently of the endpoint
+solver, use:
+
+```julia
+method = AttributableMCMC(domain = plane, prior = AttributablePrior(plane))
+sol = shortarcod(od, method; rng = Xoshiro(42))
+```
+
+Use a systematic ranging grid only to initialize the chains and estimate
+the proposal covariance. Sample right ascension relative to the anchor,
+declination, east and north angular rates, log range and range rate jointly.
+The target in these coordinates includes the factors cos(declination)
+for solid angle and range for the change to log range. Evaluate the
+likelihood of all observations at each proposed orbit, without refitting
+the angles. Apply the same endpoint limits as in `MCMCRanging` and the
+range and rate limits at the anchor. For a direct comparison, use the
+same `domain`, `nsigma` and `AttributablePrior` for both methods, with
+the prior supported within `domain`. The first six diagnostics refer to
+the sampled coordinates; the last two and the convergence checks are
+unchanged.
+
+### Orbital classes
+
+For any weighted short-arc solution, sum the masses of the orbits in each
+class at the solution epoch:
+
+```julia
+p = orbitprobabilities(sol, params)
+score = 100 * p.neo
+p.atira, p.aten, p.apollo, p.amor
+orbitprobabilities(sol, params; classes = (high_inclination = x -> x.i > 30,))
+```
+
+The score is the percentage of the mass with heliocentric perihelion
+distance below 1.3 au. It depends on the sampling measure, prior and
+search limits. It is not a population-based digest2 score. Check the
+weights and convergence before interpreting it.
+
+The defaults use the [JPL orbital cuts](https://ssd-api.jpl.nasa.gov/doc/sbdb_filter.html)
+with the outer belt, Centaur and trans-Neptunian bins restricted to
+non-NEOs. These are geometric groups, not identifications. The groups
+need not sum to one: the NEO fraction includes its subgroups, and an
+unbound orbit can also have a small perihelion distance. An unweighted
+confidence set does not define class probabilities.
+
 ### Automatic nominal orbit
 
-Pass `nominal = AutomaticNominal()` to either ranging method to try a
+Pass `nominal = AutomaticNominal()` to a short-arc method to try a
 six-parameter least-squares fit at the common epoch, without rejecting
 observations. For example:
 

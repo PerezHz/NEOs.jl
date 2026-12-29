@@ -11,6 +11,7 @@ testfiles = (
     "orbitdetermination.jl",
     "bk.jl",
     "shortarc.jl",
+    "metropolis.jl",
     "mov.jl",
     "systematicranging.jl",
     "impactmonitoring.jl",

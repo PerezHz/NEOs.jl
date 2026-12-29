@@ -12,6 +12,13 @@ const pair = ODProblem(newtonian!, obs[1:2]; debias = ZeroDebiasing)
 const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
 
 @testset "Range-plane density" begin
+    @test_throws ArgumentError PowerLawRangePrior(domain, NaN)
+    @test_throws ArgumentError PowerLawRangePrior(FlatRangePrior((0., 1.), domain.vρ), -1)
+    @test SystematicRanging(; domain, prior = PowerLawRangePrior(domain, 0),
+                            sampler = :rejection).prior == domain
+    prior = PowerLawRangePrior(domain, -1)
+    @test NEOs.logprior(prior, (0.001, -0.002), nothing) ≈ -log(0.001)
+    @test NEOs.logprior(prior, (0.001, 0.), nothing) == -Inf
     @test_throws ArgumentError SystematicRanging(samples = 0)
     @test_throws ArgumentError SystematicRanging(broad = 0)
     @test_throws ArgumentError SystematicRanging(sampler = :unknown)
@@ -32,6 +39,10 @@ const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
         @test r.edge ≈ 1 - inner * 3/5 atol = 1e-7
         @test sum(r.probs) ≈ 1
         @test count(>(0), r.probs) == length(r.nodes)
+        tilted = SystematicRanging(; grid = g, domain, prior, bound = false, sampler = :raster)
+        weighted = shortarcod(pair, tilted)
+        masses = [x.area / x.z[5] for x in weighted.payload.raster.nodes]
+        @test sampleweights(weighted) ≈ masses ./ sum(masses) rtol = 1e-6
     end
     # Profile weights omit both the MOV area factor and any conditional
     # covariance determinant. Refinement must not count coarse cells twice.
@@ -169,6 +180,27 @@ end
     @test min(components.near, components.far) > 0
     @test components.near ≈ sum(r.masses[near])
     @test components.far ≈ sum(r.masses[.!near])
+
+    # Give each sampler the same two-component ensemble, without the raster.
+    # The geocentric split differs slightly but separates the same samples.
+    for bound in (true, false)
+        prior = AttributablePrior(method.domain; bound)
+        for sampler in (StatisticalRanging, MCMCRanging, AttributableMCMC)
+            m = sampler(; domain = method.domain, prior)
+            measure = m isa StatisticalRanging ? :cartesian_posterior : :mcmc
+            s = ShortArcSolution(sol.dynamics, epoch(sol), orbits(sol),
+                                 (; status = :success, measure, method = m);
+                                 weights = sampleweights(sol))
+            parts = NEOs.rangecomponents(s, p)
+            if bound
+                @test parts.near ≈ components.near
+                @test parts.far ≈ components.far
+                @test min(parts.near, parts.far) >= 0.05
+            else
+                @test isnothing(parts)
+            end
+        end
+    end
 
     # Reusing the original parameters must still cover the light time of
     # the distant component at the first observation.
