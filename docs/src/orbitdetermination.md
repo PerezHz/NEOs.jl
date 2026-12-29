@@ -606,7 +606,7 @@ Check `isempty(orbits(sol))` before making predictions.
 
 ### Sky probability contours
 
-Use `skycontours` on the weighted predictions from either method.
+Use `skycontours` on the weighted predictions from any sampling method.
 For the MOV, include the conditional draws when calling `predictsky`.
 Systematic ranging already includes them by default. Choose a receiving
 epoch by column index, or omit the index for a single epoch.
@@ -618,10 +618,23 @@ c = skycontours(sky, 1; levels = (0.68, 0.95), rng = Xoshiro(42))
 c.time, c.observer
 c.areas                       # square arcminutes, in the order of c.levels
 
-# At the time and station of a follow-up observation:
-rank = c(rad2deg(ra(obs)), rad2deg(dec(obs)))
+# For an independent follow-up obs at this time and station:
+Γ = covariances(SourceWeights([obs]), 1)
+pred = skycontours(sky, 1; measurement_covariance = Γ, rng = Xoshiro(42))
+rank = pred(rad2deg(ra(obs)), rad2deg(dec(obs)))
 inside95 = rank < 0.95
 ```
+
+Use `c` for the object's position and `pred` for the measured position. For
+example, before obtaining a follow-up you can use `radeccovariance(0.3, 0.2)`
+for independent east and north errors of 0.3 and 0.2 arcseconds. The optional
+third argument is their correlation. Use only the new measurement's covariance;
+the orbital distribution already accounts for the observations used in the fit.
+
+Each spherical kernel is convolved with the Gaussian measurement error in
+its own local equal-area plane. This adds the covariance in (RA cos Dec, Dec)
+to the kernel's isotropic variance without changing its probability mass.
+The approximation is for small astrometric errors. No orbit is propagated again.
 
 The value at a position is the estimated probability at **higher** density,
 not the probability of the position itself. For example, a rank of 0.80 is

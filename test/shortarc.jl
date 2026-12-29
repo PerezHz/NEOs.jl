@@ -32,6 +32,34 @@ const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
     @test c(180, 0) == 1
     @test_throws ArgumentError c(0, 91)
 
+    # Independent circular measurement errors add in variance, not width.
+    Γ = radeccovariance(0.02, 0.02)
+    p = skycontours(sky; measurement_covariance = Γ, rng = Xoshiro(456))
+    @test p.measurement_covariance == Γ
+    @test p.areas ≈ 5 .* c.areas
+    @test p(0.01/3600, 0) ≈ 1-exp(-0.1) atol = 0.01
+    z = skycontours(sky; measurement_covariance = zeros(2, 2), rng = Xoshiro(456))
+    @test z.densities == c.densities
+    @test z.areas == c.areas
+    @test isnothing(z.measurement_covariance)
+
+    # Check the area and density ranks against a correlated Gaussian across
+    # zero RA. At 60 degrees declination a second of arc east spans two in RA.
+    high = merge(sky, (; data = fill((ra = 0., dec = 60.), 8, 1)))
+    Γ = radeccovariance(0.6, 0.3, 0.5)
+    p = skycontours(high; measurement_covariance = Matrix(Γ), rng = Xoshiro(43))
+    Σ = Γ + 0.01^2 * I
+    @test p.areas ≈ -2π * sqrt(det(Σ))/3600 .* log1p.(-p.levels) rtol = 0.03
+    for x in ([0.6, 0.3], [-0.6, 0.3], [0., 0.3])
+        rank = p(mod(2x[1]/3600, 360), 60+x[2]/3600)
+        @test rank ≈ 1-exp(-dot(x, Σ \ x)/2) atol = 0.01
+    end
+    @test p(180, -60) == 1
+    @test_throws DimensionMismatch skycontours(sky; measurement_covariance = zeros(3, 3))
+    for bad in ([1. 0.; 1. 1.], [1. 2.; 2. 1.], [NaN 0.; 0. 1.], [Inf 0.; 0. 1.])
+        @test_throws ArgumentError skycontours(sky; measurement_covariance = bad)
+    end
+
     # Two disjoint patches with the same width and unequal masses. The
     # more probable patch alone contains 68%, but not 95%.
     two = merge(sky, (; masses = repeat([0.225, 0.025]; inner = 4)))
@@ -41,6 +69,10 @@ const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
     @test 0.68 < d(0, 90) == d(195, 90) < 0.95
     @test d(0, 45) > 0.95
     @test c(0, 90) == 1
+    pred = skycontours(two; measurement_covariance = Γ, draws = 8192, rng = Xoshiro(1))
+    @test pred(0, 0) < 0.68
+    @test 0.68 < pred(0, 90) == pred(195, 90) < 0.95
+    @test pred(0, 45) > 0.95
     @test_throws ArgumentError skycontours(merge(two, (; masses = nothing)))
     @test_throws ArgumentError skycontours(two; levels = (0., 1.))
     @test_throws ArgumentError skycontours(two; draws = 0)
