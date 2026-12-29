@@ -50,7 +50,7 @@ jobs:
           for project in (".", "scripts/neocp")
               Pkg.activate(project)
               Pkg.add(url="https://github.com/PerezHz/TaylorIntegration.jl.git",
-                      rev="97c6ad7e77746fb818e8efe8eaba37c8808111a1")
+                      rev="98ad10073c4f7a97889082a924509aa58d7cf9ba")
           end
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
