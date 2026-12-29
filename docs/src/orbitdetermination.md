@@ -576,6 +576,10 @@ observations. For example:
 sol = shortarcod(od, method; nominal = AutomaticNominal(), rng = Xoshiro(42))
 orbit = nominalorbit(sol)
 sol.nominal.status, sol.nominal.score
+for mode in sol.nominal.modes
+    @show mode.chi2 mode.fraction
+    display(mode.orbit)
+end
 ```
 
 The example uses systematic ranging. Omit `rng` for the manifold of
@@ -584,8 +588,19 @@ positive residual degrees of freedom, a bound heliocentric solution,
 an acceptable chi-square and a positive-definite covariance. The score is
 the formal fractional geocentric range uncertainty, when available.
 The default limit of 0.1 is a heuristic, not a coverage guarantee.
-Recheck the decision at each update. A local solution can miss another
-mode or become nonlinear during propagation. `predictsky(sol, ...)` always
+
+When a ranging anchor is available, the selector also fits the angular
+coordinates and range rate at fixed ranges to find additional starting
+points. `sol.nominal.modes` lists distinct, bound fits that pass the
+chi-square test, in order of increasing chi-square, even if their range
+uncertainties are large. Two fits within one unit of Mahalanobis distance
+using the sum of their Cartesian covariances count as the same solution.
+For competing minima within the two-parameter
+delta chi-square threshold (9.21 at the default significance of 0.99),
+the status is `:multiple_modes` and `nominalorbit(sol)` returns `nothing`.
+The fits do not carry probabilities. A finite search can miss a minimum.
+
+Recheck the decision at each update. `predictsky(sol, ...)` always
 uses the original ensemble, even if a nominal orbit is available.
 Check `isempty(orbits(sol))` before making predictions.
 

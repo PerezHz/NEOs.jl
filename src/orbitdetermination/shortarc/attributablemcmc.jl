@@ -158,7 +158,7 @@ function rangingtrial(od, params, method::AttributableMCMC, anchor, timing_sigma
     trk = base.anchor
     isnothing(trk) && throw(ArgumentError("AttributableMCMC requires a ranging anchor"))
     m = method.initial
-    A = RangingFrame(trk, observerstates(date(trk), observatory(trk), params)..., params.bwdoffset)
+    A = RangingFrame(base)
     ctx, work = rangingbuffer(base, A, last(m.domain.ρ), OpticalGaussian(), mapchunks)
     proposal = endpointproposal(ctx, m)
     failures = Dict{Symbol,Int}()

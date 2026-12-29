@@ -133,6 +133,7 @@ end
     h = nominalorbit(sol)
     @test sol.nominal.status == :success
     @test h isa LeastSquaresOrbit
+    @test only(sol.nominal.modes).orbit === h
     @test epoch(h) + NEOs.JD_J2000 ≈ epoch(sol) atol = 1e-9 rtol = 0
     @test all(!NEOs.isoutlier, h.ores)
     @test isposdef(Symmetric(NEOs.covariance(h)))
@@ -142,6 +143,7 @@ end
     strict = AutomaticNominal(max_range_fraction = 1e-5)
     other = shortarcod(problem, p, m; nominal = strict)
     @test other.nominal.status == :uncertain_range
+    @test only(other.nominal.modes).fraction == sol.nominal.score
     @test isnothing(nominalorbit(other))
     @test orbits(other) == orbits(sol)
     @test sampleweights(other) == sampleweights(sol)
@@ -163,6 +165,29 @@ end
     @test length(fit.ores) == length(data)
     @test covariances(fit) == covariances(h)
     @test NEOs.opticalindices.(fit.tracklets) == NEOs.opticalindices.(h.tracklets)
+end
+
+@testset "Competing nominal orbits" begin
+    # MPC ADES positions for 2010 BK37. A coarse grid can miss both
+    # near-Earth minima even though each passes the range uncertainty cut.
+    data = read_optical_ades(joinpath(@__DIR__, "data", "2010BK37.psv"))
+    problem = ODProblem(newtonian!, data; weights = SourceWeights)
+    method = SystematicRanging(grid = MOVGrid(size = (12, 12), refine = false),
+                               sampler = :raster)
+    params = Parameters(method; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+    sol = shortarcod(problem, params, method; nominal = AutomaticNominal())
+    @test sol.nominal.status == :multiple_modes
+    @test isnothing(nominalorbit(sol))
+    modes = sol.nominal.modes
+    @test length(modes) == 3
+    @test [m.chi2 for m in modes] ≈ [10.670, 12.191, 13.887] atol = 0.01
+    earth = params.eph_ea(epoch(sol) - NEOs.JD_J2000)
+    @test all(x -> norm(x.state[1:3] - earth[1:3]) > 0.25, orbits(sol))
+    @test isnothing(NEOs.rangecomponents(sol, params))
+    ranges = [norm(m.orbit()[1:3] - earth[1:3]) for m in modes]
+    @test ranges ≈ [0.14759, 2.21302, 0.03683] atol = 0.001
+    @test all(m -> m.fraction < 0.1 && isposdef(Symmetric(NEOs.covariance(m.orbit))), modes)
+    @test all(m -> m.orbit.optical == data && all(!NEOs.isoutlier, m.orbit.ores), modes)
 end
 
 @testset "Disconnected raster samples" begin

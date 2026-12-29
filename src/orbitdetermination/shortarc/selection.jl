@@ -16,14 +16,18 @@ struct MinimumExpectedLoss{L} <: AbstractNominalSelector
 end
 
 """Result of a nominal-orbit selection at a common epoch [JD TDB]."""
-struct NominalSelection{O, R, S, T}
+struct NominalSelection{O, R, S, T, M}
     status::Symbol
     orbit::O
     origin::Symbol
     rule::R
     score::S
     epoch::T
+    modes::M
 end
+
+NominalSelection(status, orbit, origin, rule, score, epoch) =
+    NominalSelection(status, orbit, origin, rule, score, epoch, ())
 
 nominalorbit(choice::NominalSelection) = choice.orbit
 
