@@ -542,6 +542,34 @@ the prior supported within `domain`. The first six diagnostics refer to
 the sampled coordinates; the last two and the convergence checks are
 unchanged.
 
+### Profile ranging
+
+Use `ProfileRanging` to draw independent importance samples with the same
+prior and limits as `AttributableMCMC`. Specify the same `nsigma` for a
+direct comparison: the defaults are 5 and 3, respectively.
+
+```julia
+using Random: Xoshiro
+plane = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
+method = ProfileRanging(domain = plane, trials = 2000)
+sol = shortarcod(od, method; rng = Xoshiro(42))
+info = diagnostics(sol)
+info.accepted, info.effective, info.outside, info.failures
+```
+
+At each of 64 logarithmically spaced ranges, fit the range rate and the
+four angular coordinates. The lower range limit must be positive.
+Use the fitted profile and local minima to propose ranges, retaining a
+log-uniform component over the full domain. Near the solar escape speed,
+use the conditional angular covariance to estimate the probability of a
+bound orbit. This approximation affects only the proposal. Evaluate the
+observations, prior and bound-orbit condition for each draw and divide by
+the proposal density to obtain its importance weight.
+
+`trials` includes rejected draws. Check the effective sample size before
+interpreting the weights: even a large accepted sample can be dominated
+by a few orbits. Use `predictsky` without additional conditional draws.
+
 ### Orbital classes
 
 For any weighted short-arc solution, sum the masses of the orbits in each

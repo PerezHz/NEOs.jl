@@ -162,9 +162,7 @@ function profileproposal(ctx, A, m, work, nchunks, mapchunks)
     lo, hi = m.domain.ρ
     limits = m.domain.vρ
     n = m.grid.size[1]
-    # The broad component still covers the entire domain below the scan.
-    start = max(lo, min(0.003, hi/n))
-    ranges = exp.(Base.range(log(start), log(hi); length = n))
+    ranges = exp.(Base.range(log(lo), log(hi); length = n))
     set_od_order(typeof(ctx.jd), 1)
     parts = mapchunks(Iterators.partition(ranges, cld(n, nchunks))) do chunk
         local buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work

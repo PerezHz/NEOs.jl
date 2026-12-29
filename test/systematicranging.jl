@@ -208,6 +208,13 @@ end
     problem = ODProblem(newtonian!, data; weights = SourceWeights)
     m = ProfileRanging(trials = 512)
     p = Parameters(m; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+    # The first eight positions of 2024 BX1 require fitting the angular
+    # coordinates below 0.003 au even with the default 5 au upper limit.
+    close = ODProblem(newtonian!, bx1; debias = ZeroDebiasing)
+    near = shortarcod(close, p, m; rng = Xoshiro(42), max_range = 5)
+    @test diagnostics(near).effective > 10
+    @test minimum(o -> o.chi2, orbits(near)) < 10
+
     sol = shortarcod(problem, p, m; rng = Xoshiro(342), max_range = 5)
     info = diagnostics(sol)
     w = sampleweights(sol)
