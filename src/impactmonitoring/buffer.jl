@@ -308,7 +308,7 @@ function VirtualImpactorsBuffer(
     q0 = initialcondition(IM, orbit() + dq)
     propres = PropresBuffer(IM, q0, jd0, params)
     # Close approaches buffer
-    nyears = ( datetime2julian(MAXDTTDB) - jd0 ) / yr
+    nyears = _nyears(epoch(orbit), MAXDAYSTDB)
     CAs = CloseApproachesBuffer(IM, q0, nyears, params)
     # Virtual impactors buffer
     P, Q = typeof(propres.prop.cache.parse_eqs), typeof(CAs.prop.cache.parse_eqs)

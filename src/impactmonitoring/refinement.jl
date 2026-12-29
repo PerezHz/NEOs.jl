@@ -2,15 +2,6 @@
 _timewindow(CAs::AbstractVector{<:CloseApproach}, Δt::Real) =
     (minimum(nominaltime, CAs) - Δt, maximum(nominaltime, CAs) + Δt)
 
-# Largest number of years `n` such that `t0 + n * yr ≤ tf`
-function _nyears(t0::T, tf::T) where {T <: Real}
-    n = (tf - t0) / yr
-    while t0 + n * yr > tf
-        n = prevfloat(n)
-    end
-    return n
-end
-
 # Close approaches at the boundaries of the hole `H` of `x`, each with the direction
 # (±1) of the hole as seen from it
 function _holesides(x::Return{T, U}, H::Hole{T}) where {T <: Real, U <: Number}
@@ -148,7 +139,7 @@ function refinereturns(
                 VA = VirtualAsteroid(lov, σp, (σp - h, σp + h), N - 1)
                 if isnothing(buffer)
                     buffer = CloseApproachesBuffer(IM, initialcondition(VA),
-                        (tf - epoch(lov)) / yr, params)
+                        _nyears(epoch(lov), tf), params)
                 end
                 # The probe is propagated up to the end of the time window,
                 # within the time span of the buffer

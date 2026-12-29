@@ -61,6 +61,15 @@ midpoint(x::NTuple{2, <:Real}) = (x[1] + x[2]) / 2
 
 lovdensity(x::Real) = exp(-x^2/2) / sqrt(2π)
 
+# Largest number of years `n` such that `t0 + n * yr ≤ tf`
+function _nyears(t0::T, tf::T) where {T <: Real}
+    n = (tf - t0) / yr
+    while t0 + n * yr > tf
+        n = prevfloat(n)
+    end
+    return n
+end
+
 """
     AbstractVirtualImpactor{T <: Real} <: AbstractImpactMonitoring
 
