@@ -318,7 +318,7 @@ function verifyvirtualimpactor(
         Δχ2 = notoutobs(subres) * (cte(Q) - Q0)
         # Close approach paired with that of the previous iteration
         VA = VirtualAsteroid(epoch(lov), σ, domain, q0)
-        nyears = (min(tref + Δt + PE.J2000, datetime2julian(MAXDTTDB)) - jd0) / yr
+        nyears = _nyears(epoch(lov), min(tref + Δt, last(timespan(CAsbuffer))))
         CAs = closeapproaches(IM, VA, nyears, params; buffer = CAsbuffer)
         isempty(CAs) && return _unverified(VI, :spurious, t, σimp, ip, a, Γ1)
         δt, k = findmin(c -> abs(nominaltime(c) - tref), CAs)

@@ -703,6 +703,10 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         empty!(buffer.res)
         @test verifyvirtualimpactor(IM, lov, subVI2, params; buffer) == VI2
         @test length(buffer.res) == noptical(IM) + 1
+        # The time span of the buffer lies within the ephemeris, whatever the epoch
+        @test last(NEOs.timespan(buffer.CAs)) ≤ NEOs.MAXDAYSTDB
+        @test all(t0 -> t0 + NEOs._nyears(t0, NEOs.MAXDAYSTDB) * yr ≤ NEOs.MAXDAYSTDB,
+                  Base.range(0.0, 10_000.0, length = 1_000))
         # The correction factor of an off-LOV virtual impactor is one in the linear case
         @test NEOs.koff(25.0, 3.0, 4.0) == 1
         @test NEOs.koff(30.0, 3.0, 4.0) < 1 < NEOs.koff(20.0, 3.0, 4.0)
