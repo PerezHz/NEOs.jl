@@ -75,7 +75,13 @@ function chainproposal(z, w, chains, rangeindex; angular = nothing)
     cdf = cumsum(w[ids])
     starts = [z[ids[searchsortedfirst(cdf, p)]] for p in Base.range(0.03, 0.97; length = chains)]
     allunique(starts) || return nothing
-    independent = MvNormal(collect(μ), Symmetric(1.25^2 * Σ))
+    # Scaling a nearly singular covariance can change the Cholesky result.
+    independent = try
+        MvNormal(collect(μ), Symmetric(1.25^2 * Σ))
+    catch err
+        err isa PosDefException || rethrow()
+        return nothing
+    end
     move = gaussianwalk(0.78 * F.L; independent, fraction = 0.25)
     return (; starts, move)
 end

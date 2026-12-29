@@ -626,6 +626,10 @@ end
     @test_throws ArgumentError MCMCRanging(; prior, maxfailures = -1)
     @test_throws ArgumentError MCMCRanging(prior = domain)
 
+    # Nearly collinear starts can fail at either covariance factorization.
+    z = [[1., 0.7], [-1., -0.7], [0., 1e-10], [0., -1e-10]]
+    @test isnothing(NEOs.chainproposal(z, fill(0.25, 4), 2, 1))
+
     # Six points cannot span the six-dimensional proposal.
     sparse = MCMCRanging(; prior, domain, trials = 6, pilot = 0)
     @test sparse.initial.nsigma == 3
