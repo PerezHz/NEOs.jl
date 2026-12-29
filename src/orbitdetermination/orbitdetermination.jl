@@ -35,6 +35,7 @@ include("shortarc/systematicranging.jl")
 include("shortarc/statisticalranging.jl")
 include("shortarc/mcmcranging.jl")
 include("shortarc/attributablemcmc.jl")
+include("shortarc/profileranging.jl")
 include("shortarc/ranging.jl")
 include("shortarc/automatic.jl")
 

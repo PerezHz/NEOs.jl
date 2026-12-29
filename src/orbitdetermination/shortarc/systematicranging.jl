@@ -153,16 +153,18 @@ function pdf(p::RateProposal, x::AbstractVector)
 end
 
 # Correct only the rate. Refit the angles at each step, as in correctrange.
-function fitrate!(buffer, ctx, A, r, v, limits, maxiter)
+function fitrate!(buffer, ctx, A, r, v, limits, maxiter; constrained = false)
     lo, hi = limits
     for _ in 1:maxiter
         fit = fitattributable!(buffer, ctx, A, r, v; maxiter)
         fit isa Symbol && return nothing
         line = rateridge(fit)
         isnothing(line) && return nothing
-        lo < line.rate < hi || return nothing
-        abs(line.rate - v) <= 1e-3 * line.sigma && return (; fit, line)
-        v = line.rate
+        constrained || lo < line.rate < hi || return nothing
+        rate = clamp(line.rate, lo, hi)
+        tol = constrained ? min(1e-3 * line.sigma, 1e-6) : 1e-3 * line.sigma
+        abs(rate - v) <= tol && return (; fit, line)
+        v = rate
     end
     return nothing
 end

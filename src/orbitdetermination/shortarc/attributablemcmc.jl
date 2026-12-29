@@ -28,15 +28,19 @@ struct AttributableMCMC{S <: SystematicRanging} <: AbstractShortArcMethod
                                 nsigma = 3, chains::Int = 4, draws::Int = 10000,
                                 warmup::Int = 1500, maxfailures::Int = 100, extend::Bool = true)
         checkchains(chains, draws, warmup, maxfailures)
-        prior isa AttributablePrior || throw(ArgumentError("Expected an attributable prior"))
-        isfinite(nsigma) && nsigma > 0 || throw(ArgumentError("Invalid angular limit"))
-        initial = SystematicRanging(; grid, domain, prior = prior.prior, bound = prior.bound,
-                                    sampler = :raster)
+        initial = attributableinitial(domain, prior, grid, nsigma)
         return new{typeof(initial)}(initial, nsigma, chains, draws, warmup, maxfailures, extend)
     end
 end
 
 Parameters(m::AttributableMCMC; kwargs...) = Parameters(m.initial; kwargs...)
+
+function attributableinitial(domain, prior, grid, nsigma; kwargs...)
+    prior isa AttributablePrior || throw(ArgumentError("Expected an attributable prior"))
+    isfinite(nsigma) && nsigma > 0 || throw(ArgumentError("Invalid angular limit"))
+    return SystematicRanging(; grid, domain, prior = prior.prior, bound = prior.bound,
+                             sampler = :raster, kwargs...)
+end
 
 # Center right ascension on the anchor to avoid a discontinuity at zero.
 function chaincoordinates(A, z)

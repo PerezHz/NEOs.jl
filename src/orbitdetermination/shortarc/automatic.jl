@@ -9,7 +9,7 @@ energy and a positive-definite covariance. The formal geocentric range
 uncertainty divided by range must be below `max_range_fraction`.
 If each of two disconnected admissible range intervals carries at least
 5% of the sample weight, keep the ensemble instead (`:multiple_ranges`).
-For statistical and MCMC ranging with a bound prior, check geocentric
+For statistical, profile and MCMC ranging with a bound prior, check geocentric
 ranges at the common epoch.
 
 Also look for local minima by fitting range rate and the four angular
@@ -40,7 +40,7 @@ boundranging(::ManifoldOfVariations) = true
 boundranging(m::SystematicRanging) = m.bound
 boundranging(m::StatisticalRanging) =
     m.prior isa Union{AttributablePrior, BoundedCartesianPrior} && m.prior.bound
-boundranging(m::Union{MCMCRanging, AttributableMCMC}) = boundranging(m.initial)
+boundranging(m::Union{MCMCRanging, AttributableMCMC, ProfileRanging}) = boundranging(m.initial)
 
 # Use the angles fitted to the entire arc, not just the anchor tracklet.
 # Only the heliocentric escape boundary matters outside the MOV.
@@ -70,7 +70,7 @@ function rangecomponents(sol::ShortArcSolution, params::Parameters)
     method = get(diagnostics(sol), :method, nothing)
     boundranging(method) || return nothing
     # Endpoint ranges and anchor ranges refer to different observers and epochs.
-    earth = method isa Union{StatisticalRanging, MCMCRanging, AttributableMCMC} ?
+    earth = method isa Union{StatisticalRanging, ProfileRanging, MCMCRanging, AttributableMCMC} ?
         SVector{6}(params.eph_ea(epoch(sol) - JD_J2000)) : nothing
     intervals = rangingintervals(sol, params, earth)
     length(intervals) == 4 && intervals[2] < intervals[3] || return nothing
