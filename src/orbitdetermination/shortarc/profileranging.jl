@@ -120,6 +120,7 @@ function rateintegral!(work, A, a, ρ, m, scale)
     end
     center = (left + right) / 2
     n = m.grid.size[2]
+    resize!(edges, 4n+1)
     edges[1], edges[n+1], edges[2n+1], edges[3n+1], edges[end] = lo, left, center, right, hi
     for k in 1:n-1
         t = (k/n)^2
@@ -128,7 +129,16 @@ function rateintegral!(work, A, a, ρ, m, scale)
         edges[3n+1-k] = right + (center-right) * t
         edges[3n+1+k] = right + (hi-right) * t
     end
-    for k in 1:4n
+    # A narrow rate peak can fall between the escape quadrature points.
+    # Resolve it without losing the points on either side of the roots.
+    span = 6 * scale * a.sigma
+    if 2span < hi - lo
+        peak = clamp(v + a.offset * a.sigma, lo, hi)
+        append!(edges, Base.range(max(lo, peak-span), min(hi, peak+span); length = n+1))
+        sort!(edges; alg = QuickSort)
+    end
+    resize!(cumulative, length(edges))
+    for k in 1:length(edges)-1
         width = edges[k+1] - edges[k]
         delta = (edges[k] + edges[k+1])/2 - v
         prob = isnothing(model) ? 1 : boundprobability(model, delta)

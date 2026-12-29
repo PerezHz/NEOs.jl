@@ -215,6 +215,22 @@ end
     @test diagnostics(near).effective > 10
     @test minimum(o -> o.chi2, orbits(near)) < 10
 
+    # Without the escape constraint the rate integral is Gaussian. Put
+    # its peak between grid points and reuse the buffer across widths.
+    A = NEOs.RangingFrame(NEOs.ShortArcContext(close, p))
+    prior = AttributablePrior(m.initial.domain; bound = false)
+    unbound = ProfileRanging(; prior).initial
+    work = NEOs.profilebuffer(A, unbound)
+    for sigma in (1e-4, 1e-5)
+        a = (; z = NEOs.SVector(0., 0., 0., 0., 0.0005), sigma, offset = 0.)
+        mass = NEOs.rateintegral!(work, A, a, 1., unbound, 1.)
+        @test mass ≈ sqrt(2π) * sigma rtol = 1e-4
+        y = (1 + unbound.broad) / 2
+        v, density = NEOs.profilerate!(work, A, a, 1., unbound, 1.05, y)
+        @test v ≈ a.z[5] atol = 0.01sigma
+        @test density > 0.3 / sigma
+    end
+
     sol = shortarcod(problem, p, m; rng = Xoshiro(342), max_range = 5)
     info = diagnostics(sol)
     w = sampleweights(sol)
