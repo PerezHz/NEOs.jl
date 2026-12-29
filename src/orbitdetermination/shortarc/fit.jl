@@ -7,6 +7,12 @@ struct RangingFrame{T}
     bwdoffset::T
 end
 
+function RangingFrame(ctx::ShortArcContext)
+    @unpack anchor, params = ctx
+    states = observerstates(date(anchor), observatory(anchor), params)
+    return RangingFrame(anchor, states..., params.bwdoffset)
+end
+
 date(A::RangingFrame) = date(A.anchor)
 attr2bary(A::RangingFrame, z::AbstractVector) = attr2bary(A.observer, A.sun, z)
 

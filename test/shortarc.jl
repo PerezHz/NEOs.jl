@@ -32,6 +32,34 @@ const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
     @test c(180, 0) == 1
     @test_throws ArgumentError c(0, 91)
 
+    # Independent circular measurement errors add in variance, not width.
+    Γ = radeccovariance(0.02, 0.02)
+    p = skycontours(sky; measurement_covariance = Γ, rng = Xoshiro(456))
+    @test p.measurement_covariance == Γ
+    @test p.areas ≈ 5 .* c.areas
+    @test p(0.01/3600, 0) ≈ 1-exp(-0.1) atol = 0.01
+    z = skycontours(sky; measurement_covariance = zeros(2, 2), rng = Xoshiro(456))
+    @test z.densities == c.densities
+    @test z.areas == c.areas
+    @test isnothing(z.measurement_covariance)
+
+    # Check the area and density ranks against a correlated Gaussian across
+    # zero RA. At 60 degrees declination a second of arc east spans two in RA.
+    high = merge(sky, (; data = fill((ra = 0., dec = 60.), 8, 1)))
+    Γ = radeccovariance(0.6, 0.3, 0.5)
+    p = skycontours(high; measurement_covariance = Matrix(Γ), rng = Xoshiro(43))
+    Σ = Γ + 0.01^2 * I
+    @test p.areas ≈ -2π * sqrt(det(Σ))/3600 .* log1p.(-p.levels) rtol = 0.03
+    for x in ([0.6, 0.3], [-0.6, 0.3], [0., 0.3])
+        rank = p(mod(2x[1]/3600, 360), 60+x[2]/3600)
+        @test rank ≈ 1-exp(-dot(x, Σ \ x)/2) atol = 0.01
+    end
+    @test p(180, -60) == 1
+    @test_throws DimensionMismatch skycontours(sky; measurement_covariance = zeros(3, 3))
+    for bad in ([1. 0.; 1. 1.], [1. 2.; 2. 1.], [NaN 0.; 0. 1.], [Inf 0.; 0. 1.])
+        @test_throws ArgumentError skycontours(sky; measurement_covariance = bad)
+    end
+
     # Two disjoint patches with the same width and unequal masses. The
     # more probable patch alone contains 68%, but not 95%.
     two = merge(sky, (; masses = repeat([0.225, 0.025]; inner = 4)))
@@ -41,6 +69,10 @@ const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
     @test 0.68 < d(0, 90) == d(195, 90) < 0.95
     @test d(0, 45) > 0.95
     @test c(0, 90) == 1
+    pred = skycontours(two; measurement_covariance = Γ, draws = 8192, rng = Xoshiro(1))
+    @test pred(0, 0) < 0.68
+    @test 0.68 < pred(0, 90) == pred(195, 90) < 0.95
+    @test pred(0, 45) > 0.95
     @test_throws ArgumentError skycontours(merge(two, (; masses = nothing)))
     @test_throws ArgumentError skycontours(two; levels = (0., 1.))
     @test_throws ArgumentError skycontours(two; draws = 0)
@@ -713,6 +745,47 @@ end
     failed = shortarcod(od, p, logpilot; rng = Xoshiro(32))
     @test diagnostics(failed).status == :initialization_failed
     @test isnothing(diagnostics(failed).first_attempt)
+end
+
+@testset "Attributable proposals" begin
+    ctx = NEOs.ShortArcContext(od, params)
+    trk = ctx.anchor
+    A = NEOs.RangingFrame(trk, NEOs.observerstates(date(trk), observatory(trk), params)...,
+                          params.bwdoffset)
+    # A known inverse-range signal, with fixed angular errors at every node.
+    C = 1e-8 * Matrix{Float64}(I, 4, 4)
+    nodes = [(; z = NEOs.SVector(trk.ra, 0., 0.01/ρ, v/ρ, ρ, v), covariance = C)
+             for ρ in (0.1, 0.2, 0.3, 0.6, 1., 2.) for v in (-0.01, 0., 0.01)]
+    z = [NEOs.chaincoordinates(A, n.z) for n in nodes]
+    w = fill(1 / length(z), length(z))
+    trend = NEOs.angulartrend(z, w)
+    y = [x - trend(x) for x in z]
+    @test all(x -> norm(x[1:4]) < 1e-12, y)
+    @test all(i -> y[i][5:6] == z[i][5:6], eachindex(z))
+    @test isnothing(NEOs.angulartrend(z[1:6], w[1:6]))
+    @test isnothing(NEOs.angulartrend(repeat(z[1:3], 4), fill(1/12, 12)))
+
+    setup = NEOs.chainproposal(A, (; nodes, masses = w), 4)
+    @test setup.starts == NEOs.chainproposal(z, w, 4, 5; angular = C).starts
+    # The midpoint in log range separates the first three ranges from the rest.
+    components = map((1:18, 1:9, 10:18)) do idx
+        μ, Σ = NEOs.chainmoments(y[idx], fill(1 / length(idx), length(idx)), C)
+        NEOs.MvNormal(collect(μ), Symmetric(1.25^2 * Σ))
+    end
+    mixture = NEOs.MixtureModel(collect(components))
+    rng = Xoshiro(42)
+    x = first(setup.starts)
+    steps = [setup.move(rng, x) for _ in 1:32]
+    @test any(s -> s.kernel == :walk, steps)
+    @test any(s -> s.kernel == :independent, steps)
+    for s in steps
+        if s.kernel == :walk
+            @test s.logforward == s.logreverse == 0
+        else
+            @test s.logforward ≈ NEOs.logpdf(mixture, s.z - trend(s.z))
+            @test s.logreverse ≈ NEOs.logpdf(mixture, x - trend(x))
+        end
+    end
 end
 
 @testset "Attributable MCMC" begin

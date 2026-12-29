@@ -64,23 +64,51 @@ function chainproposal(initial, proposal, chains)
     return chainproposal(z, w, chains, 3)
 end
 
-function chainproposal(z, w, chains, rangeindex; angular = nothing)
+function chainmoments(z, w, angular)
     μ = sum(w[i] * z[i] for i in eachindex(w))
     Σ = Matrix(sum(w[i] * (z[i] - μ) * (z[i] - μ)' for i in eachindex(w)))
     isnothing(angular) || (Σ[1:4, 1:4] .+= angular)
+    return μ, Σ
+end
+
+# Scaling a nearly singular covariance can change the Cholesky result.
+function chainnormal(μ, Σ)
+    try
+        return MvNormal(collect(μ), Symmetric(1.25^2 * Σ))
+    catch err
+        err isa PosDefException || rethrow()
+        return nothing
+    end
+end
+
+function chainproposal(z, w, chains, rangeindex; angular = nothing, original = z)
+    μ, Σ = chainmoments(z, w, angular)
     F = cholesky(Symmetric(Σ); check = false)
     issuccess(F) || return nothing
     # Disperse the starts in range and freeze both proposals before warm-up.
     ids = sortperm(z; by = x -> x[rangeindex])
     cdf = cumsum(w[ids])
-    starts = [z[ids[searchsortedfirst(cdf, p)]] for p in Base.range(0.03, 0.97; length = chains)]
+    starts = [original[ids[searchsortedfirst(cdf, p)]] for p in Base.range(0.03, 0.97; length = chains)]
     allunique(starts) || return nothing
-    # Scaling a nearly singular covariance can change the Cholesky result.
-    independent = try
-        MvNormal(collect(μ), Symmetric(1.25^2 * Σ))
-    catch err
-        err isa PosDefException || rethrow()
-        return nothing
+    independent = chainnormal(μ, Σ)
+    isnothing(independent) && return nothing
+    if original !== z
+        _, raw = chainmoments(original, w, angular)
+        # If removing the trend halves an angular dispersion, supplement the
+        # global draw with local Gaussians on either side of the range midpoint.
+        if any(i -> raw[i, i] > 4Σ[i, i], 1:4)
+            mid = (first(starts)[rangeindex] + last(starts)[rangeindex]) / 2
+            j = findlast(i -> z[i][rangeindex] <= mid, ids)
+            components = [independent]
+            for group in (ids[1:j], ids[j+1:end])
+                mass = sum(view(w, group))
+                mass > 0 || break
+                component = chainnormal(chainmoments(view(z, group), w[group] / mass, angular)...)
+                isnothing(component) && break
+                push!(components, component)
+            end
+            length(components) == 3 && (independent = MixtureModel(components))
+        end
     end
     move = gaussianwalk(0.78 * F.L; independent, fraction = 0.25)
     return (; starts, move)
