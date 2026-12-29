@@ -204,7 +204,8 @@ end
     @test NEOs.boundprobability(model, -0.25) ≈ 0.84134474607
     @test NEOs.boundprobability(model, -1.) == 1
 
-    data = read_optical_ades(joinpath(@__DIR__, "data", "2010BK37.psv"))
+    psv = read(joinpath(@__DIR__, "data", "2010BK37.psv"), String)
+    data = NEOs.parse_optical_ades(psv)
     problem = ODProblem(newtonian!, data; weights = SourceWeights)
     m = ProfileRanging(trials = 512)
     p = Parameters(m; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
@@ -253,6 +254,16 @@ end
     @test orbits(other) == orbits(sol)
     @test other.payload.origins == sol.payload.origins
     @test sampleweights(other) ≈ normalize(w ./ ranges, 1)
+
+    # Shift the arc to leave room for one 5 au light-time offset, not two.
+    shift = NEOs.MINDTTDB + Minute(70) - date(first(data))
+    times = (string(date(o)) => string(date(o) + shift) for o in data)
+    early = NEOs.parse_optical_ades(replace(psv, times...))
+    problem = ODProblem(newtonian!, early; weights = SourceWeights)
+    auto = shortarcod(problem, p, m; rng = Xoshiro(342), max_range = 5,
+                      nominal = AutomaticNominal())
+    @test auto.nominal.status == :success
+    @test !isnothing(nominalorbit(auto))
 end
 
 @testset "Disconnected raster samples" begin

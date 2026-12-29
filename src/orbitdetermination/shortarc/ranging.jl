@@ -63,7 +63,12 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T},
         if isnothing(edge_mass) || edge_mass < 0.01 || upper >= limit
             info = (; diagnostics(sol)..., domain, retries, edge_mass)
             sol = ShortArcSolution(sol.dynamics, sol.jd, sol.samples, sol.masses, info, sol.payload, nothing)
-            return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
+            if nominal isa AutomaticNominal
+                # The profile scan and the final correction add their own
+                # light time. Keep the fitted weights but not the trial offset.
+                context = ShortArcContext(ctx.od, params, ctx.anchor, ctx.jd, ctx.idxs)
+            end
+            return withnominal(sol, nominal, context)
         end
         upper = min(2upper, limit)
         domain = FlatRangePrior((first(domain.ρ), upper), domain.vρ)
