@@ -715,6 +715,47 @@ end
     @test isnothing(diagnostics(failed).first_attempt)
 end
 
+@testset "Attributable proposals" begin
+    ctx = NEOs.ShortArcContext(od, params)
+    trk = ctx.anchor
+    A = NEOs.RangingFrame(trk, NEOs.observerstates(date(trk), observatory(trk), params)...,
+                          params.bwdoffset)
+    # A known inverse-range signal, with fixed angular errors at every node.
+    C = 1e-8 * Matrix{Float64}(I, 4, 4)
+    nodes = [(; z = NEOs.SVector(trk.ra, 0., 0.01/ρ, v/ρ, ρ, v), covariance = C)
+             for ρ in (0.1, 0.2, 0.3, 0.6, 1., 2.) for v in (-0.01, 0., 0.01)]
+    z = [NEOs.chaincoordinates(A, n.z) for n in nodes]
+    w = fill(1 / length(z), length(z))
+    trend = NEOs.angulartrend(z, w)
+    y = [x - trend(x) for x in z]
+    @test all(x -> norm(x[1:4]) < 1e-12, y)
+    @test all(i -> y[i][5:6] == z[i][5:6], eachindex(z))
+    @test isnothing(NEOs.angulartrend(z[1:6], w[1:6]))
+    @test isnothing(NEOs.angulartrend(repeat(z[1:3], 4), fill(1/12, 12)))
+
+    setup = NEOs.chainproposal(A, (; nodes, masses = w), 4)
+    @test setup.starts == NEOs.chainproposal(z, w, 4, 5; angular = C).starts
+    # The midpoint in log range separates the first three ranges from the rest.
+    components = map((1:18, 1:9, 10:18)) do idx
+        μ, Σ = NEOs.chainmoments(y[idx], fill(1 / length(idx), length(idx)), C)
+        NEOs.MvNormal(collect(μ), Symmetric(1.25^2 * Σ))
+    end
+    mixture = NEOs.MixtureModel(collect(components))
+    rng = Xoshiro(42)
+    x = first(setup.starts)
+    steps = [setup.move(rng, x) for _ in 1:32]
+    @test any(s -> s.kernel == :walk, steps)
+    @test any(s -> s.kernel == :independent, steps)
+    for s in steps
+        if s.kernel == :walk
+            @test s.logforward == s.logreverse == 0
+        else
+            @test s.logforward ≈ NEOs.logpdf(mixture, s.z - trend(s.z))
+            @test s.logreverse ≈ NEOs.logpdf(mixture, x - trend(x))
+        end
+    end
+end
+
 @testset "Attributable MCMC" begin
     domain = FlatRangePrior((0.0008, 0.0012), (-0.003, -0.001))
     prior = AttributablePrior(domain; bound = false)
