@@ -9,11 +9,20 @@ energy and a positive-definite covariance. The formal geocentric range
 uncertainty divided by range must be below `max_range_fraction`.
 If each of two disconnected admissible range intervals carries at least
 5% of the sample weight, keep the ensemble instead (`:multiple_ranges`).
-For statistical and MCMC ranging with a bound prior, check geocentric
+For statistical, profile and MCMC ranging with a bound prior, check geocentric
 ranges at the common epoch.
 
-This does not rule out several modes within one interval or guarantee
-linear predictions at later epochs. Reconsider it on each new arc.
+Also look for local minima by fitting range rate and the four angular
+coordinates at 64 logarithmically spaced ranges at the anchor. The
+range limits guide the search, not the final unconstrained correction.
+`sol.nominal.modes` contains the distinct
+bound fits with acceptable chi-square, in increasing chi-square order.
+Each entry contains the orbit with its covariance, chi-square (`chi2`)
+and fractional range uncertainty (`fraction`). Keep the ensemble
+(`:multiple_modes`) if another minimum falls within the two-parameter
+delta chi-square threshold at the configured significance. This is a
+finite search, not an estimate of the probability of each mode.
+
 Inspect `sol.nominal.status` and `sol.nominal.score` for the decision and
 range fraction. [`nominalorbit`](@ref) returns a `LeastSquaresOrbit` or `nothing`.
 """
@@ -31,7 +40,7 @@ boundranging(::ManifoldOfVariations) = true
 boundranging(m::SystematicRanging) = m.bound
 boundranging(m::StatisticalRanging) =
     m.prior isa Union{AttributablePrior, BoundedCartesianPrior} && m.prior.bound
-boundranging(m::Union{MCMCRanging, AttributableMCMC}) = boundranging(m.initial)
+boundranging(m::Union{MCMCRanging, AttributableMCMC, ProfileRanging}) = boundranging(m.initial)
 
 # Use the angles fitted to the entire arc, not just the anchor tracklet.
 # Only the heliocentric escape boundary matters outside the MOV.
@@ -61,7 +70,7 @@ function rangecomponents(sol::ShortArcSolution, params::Parameters)
     method = get(diagnostics(sol), :method, nothing)
     boundranging(method) || return nothing
     # Endpoint ranges and anchor ranges refer to different observers and epochs.
-    earth = method isa Union{StatisticalRanging, MCMCRanging, AttributableMCMC} ?
+    earth = method isa Union{StatisticalRanging, ProfileRanging, MCMCRanging, AttributableMCMC} ?
         SVector{6}(params.eph_ea(epoch(sol) - JD_J2000)) : nothing
     intervals = rangingintervals(sol, params, earth)
     length(intervals) == 4 && intervals[2] < intervals[3] || return nothing
@@ -146,6 +155,43 @@ function shortarccorrection(ctx, seed::ShortArcOrbit{T}) where {T}
     return nothing
 end
 
+# A narrow minimum may receive no draws, even within one admissible
+# interval. Look for changes of sign of the derivative of the profile.
+function profileseeds!(seeds, sol, ctx)
+    isnothing(ctx.anchor) && return
+    info = diagnostics(sol)
+    method = get(info, :method, nothing)
+    if hasproperty(sol.payload, :region)
+        lo, hi = extrema(rangedomain(sol.payload.region))
+        limits = (-Inf, Inf)
+    else
+        domain = method isa SystematicRanging ? method.domain : get(info, :domain, nothing)
+        isnothing(domain) && return
+        lo, hi = domain.ρ
+        limits = domain.vρ
+    end
+    A = RangingFrame(ctx)
+    ctx, buffer = rangingbuffer(ctx, A, hi, OpticalGaussian(), map)
+    # A linear input grid can include zero, which is not a physical range.
+    iszero(lo) && (lo = min(first(DEFAULT_RANGING_DOMAIN.ρ), hi / 64))
+    ranges = exp10.(Base.range(log10(lo), log10(hi); length = 64))
+    previous = nothing
+    for r in ranges
+        result = fitrate!(buffer, ctx, A, r, clamp(zero(r), limits...), limits, 10)
+        if isnothing(result)
+            previous = nothing
+            continue
+        end
+        fit = result.fit
+        slope = dot(view(rangejacobian(fit), :, 1), fit.residuals)
+        if !isnothing(previous) && previous.slope < 0 <= slope
+            best = previous.fit.S < fit.S ? previous.fit : fit
+            push!(seeds, ShortArcOrbit(0, best.state, best.S, best.l))
+        end
+        previous = (; fit, slope)
+    end
+end
+
 function selectnominal(sol::ShortArcSolution, rule::AutomaticNominal, ctx::ShortArcContext)
     isempty(orbits(sol)) && return emptyselection(sol, :no_members; rule)
     @unpack od, idxs = ctx
@@ -163,17 +209,30 @@ function selectnominal(sol::ShortArcSolution, rule::AutomaticNominal, ctx::Short
         supported = (x.orbit for (x, w) in zip(raster.nodes, raster.masses) if w > 0)
         isempty(supported) || push!(seeds, argmin(x -> x.chi2, supported))
     end
-    best = nothing
-    for seed in unique(seeds)
-        fit = shortarccorrection(ctx, seed)
-        isnothing(fit) && continue
-        if isnothing(best) || fit.chi2 < best.chi2
-            best = fit
+    profileseeds!(seeds, sol, ctx)
+    fits = filter(!isnothing, map(seed -> shortarccorrection(ctx, seed), unique(seeds)))
+    isempty(fits) && return emptyselection(sol, :nonconverged; rule)
+    sort!(fits; by = x -> x.chi2)
+    best = first(fits)
+    modes = empty(fits)
+    for fit in fits
+        cdf(Chisq(ndof), fit.chi2) > ctx.params.significance && break
+        fit.bound || continue
+        # Several seeds can converge to the same orbit. Compare their
+        # states at the common epoch in units of the combined uncertainty.
+        duplicate = any(modes) do mode
+            dx = fit.orbit() - mode.orbit()
+            C = covariance(fit.orbit) + covariance(mode.orbit)
+            F = cholesky(Symmetric(C); check = false)
+            issuccess(F) && norm(F.L \ dx) <= 1
         end
+        duplicate || push!(modes, fit)
     end
-    isnothing(best) && return emptyselection(sol, :nonconverged; rule)
+    competing = length(modes) > 1 &&
+        cdf(Chisq(2), modes[2].chi2 - best.chi2) <= ctx.params.significance
     status = !best.bound ? :unbound :
-        cdf(Chisq(ndof), best.chi2) > ctx.params.significance ? :poor_fit :
+        isempty(modes) ? :poor_fit :
+        competing ? :multiple_modes :
         !(best.fraction < rule.max_range_fraction) ? :uncertain_range : :success
     if status == :success
         components = rangecomponents(sol, ctx.params)
@@ -182,7 +241,7 @@ function selectnominal(sol::ShortArcSolution, rule::AutomaticNominal, ctx::Short
         end
     end
     if status != :success
-        return NominalSelection(status, nothing, :none, rule, best.fraction, epoch(sol))
+        return NominalSelection(status, nothing, :none, rule, best.fraction, epoch(sol), modes)
     end
-    return NominalSelection(status, best.orbit, :derived, rule, best.fraction, epoch(sol))
+    return NominalSelection(status, best.orbit, :derived, rule, best.fraction, epoch(sol), modes)
 end

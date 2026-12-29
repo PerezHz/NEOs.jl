@@ -357,6 +357,10 @@ end
     regions = skycontours(sky, 2; draws = 1024, rng = Xoshiro(9))
     @test regions.time == times[2]
     @test 0 < regions.areas[1] < regions.areas[2]
+    Γ = radeccovariance(0.6, 0.3, -0.5)
+    pred = skycontours(sky, 2; measurement_covariance = Γ, draws = 1024, rng = Xoshiro(9))
+    @test pred.time == regions.time
+    @test all(pred.areas .> regions.areas)
     @test (orbits(sol), sampleweights(sol), nominalorbit(sol)) == before
 
     # A singular conditional covariance must not redistribute the node's mass.

@@ -542,6 +542,34 @@ the prior supported within `domain`. The first six diagnostics refer to
 the sampled coordinates; the last two and the convergence checks are
 unchanged.
 
+### Profile ranging
+
+Use `ProfileRanging` to draw independent importance samples with the same
+prior and limits as `AttributableMCMC`. Specify the same `nsigma` for a
+direct comparison: the defaults are 5 and 3, respectively.
+
+```julia
+using Random: Xoshiro
+plane = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
+method = ProfileRanging(domain = plane, trials = 2000)
+sol = shortarcod(od, method; rng = Xoshiro(42))
+info = diagnostics(sol)
+info.accepted, info.effective, info.outside, info.failures
+```
+
+At each of 64 logarithmically spaced ranges, fit the range rate and the
+four angular coordinates. The lower range limit must be positive.
+Use the fitted profile and local minima to propose ranges, retaining a
+log-uniform component over the full domain. Near the solar escape speed,
+use the conditional angular covariance to estimate the probability of a
+bound orbit. This approximation affects only the proposal. Evaluate the
+observations, prior and bound-orbit condition for each draw and divide by
+the proposal density to obtain its importance weight.
+
+`trials` includes rejected draws. Check the effective sample size before
+interpreting the weights: even a large accepted sample can be dominated
+by a few orbits. Use `predictsky` without additional conditional draws.
+
 ### Orbital classes
 
 For any weighted short-arc solution, sum the masses of the orbits in each
@@ -576,6 +604,10 @@ observations. For example:
 sol = shortarcod(od, method; nominal = AutomaticNominal(), rng = Xoshiro(42))
 orbit = nominalorbit(sol)
 sol.nominal.status, sol.nominal.score
+for mode in sol.nominal.modes
+    @show mode.chi2 mode.fraction
+    display(mode.orbit)
+end
 ```
 
 The example uses systematic ranging. Omit `rng` for the manifold of
@@ -584,14 +616,25 @@ positive residual degrees of freedom, a bound heliocentric solution,
 an acceptable chi-square and a positive-definite covariance. The score is
 the formal fractional geocentric range uncertainty, when available.
 The default limit of 0.1 is a heuristic, not a coverage guarantee.
-Recheck the decision at each update. A local solution can miss another
-mode or become nonlinear during propagation. `predictsky(sol, ...)` always
+
+When a ranging anchor is available, the selector also fits the angular
+coordinates and range rate at fixed ranges to find additional starting
+points. `sol.nominal.modes` lists distinct, bound fits that pass the
+chi-square test, in order of increasing chi-square, even if their range
+uncertainties are large. Two fits within one unit of Mahalanobis distance
+using the sum of their Cartesian covariances count as the same solution.
+For competing minima within the two-parameter
+delta chi-square threshold (9.21 at the default significance of 0.99),
+the status is `:multiple_modes` and `nominalorbit(sol)` returns `nothing`.
+The fits do not carry probabilities. A finite search can miss a minimum.
+
+Recheck the decision at each update. `predictsky(sol, ...)` always
 uses the original ensemble, even if a nominal orbit is available.
 Check `isempty(orbits(sol))` before making predictions.
 
 ### Sky probability contours
 
-Use `skycontours` on the weighted predictions from either method.
+Use `skycontours` on the weighted predictions from any sampling method.
 For the MOV, include the conditional draws when calling `predictsky`.
 Systematic ranging already includes them by default. Choose a receiving
 epoch by column index, or omit the index for a single epoch.
@@ -603,10 +646,23 @@ c = skycontours(sky, 1; levels = (0.68, 0.95), rng = Xoshiro(42))
 c.time, c.observer
 c.areas                       # square arcminutes, in the order of c.levels
 
-# At the time and station of a follow-up observation:
-rank = c(rad2deg(ra(obs)), rad2deg(dec(obs)))
+# For an independent follow-up obs at this time and station:
+Γ = covariances(SourceWeights([obs]), 1)
+pred = skycontours(sky, 1; measurement_covariance = Γ, rng = Xoshiro(42))
+rank = pred(rad2deg(ra(obs)), rad2deg(dec(obs)))
 inside95 = rank < 0.95
 ```
+
+Use `c` for the object's position and `pred` for the measured position. For
+example, before obtaining a follow-up you can use `radeccovariance(0.3, 0.2)`
+for independent east and north errors of 0.3 and 0.2 arcseconds. The optional
+third argument is their correlation. Use only the new measurement's covariance;
+the orbital distribution already accounts for the observations used in the fit.
+
+Each spherical kernel is convolved with the Gaussian measurement error in
+its own local equal-area plane. This adds the covariance in (RA cos Dec, Dec)
+to the kernel's isotropic variance without changing its probability mass.
+The approximation is for small astrometric errors. No orbit is propagated again.
 
 The value at a position is the estimated probability at **higher** density,
 not the probability of the position itself. For example, a rank of 0.80 is

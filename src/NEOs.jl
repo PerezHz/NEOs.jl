@@ -123,7 +123,8 @@ export AbstractNominalSelector, NoNominal, AutomaticNominal, MinimumChiSquare, N
 export skycontours
 export MOVGrid, ManifoldOfVariations, ConfidenceSet, MOVSurface
 export SystematicRanging, FlatRangePrior, PowerLawRangePrior
-export StatisticalRanging, MCMCRanging, AttributableMCMC, BoundedCartesianPrior, AttributablePrior
+export StatisticalRanging, ProfileRanging, MCMCRanging, AttributableMCMC
+export BoundedCartesianPrior, AttributablePrior
 # Impact monitoring
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
        valsecchi_circle

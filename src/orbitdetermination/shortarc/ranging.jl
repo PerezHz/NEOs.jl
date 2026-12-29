@@ -2,7 +2,8 @@
 ranginglimits(m::StatisticalRanging) =
     (m.domain, m.prior isa AttributablePrior && m.prior.prior === m.domain)
 ranginglimits(m::MCMCRanging) = ranginglimits(m.initial)
-ranginglimits(m::AttributableMCMC) = (m.initial.domain, m.initial.prior === m.initial.domain)
+ranginglimits(m::Union{AttributableMCMC, ProfileRanging}) =
+    (m.initial.domain, m.initial.prior === m.initial.domain)
 
 function endpointoptions(m, domain)
     @unpack trials, nsigma, angles, pilot, pilot_log_fraction, broad, tol, maxiter = m
@@ -24,15 +25,21 @@ function withdomain(m::AttributableMCMC, domain)
                             warmup, maxfailures, extend)
 end
 
-# Use the first topocentric range in all three parameterizations. Repeated
-# states in converged chains have the same mass as accepted transitions.
-function edgemass(::StatisticalRanging, sol, cutoff)
-    w = sampleweights(sol)
-    return sum(i -> sol.payload.origins[i].u[3] >= cutoff ? w[i] : zero(eltype(w)), eachindex(w))
+function withdomain(m::ProfileRanging, domain)
+    prior = AttributablePrior(domain; bound = m.initial.bound)
+    return ProfileRanging(; domain, prior, m.trials, m.nsigma)
 end
 
+# Use the first topocentric range in all parameterizations. Repeated
+# states in converged chains have the same mass as accepted transitions.
+function edgemass(m::Union{StatisticalRanging, ProfileRanging}, sol, cutoff)
+    w = sampleweights(sol)
+    return sum(i -> firstrange(m, sol.payload.origins[i]) >= cutoff ? w[i] : zero(eltype(w)), eachindex(w))
+end
+
+firstrange(::StatisticalRanging, x) = x.u[3]
 firstrange(::MCMCRanging, x) = x.z[3]
-firstrange(::AttributableMCMC, x) = x.first_range
+firstrange(::Union{AttributableMCMC, ProfileRanging}, x) = x.first_range
 
 function edgemass(m::Union{MCMCRanging, AttributableMCMC}, sol, cutoff)
     n = sum(count(x -> firstrange(m, x) >= cutoff, c.samples) for c in sol.payload.chains)
@@ -40,7 +47,7 @@ function edgemass(m::Union{MCMCRanging, AttributableMCMC}, sol, cutoff)
 end
 
 function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T},
-                    method::Union{StatisticalRanging, MCMCRanging, AttributableMCMC};
+                    method::Union{StatisticalRanging, ProfileRanging, MCMCRanging, AttributableMCMC};
                     anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
                     context = nothing, nchunks::Int = 1, mapchunks = map, max_range = nothing) where {D,T}
     domain, matched = ranginglimits(method)
@@ -56,7 +63,12 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T},
         if isnothing(edge_mass) || edge_mass < 0.01 || upper >= limit
             info = (; diagnostics(sol)..., domain, retries, edge_mass)
             sol = ShortArcSolution(sol.dynamics, sol.jd, sol.samples, sol.masses, info, sol.payload, nothing)
-            return withnominal(sol, nominal, nominal isa AutomaticNominal ? ctx : context)
+            if nominal isa AutomaticNominal
+                # The profile scan and the final correction add their own
+                # light time. Keep the fitted weights but not the trial offset.
+                context = ShortArcContext(ctx.od, params, ctx.anchor, ctx.jd, ctx.idxs)
+            end
+            return withnominal(sol, nominal, context)
         end
         upper = min(2upper, limit)
         domain = FlatRangePrior((first(domain.ρ), upper), domain.vρ)

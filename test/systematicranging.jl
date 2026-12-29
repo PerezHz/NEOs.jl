@@ -133,6 +133,7 @@ end
     h = nominalorbit(sol)
     @test sol.nominal.status == :success
     @test h isa LeastSquaresOrbit
+    @test only(sol.nominal.modes).orbit === h
     @test epoch(h) + NEOs.JD_J2000 ≈ epoch(sol) atol = 1e-9 rtol = 0
     @test all(!NEOs.isoutlier, h.ores)
     @test isposdef(Symmetric(NEOs.covariance(h)))
@@ -142,6 +143,7 @@ end
     strict = AutomaticNominal(max_range_fraction = 1e-5)
     other = shortarcod(problem, p, m; nominal = strict)
     @test other.nominal.status == :uncertain_range
+    @test only(other.nominal.modes).fraction == sol.nominal.score
     @test isnothing(nominalorbit(other))
     @test orbits(other) == orbits(sol)
     @test sampleweights(other) == sampleweights(sol)
@@ -165,6 +167,105 @@ end
     @test NEOs.opticalindices.(fit.tracklets) == NEOs.opticalindices.(h.tracklets)
 end
 
+@testset "Competing nominal orbits" begin
+    # MPC ADES positions for 2010 BK37. A coarse grid can miss both
+    # near-Earth minima even though each passes the range uncertainty cut.
+    data = read_optical_ades(joinpath(@__DIR__, "data", "2010BK37.psv"))
+    problem = ODProblem(newtonian!, data; weights = SourceWeights)
+    method = SystematicRanging(grid = MOVGrid(size = (12, 12), refine = false),
+                               sampler = :raster)
+    params = Parameters(method; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+    sol = shortarcod(problem, params, method; nominal = AutomaticNominal())
+    @test sol.nominal.status == :multiple_modes
+    @test isnothing(nominalorbit(sol))
+    modes = sol.nominal.modes
+    @test length(modes) == 3
+    @test [m.chi2 for m in modes] ≈ [10.670, 12.191, 13.887] atol = 0.01
+    earth = params.eph_ea(epoch(sol) - NEOs.JD_J2000)
+    @test all(x -> norm(x.state[1:3] - earth[1:3]) > 0.25, orbits(sol))
+    @test isnothing(NEOs.rangecomponents(sol, params))
+    ranges = [norm(m.orbit()[1:3] - earth[1:3]) for m in modes]
+    @test ranges ≈ [0.14759, 2.21302, 0.03683] atol = 0.001
+    @test all(m -> m.fraction < 0.1 && isposdef(Symmetric(NEOs.covariance(m.orbit))), modes)
+    @test all(m -> m.orbit.optical == data && all(!NEOs.isoutlier, m.orbit.ores), modes)
+end
+
+@testset "Profile ranging" begin
+    @test_throws ArgumentError ProfileRanging(trials = 0)
+    @test_throws ArgumentError ProfileRanging(nsigma = 0)
+    @test_throws ArgumentError ProfileRanging(prior = domain)
+    @test_throws ArgumentError ProfileRanging(domain = FlatRangePrior((0., 1.), domain.vρ))
+
+    # A mean speed one standard deviation above escape still has bound support.
+    model = (; vel = [1., 0., 0.], dv = [1., 0., 0.], escape = 1.,
+             gradient = zeros(4), angular = [0.25 0 0 0; 0 0 0 0; 0 0 0 0])
+    @test NEOs.boundprobability(model, 0.) == 0.5
+    @test NEOs.boundprobability(model, 0.25) ≈ 0.15865525393
+    @test NEOs.boundprobability(model, -0.25) ≈ 0.84134474607
+    @test NEOs.boundprobability(model, -1.) == 1
+
+    psv = read(joinpath(@__DIR__, "data", "2010BK37.psv"), String)
+    data = NEOs.parse_optical_ades(psv)
+    problem = ODProblem(newtonian!, data; weights = SourceWeights)
+    m = ProfileRanging(trials = 512)
+    p = Parameters(m; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+    # The first eight positions of 2024 BX1 require fitting the angular
+    # coordinates below 0.003 au even with the default 5 au upper limit.
+    close = ODProblem(newtonian!, bx1; debias = ZeroDebiasing)
+    near = shortarcod(close, p, m; rng = Xoshiro(42), max_range = 5)
+    @test diagnostics(near).effective > 10
+    @test minimum(o -> o.chi2, orbits(near)) < 10
+
+    # Without the escape constraint the rate integral is Gaussian. Put
+    # its peak between grid points and reuse the buffer across widths.
+    A = NEOs.RangingFrame(NEOs.ShortArcContext(close, p))
+    prior = AttributablePrior(m.initial.domain; bound = false)
+    unbound = ProfileRanging(; prior).initial
+    work = NEOs.profilebuffer(A, unbound)
+    for sigma in (1e-4, 1e-5)
+        a = (; z = NEOs.SVector(0., 0., 0., 0., 0.0005), sigma, offset = 0.)
+        mass = NEOs.rateintegral!(work, A, a, 1., unbound, 1.)
+        @test mass ≈ sqrt(2π) * sigma rtol = 1e-4
+        y = (1 + unbound.broad) / 2
+        v, density = NEOs.profilerate!(work, A, a, 1., unbound, 1.05, y)
+        @test v ≈ a.z[5] atol = 0.01sigma
+        @test density > 0.3 / sigma
+    end
+
+    sol = shortarcod(problem, p, m; rng = Xoshiro(342), max_range = 5)
+    info = diagnostics(sol)
+    w = sampleweights(sol)
+    @test info.accepted == length(w) == length(sol.payload.origins)
+    @test info.accepted + info.outside + sum(values(info.failures)) == m.trials
+    @test info.effective ≈ 1 / sum(abs2, w)
+    ctx = NEOs.ShortArcContext(problem, p)
+    @test all(x -> NEOs.rangebound(x.state, ctx), orbits(sol))
+    ranges = [o.range for o in sol.payload.origins]
+    @test 0 < sum(w[ranges .< 0.07]) < 0.01
+    @test 0 < sum(w[0.07 .<= ranges .< 0.72]) < 0.1
+    @test sum(w[ranges .>= 0.72]) > 0.9
+
+    # Neither batching nor a different target prior changes the proposal.
+    # With a log-uniform prior the weight ratio must be proportional to 1/ρ.
+    prior = AttributablePrior(PowerLawRangePrior(info.domain, -1))
+    logm = ProfileRanging(; prior, trials = m.trials)
+    batches(f, chunks) = fetch.([Threads.@spawn f(chunk) for chunk in chunks])
+    other = shortarcod(problem, p, logm; rng = Xoshiro(342), nchunks = 4, mapchunks = batches)
+    @test orbits(other) == orbits(sol)
+    @test other.payload.origins == sol.payload.origins
+    @test sampleweights(other) ≈ normalize(w ./ ranges, 1)
+
+    # Shift the arc to leave room for one 5 au light-time offset, not two.
+    shift = NEOs.MINDTTDB + Minute(70) - date(first(data))
+    times = (string(date(o)) => string(date(o) + shift) for o in data)
+    early = NEOs.parse_optical_ades(replace(psv, times...))
+    problem = ODProblem(newtonian!, early; weights = SourceWeights)
+    auto = shortarcod(problem, p, m; rng = Xoshiro(342), max_range = 5,
+                      nominal = AutomaticNominal())
+    @test auto.nominal.status == :success
+    @test !isnothing(nominalorbit(auto))
+end
+
 @testset "Disconnected raster samples" begin
     data = read_optical_mpc80(joinpath(@__DIR__, "data", "2025NE671.txt"))[7:10]
     problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
@@ -185,9 +286,9 @@ end
     # The geocentric split differs slightly but separates the same samples.
     for bound in (true, false)
         prior = AttributablePrior(method.domain; bound)
-        for sampler in (StatisticalRanging, MCMCRanging, AttributableMCMC)
+        for sampler in (StatisticalRanging, ProfileRanging, MCMCRanging, AttributableMCMC)
             m = sampler(; domain = method.domain, prior)
-            measure = m isa StatisticalRanging ? :cartesian_posterior : :mcmc
+            measure = m isa Union{StatisticalRanging, ProfileRanging} ? :cartesian_posterior : :mcmc
             s = ShortArcSolution(sol.dynamics, epoch(sol), orbits(sol),
                                  (; status = :success, measure, method = m);
                                  weights = sampleweights(sol))

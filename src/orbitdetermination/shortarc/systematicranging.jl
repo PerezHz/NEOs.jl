@@ -153,23 +153,31 @@ function pdf(p::RateProposal, x::AbstractVector)
 end
 
 # Correct only the rate. Refit the angles at each step, as in correctrange.
-function fitrate!(buffer, ctx, A, method, seed)
-    r, v = seed.z[5:6]
-    lo, hi = method.domain.vρ
-    for _ in 1:method.maxiter
-        fit = fitattributable!(buffer, ctx, A, r, v; maxiter = method.maxiter)
+function fitrate!(buffer, ctx, A, r, v, limits, maxiter; constrained = false)
+    lo, hi = limits
+    for _ in 1:maxiter
+        fit = fitattributable!(buffer, ctx, A, r, v; maxiter)
         fit isa Symbol && return nothing
         line = rateridge(fit)
         isnothing(line) && return nothing
-        lo < line.rate < hi || return nothing
-        if abs(line.rate - v) <= 1e-3 * line.sigma
-            method.bound && !rangebound(fit.state, ctx) && return nothing
-            j = ceil(Int, (v-lo) / (hi-lo) * method.grid.size[2])
-            return (; seed.i, j, fit.z, fit.S, line, id = seed.orbit.id)
-        end
-        v = line.rate
+        constrained || lo < line.rate < hi || return nothing
+        rate = clamp(line.rate, lo, hi)
+        tol = constrained ? min(1e-3 * line.sigma, 1e-6) : 1e-3 * line.sigma
+        abs(rate - v) <= tol && return (; fit, line)
+        v = rate
     end
     return nothing
+end
+
+function fitrate!(buffer, ctx, A, method, seed)
+    limits = method.domain.vρ
+    result = fitrate!(buffer, ctx, A, seed.z[5], seed.z[6], limits, method.maxiter)
+    isnothing(result) && return nothing
+    @unpack fit, line = result
+    method.bound && !rangebound(fit.state, ctx) && return nothing
+    lo, hi = limits
+    j = ceil(Int, (fit.z[6]-lo) / (hi-lo) * method.grid.size[2])
+    return (; seed.i, j, fit.z, fit.S, line, id = seed.orbit.id)
 end
 
 function rateproposal(work, ctx, A, method, seeds, cells, box, refined, best, nchunks, mapchunks)
@@ -452,7 +460,7 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Sy
     if method.sampler == :rejection && any(i -> !isnothing(poscov(od.optical[i])), ctx.idxs)
         throw(ArgumentError("Rejection requires fixed observation weights"))
     end
-    A = RangingFrame(trk, observerstates(date(trk), observatory(trk), params)..., params.bwdoffset)
+    A = RangingFrame(ctx)
     ctx, work = rangingbuffer(ctx, A, last(method.domain.ρ), OpticalGaussian(), mapchunks)
     gridfailures, failures = Dict{Symbol,Int}(), Dict{Symbol,Int}()
     raster = rangingraster(ctx, A, method, work, gridfailures, nchunks, mapchunks)

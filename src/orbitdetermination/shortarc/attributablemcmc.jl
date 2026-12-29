@@ -6,6 +6,9 @@ Sample direction, east and north angular rates, log range and range rate
 jointly at the ranging anchor. Use an [`AttributablePrior`](@ref) and the
 same default search domain as [`SystematicRanging`](@ref). The default
 48 by 48 grid supplies starting points and proposal scales, not sample masses.
+Fit the dependence of the angular coordinates on range and range rate on
+this grid and propose steps about the fitted trend. For strong trends,
+supplement the global Gaussian proposal with two local range components.
 
 Limit the anchor range and rate to `domain`. As in [`MCMCRanging`](@ref),
 also limit the first range and range difference per day to `domain` and
@@ -25,15 +28,19 @@ struct AttributableMCMC{S <: SystematicRanging} <: AbstractShortArcMethod
                                 nsigma = 3, chains::Int = 4, draws::Int = 10000,
                                 warmup::Int = 1500, maxfailures::Int = 100, extend::Bool = true)
         checkchains(chains, draws, warmup, maxfailures)
-        prior isa AttributablePrior || throw(ArgumentError("Expected an attributable prior"))
-        isfinite(nsigma) && nsigma > 0 || throw(ArgumentError("Invalid angular limit"))
-        initial = SystematicRanging(; grid, domain, prior = prior.prior, bound = prior.bound,
-                                    sampler = :raster)
+        initial = attributableinitial(domain, prior, grid, nsigma)
         return new{typeof(initial)}(initial, nsigma, chains, draws, warmup, maxfailures, extend)
     end
 end
 
 Parameters(m::AttributableMCMC; kwargs...) = Parameters(m.initial; kwargs...)
+
+function attributableinitial(domain, prior, grid, nsigma; kwargs...)
+    prior isa AttributablePrior || throw(ArgumentError("Expected an attributable prior"))
+    isfinite(nsigma) && nsigma > 0 || throw(ArgumentError("Invalid angular limit"))
+    return SystematicRanging(; grid, domain, prior = prior.prior, bound = prior.bound,
+                             sampler = :raster, kwargs...)
+end
 
 # Center right ascension on the anchor to avoid a discontinuity at zero.
 function chaincoordinates(A, z)
@@ -43,6 +50,31 @@ end
 
 function physicalcoordinates(A, x)
     return SVector(mod2pi(x[1] + A.anchor.ra), x[2], x[3] / cos(x[2]), x[4], exp(x[5]), x[6])
+end
+
+# Perspective and observer motion introduce terms in 1/ρ and ρ̇/ρ.
+function rangefeatures(x)
+    u = exp(-x[5])
+    v = x[6] * u
+    return SVector(one(u), x[5], x[6], u, v, u^2, u*v, v^2)
+end
+
+function angulartrend(z, w)
+    length(z) > length(rangefeatures(first(z))) || return nothing
+    s = sqrt.(w)
+    X = stack(rangefeatures, z)' .* s
+    # Column scales vary widely between nearby and distant objects.
+    scales = norm.(eachcol(X))
+    all(x -> isfinite(x) && x > 0, scales) || return nothing
+    F = qr(X ./ scales')
+    rank(F.R; rtol = sqrt(eps(eltype(X)))) == size(X, 2) || return nothing
+    Y = stack(x -> x[SVector(1, 2, 3, 4)], z)' .* s
+    B = SMatrix{4,8}(((F \ Y) ./ scales)')
+    all(isfinite, B) || return nothing
+    return function (x)
+        a = B * rangefeatures(x)
+        return SVector(a[1], a[2], a[3], a[4], zero(x[5]), zero(x[6]))
+    end
 end
 
 function chainproposal(A::RangingFrame, raster, chains)
@@ -63,6 +95,20 @@ function chainproposal(A::RangingFrame, raster, chains)
         J[3, 2] = -n.z[3] * sin(n.z[2])
         J[3, 3] = cos(n.z[2])
         angular .+= weight .* (J * n.covariance * J')
+    end
+    trend = angulartrend(z, w)
+    if !isnothing(trend)
+        y = [x - trend(x) for x in z]
+        setup = chainproposal(y, w, chains, 5; angular, original = z)
+        if !isnothing(setup)
+            # A translation at fixed range and range rate has unit Jacobian.
+            # Score the original coordinates and keep them in the chain.
+            function move(rng, x)
+                step = setup.move(rng, x - trend(x))
+                return (; step..., z = step.z + trend(step.z))
+            end
+            return (; setup.starts, move)
+        end
     end
     return chainproposal(z, w, chains, 5; angular)
 end
@@ -116,7 +162,7 @@ function rangingtrial(od, params, method::AttributableMCMC, anchor, timing_sigma
     trk = base.anchor
     isnothing(trk) && throw(ArgumentError("AttributableMCMC requires a ranging anchor"))
     m = method.initial
-    A = RangingFrame(trk, observerstates(date(trk), observatory(trk), params)..., params.bwdoffset)
+    A = RangingFrame(base)
     ctx, work = rangingbuffer(base, A, last(m.domain.ρ), OpticalGaussian(), mapchunks)
     proposal = endpointproposal(ctx, m)
     failures = Dict{Symbol,Int}()
