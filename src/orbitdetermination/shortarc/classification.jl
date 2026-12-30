@@ -23,6 +23,15 @@ function orbitshape(state)
     return (; h, e, q)
 end
 
+function sampleelements(state)
+    (; h, e, q) = orbitshape(state)
+    iszero(h) && throw(ArgumentError("Undefined orbital plane"))
+    a = e == 1 ? Inf : q / (1 - e)
+    Q = e < 1 ? a * (1 + e) : Inf
+    i = atand(hypot(h[1], h[2]), h[3])
+    return (; a, e, i, q, Q)
+end
+
 """
     orbitprobabilities(sol, [params]; classes = NEOs.ORBIT_CLASSES)
 
@@ -46,12 +55,7 @@ function orbitprobabilities(sol::AbstractShortArcSolution, params::Parameters = 
     for (orbit, w) in zip(orbits(sol), weights)
         iszero(w) && continue
         state = R * (orbit.state - sun)
-        @unpack h, e, q = orbitshape(state)
-        iszero(h) && throw(ArgumentError("Undefined orbital plane"))
-        a = e == 1 ? Inf : q / (1 - e)
-        Q = e < 1 ? a * (1 + e) : Inf
-        i = atand(hypot(h[1], h[2]), h[3])
-        x = (; a, e, i, q, Q)
+        x = sampleelements(state)
         masses = map((m, f) -> f(x) ? m + w : m, masses, classes)
         total += w
     end
