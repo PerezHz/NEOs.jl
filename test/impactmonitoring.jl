@@ -341,6 +341,10 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test edgederivatives(RTb, σb)[2] ≈ -5.0 rtol = 1E-6
         @test 0 < edgedistance(RTb, σb) < 200
         @test any(!isoutlov, virtualimpactors(RTb))
+        # The root search does not evaluate the function outside the segment
+        S, nout = only(segments(RTv)), Ref(0)
+        f = σ -> (σ in S || (nout[] += 1); radialvelocity(RTv, S, σ))
+        @test σo in NEOs._segmentroots(f, S, S.domain, 20) && iszero(nout[])
         # Status predicates and probability of the unverified virtual impactors
         VIn, VIu = VirtualImpactor(VI, :negligible), VirtualImpactor(VI, :unresolved)
         @test isnegligible(VIn) && isunresolved(VIu) && !isverified(VIn)

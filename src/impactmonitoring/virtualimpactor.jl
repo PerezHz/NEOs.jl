@@ -482,7 +482,8 @@ end
 
 # Roots of `f` over `domain`, a subset of the domain of the segment `S`; the search is
 # done in each piece between the edges of the blending windows of `S`, and roots
-# shared by contiguous pieces are counted once
+# shared by contiguous pieces are counted once. `find_zeros` may evaluate `f` outside
+# `S`, where it throws; returning `NaN` instead avoids the cost of the exceptions
 function _segmentroots(f::Function, S::Segment{T}, domain::NTuple{2, <:Real},
                        no_pts::Int) where {T <: Real}
     a, b = domain
@@ -493,9 +494,10 @@ function _segmentroots(f::Function, S::Segment{T}, domain::NTuple{2, <:Real},
     end
     unique!(sort!(bps))
     # Roots in each piece
+    g(σ) = σ in S ? f(σ) : T(NaN)
     _rs_ = T[]
     for (p, q) in zip(bps[1:end-1], bps[2:end])
-        append!(_rs_, find_zeros(f, (p, q); no_pts))
+        append!(_rs_, find_zeros(g, (p, q); no_pts))
     end
     # Roots shared by contiguous pieces
     rs = T[]
