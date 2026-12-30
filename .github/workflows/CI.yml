@@ -42,16 +42,6 @@ jobs:
       - uses: julia-actions/cache@v3
         with:
           save-always: false
-      # Remove once TaylorIntegration 0.18.22 is registered.
-      - name: Test against TaylorIntegration.jl PR 255
-        shell: julia --color=yes {0}
-        run: |
-          using Pkg
-          for project in (".", "scripts/neocp")
-              Pkg.activate(project)
-              Pkg.add(url="https://github.com/PerezHz/TaylorIntegration.jl.git",
-                      rev="jp/unify-integration-loops")
-          end
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         env:
