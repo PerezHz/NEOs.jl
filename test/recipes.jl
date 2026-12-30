@@ -36,6 +36,98 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
 
 @testset "RecipesBase.jl extension" begin
 
+    @testset "Short arcs" begin
+        samples = [ShortArcOrbit(i, q00[1:6] .+ i*1e-6, 0., 0.) for i in 1:9]
+        info = (; status = :success, measure = :importance)
+        sol = ShortArcSolution(newtonian!, jd0, samples, info; weights = [1:8; 0.])
+        for projection in (:qe, :qi, :qH, :ae, :ai, :rangerate)
+            fig = plot(sol; projection, V = 20., probabilities = (0.68, 0.95),
+                       solutions = [samples[2]])
+            @test length(fig[1][1][:x]) == 8
+            @test fig[1][1][:x][2] == last(fig.series_list)[:x][1]
+            @test [only(z[:levels]) for z in fig.series_list if z[:seriestype] == :contour] ==
+                  [0.68, 0.95]
+        end
+        @test_throws ArgumentError plot(sol; projection = :qH)
+        @test_throws ArgumentError plot(sol; projection = :bad)
+        unweighted = ShortArcSolution(newtonian!, jd0, samples,
+                                      (; status = :success, measure = :confidence_set))
+        @test plot(unweighted) isa Plots.Plot
+        @test_throws ArgumentError plot(unweighted; probabilities = (0.95,))
+        # The heavier of two isolated points has the highest density, even
+        # when the other point appears more often in the input.
+        ext = Base.get_extension(NEOs, :NEOsRecipesBaseExt)
+        _, _, ranks = ext.massgrid([0., 0., 1.], [0., 0., 1.], [0.05, 0.05, 0.9], 16)
+        @test ranks[20,20] == 0
+        @test ranks[5,5] > 0.68
+        choice = NEOs.NominalSelection(:success, samples[1], :member, MinimumChiSquare(),
+            nothing, jd0, [(orbit = samples[1],), (orbit = samples[2],)])
+        selected = ShortArcSolution(newtonian!, jd0, samples, info;
+                                    weights = ones(9), nominal = choice)
+        marks = plot(selected; boundaries = false).series_list
+        @test length(marks) == 3
+        @test marks[2][:markershape] == :diamond
+        @test marks[3][:markershape] == :star5
+
+        data = reshape([(ra = mod(i/3600, 360), dec = 10.) for i in -4:3], :, 1)
+        sky = (; data, observer = observatory(first(obs99942)),
+               times = [date(first(obs99942))], masses = fill(1/8, 8))
+        c = skycontours(sky; draws = 512)
+        fig = plot(c; sky, observed = [(0., 10.)], center = (0., 10.),
+                   covariance = [1. 0.; 0. 4.], resolution = 51)
+        @test maximum(fig[1][1][:x]) - minimum(fig[1][1][:x]) < 0.01
+        @test first(fig[1][1][:x]) ≈ data[1].ra
+        zoom = plot(c; sky, window = (-0.01, 0.01, 9.99, 10.01))
+        @test maximum(abs, zoom[1][1][:x]) < 0.01
+        @test [only(z[:levels]) for z in fig.series_list if z[:seriestype] == :contour] ==
+              c.levels
+        @test maximum(last(fig.series_list)[:y]) ≈ 10 + 2/3600
+        for graph in (fig, plot(sol; probabilities = (0.95, 0.68, 0.997)))
+            keys = Dict(z[:label] => z for z in graph.series_list if endswith(z[:label], "%"))
+            @test keys["68%"][:linecolor] != keys["95%"][:linecolor]
+            if graph !== fig
+                @test keys["99.7%"][:linestyle] == :dash
+            end
+        end
+        for graph in (plot(c; contourcolors = :purple, contourstyles = (:solid, :dash),
+                           label = "MOV"),
+                      plot(sol; probabilities = (0.68, 0.95), contourcolors = :purple,
+                           contourstyles = (:solid, :dash), label = "MOV"))
+            lines = filter(z -> z[:seriestype] == :contour, graph.series_list)
+            @test first(lines)[:linecolor] == last(lines)[:linecolor]
+            @test [z[:linestyle] for z in lines] == [:solid, :dash]
+            @test [z[:label] for z in graph.series_list if !isempty(z[:label])] ==
+                  ["MOV 68%", "MOV 95%"]
+        end
+        @test_throws ArgumentError plot(c; covariance = ones(2, 2))
+
+        rates = [merge(data[i], (east = (i-4.5)/100, north = 1+i/100)) for i in 1:8]
+        predicted = merge(sky, (; data = reshape(rates, :, 1)))
+        components = plot(c; sky = predicted, projection = :motion)
+        @test components[1][1][:x] == getproperty.(rates, :east)
+        @test components[1][1][:y] == getproperty.(rates, :north)
+        thin = plot(c; sky = predicted, projection = :motion, maxpoints = 3)
+        @test length(thin[1][1][:x]) == 3
+        @test thin[1][2][:z].surf == components[1][2][:z].surf
+        polar = plot(c; sky = predicted, projection = :ratepa, observed = [(0., 1.)],
+                     modes = [(0.01, 1.)], center = (0., 1.))
+        @test first(polar[1][1][:x]) ≈ hypot(rates[1].east, rates[1].north)
+        @test maximum(polar[1][1][:y]) - minimum(polar[1][1][:y]) < 5
+        @test last(polar.series_list)[:x] == [1.]
+        @test only(last(polar.series_list)[:y]) ≈ 360
+        @test polar.series_list[end-2][:markershape] == :diamond
+        @test polar.series_list[end-1][:markershape] == :xcross
+        arrows = plot(c; sky = predicted, projection = :vectors, maxarrows = 2, minutes = 5)
+        paths = last(arrows.series_list)
+        x, y = filter(isfinite, paths[:x]), filter(isfinite, paths[:y])
+        @test length(x) == length(y) == 4
+        @test x[2]-x[1] ≈ 5rates[2].east/(3600cosd(10.)) atol=1e-12
+        @test y[2]-y[1] ≈ 5rates[2].north/3600
+        @test_throws ArgumentError plot(c; projection = :motion)
+        @test_throws ArgumentError plot(c; sky = predicted, projection = :vectors, minutes = 0)
+        @test_throws ArgumentError plot(c; sky = predicted, maxpoints = 0)
+    end
+
     @testset "OpticalResidual" begin
         @test plot(
             orbit.ores, xlabel = "αcos(δ)", ylabel = "δ",
