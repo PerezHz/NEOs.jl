@@ -150,8 +150,8 @@ function _propagate_root(f::D, q0::Vector{U}, jd0::V, tmax::T, buffer::Propagati
     # Update reference epoch
     dparams.jd0 = jd0
     # Propagate orbit
-    orbit = taylorinteg!(Val(true), f, rvelea, q0, zero(T), tmax * yr, abstol, cache,
-                         dparams; maxsteps, eventorder, newtoniter, nrabstol)
+    orbit = taylorinteg!(Val(true), f, q0, zero(T), tmax * yr, abstol, cache,
+                         dparams; g = rvelea, maxsteps, eventorder, newtoniter, nrabstol)
     # Epoch (plain)
     _jd0_ = cte(cte(jd0))
     # Output
