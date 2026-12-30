@@ -345,7 +345,7 @@ function _closeapproaches(
     @unpack prop, root = buffer
     # Unpack propagation buffer
     @unpack cache, dparams = prop
-    @unpack xaux, t, x, dx, rv, parse_eqs = cache
+    @unpack t, x = cache
     dparams.jd0 = epoch(VA) + JD_J2000
     # Initialize cache
     x0 = deepcopy(q0)
@@ -367,7 +367,7 @@ function _closeapproaches(
     flagA, flagB = true, true
     while flagA || flagB
         δt_old = t0 - told
-        δt = taylorstep!(parse_eqs, dynamics, t, x, dx, xaux, abstol, dparams, rv) # δt is positive!
+        δt = taylorstep!(cache, dynamics, abstol, dparams) # δt is positive!
         # Below, δt has the proper sign according to the direction of the integration
         if iszero(δt)
             @warn("The step-size is zero; aborting integration.")
