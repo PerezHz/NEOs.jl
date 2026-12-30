@@ -359,6 +359,7 @@ end
                     for p in paramsv
                         buffer = NEOs.PropagationBuffer(dynamics, x0, jd0, tlim, p)
                         @test buffer.cache.parse_eqs === Val(p.parse_eqs)
+                        @test fieldtype(typeof(buffer), :cache) === typeof(buffer.cache)
                     end
                     sols = [NEOs.propagate(dynamics, x0, jd0, nyears, p) for p in paramsv]
                     # More than one step was taken
@@ -387,6 +388,14 @@ end
             @test buf.cache.parse_eqs === Val(parsed)
             # The linear coefficient of velocity is the acceleration at the epoch
             sol = NEOs._propagate(model, q0, jd0, dt / PE.yr, buf, params)
+            # The non-parsed method does not need auxiliary variables.
+            if !parsed
+                (; tv, xv, psol, xaux, t, x, dx, parse_eqs) = buf.cache
+                cache = NEOs.VectorCache(tv, xv, psol, xaux, t, x, dx, nothing, parse_eqs)
+                alt = @inferred NEOs.PropagationBuffer(cache, buf.dparams)
+                @test alt.cache === cache
+                @test NEOs._propagate(model, q0, jd0, dt / PE.yr, alt, params) == sol
+            end
             acc = getindex.(sol.p[1, 4:6], 1)
             # Direct sum of the Newtonian accelerations of the perturbers
             μ = NEOs.gm(Val(model))

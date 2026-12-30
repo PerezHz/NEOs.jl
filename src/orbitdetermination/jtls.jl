@@ -4,7 +4,7 @@
         T <: Real,
         R <: AbstractResidualSet{T, TaylorN{T}},
         O <: AbstractOrbitVector{D, T, T},
-        P <: Val
+        P <: PropresBuffer{T, TaylorN{T}, T}
     } <: AbstractBuffer
 
 Pre-allocated memory for [`jtls`](@ref).
@@ -16,7 +16,7 @@ Pre-allocated memory for [`jtls`](@ref).
 - `Qs::Vector{T}`: nrms history.
 - `q00s::Matrix{T}`: initial conditions history.
 - `outs::Union{Nothing, Vector{Int}}`: number of non rejected observations history.
-- `prbuffer::PropresBuffer{T, TaylorN{T}, T, P}`: buffer for [`propres`](@ref).
+- `prbuffer::P`: buffer for [`propres`](@ref).
 - `lscache::LeastSquaresCache{T}`: buffer for [`leastsquares!`](@ref).
 - `orcache::Union{Nothing, OutlierRejectionCache{T}}`:  buffer for
     [`outlier_rejection!`](@ref).
@@ -29,14 +29,14 @@ struct JTLSBuffer{
         T <: Real,
         R <: AbstractResidualSet{T, TaylorN{T}},
         O <: AbstractOrbitVector{D, T, T},
-        P <: Val
+        P <: PropresBuffer{T, TaylorN{T}, T}
     } <: AbstractBuffer
     res::R
     orbits::O
     Qs::Vector{T}
     q00s::Matrix{T}
     outs::Union{Nothing, Vector{Int}}
-    prbuffer::PropresBuffer{T, TaylorN{T}, T, P}
+    prbuffer::P
     lscache::LeastSquaresCache{T}
     orcache::Union{Nothing, OutlierRejectionCache{T}}
 end
@@ -69,7 +69,7 @@ function JTLSBuffer(od::AbstractODProblem{D, T}, orbit::AbstractOrbit,
     prbuffer = PropresBuffer(od, q0, jd0, params)
     lscache = LeastSquaresCache(zeros(T, Npar), 1:Npar, lsiter)
     orcache = OutlierRejectionCache(T, noptical(od))
-    P = typeof(prbuffer.prop.cache.parse_eqs)
+    P = typeof(prbuffer)
     return JTLSBuffer{D, T, typeof(res), typeof(orbits), P}(res, orbits, Qs, q00s, outs,
         prbuffer, lscache, orcache)
 end
