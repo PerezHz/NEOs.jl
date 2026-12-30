@@ -1,5 +1,5 @@
 """
-    LineOfVariationsBuffer{T <: Real, P <: Val} <: AbstractBuffer
+    LineOfVariationsBuffer{T <: Real, C <: VectorCache} <: AbstractBuffer
 
 Pre-allocated memory for [`lineofvariations`](@ref).
 
@@ -10,15 +10,15 @@ Pre-allocated memory for [`lineofvariations`](@ref).
 - `L/Linv::Matrix{T}`: jet transport scaling matrix and its inverse, i.e. the fitted
     parameters are expanded as `x = x₀ + L * dx` (see [`lovscalings`](@ref)).
 - `res::Vector{OpticalResidual{T, TaylorN{T}}}`: vector of residuals.
-- `propres::PropresBuffer{T, TaylorN{T}, T, P}`: buffer for [`propres`](@ref).
+- `propres::PropresBuffer{T, TaylorN{T}, T, C}`: buffer for [`propres`](@ref).
 """
-struct LineOfVariationsBuffer{T <: Real, P <: Val} <: AbstractBuffer
+struct LineOfVariationsBuffer{T <: Real, C <: VectorCache} <: AbstractBuffer
     t0::T
     sun::Vector{T}
     L::Matrix{T}
     Linv::Matrix{T}
     res::Vector{OpticalResidual{T, TaylorN{T}}}
-    propres::PropresBuffer{T, TaylorN{T}, T, P}
+    propres::PropresBuffer{T, TaylorN{T}, T, C}
 end
 
 # Jet transport order, i.e. `lovorder + 1`
@@ -126,8 +126,7 @@ function LineOfVariationsBuffer(
     # Propagation and residuals buffer
     propres = PropresBuffer(IM, q0TN, jd0, params)
 
-    P = typeof(propres.prop.cache.parse_eqs)
-    return LineOfVariationsBuffer{T, P}(t0, sun, L, Linv, res, propres)
+    return LineOfVariationsBuffer(t0, sun, L, Linv, res, propres)
 end
 
 """
@@ -190,19 +189,19 @@ mutable struct RootFindingBuffer{T <: Real, U <: Number} <: AbstractBuffer
 end
 
 """
-    CloseApproachesBuffer{T <: Real, U <: Number, P <: Val} <: AbstractBuffer
+    CloseApproachesBuffer{T <: Real, U <: Number, C <: VectorCache} <: AbstractBuffer
 
 Pre-allocated memory for [`closeapproaches`](@ref).
 
 # Fields
 
 - `tlim::NTuple{2, T}`: initial and final times of the propagation [days since J2000 TDB].
-- `prop::PropagationBuffer{T, U, T, P}`: propagation buffer.
+- `prop::PropagationBuffer{T, U, T, C}`: propagation buffer.
 - `root::RootFindingBuffer{T, U}`: root-finding buffer.
 """
-struct CloseApproachesBuffer{T <: Real, U <: Number, P <: Val} <: AbstractBuffer
+struct CloseApproachesBuffer{T <: Real, U <: Number, C <: VectorCache} <: AbstractBuffer
     tlim::NTuple{2, T}
-    prop::PropagationBuffer{T, U, T, P}
+    prop::PropagationBuffer{T, U, T, C}
     root::RootFindingBuffer{T, U}
 end
 
@@ -259,24 +258,24 @@ function CloseApproachesBuffer(
     root = RootFindingBuffer{T, U}(jd0, rv, teph,  g_dg_val, g_dg, g_constant,
         f_tupl, g_tupl, f_tupl_old, g_tupl_old)
     # Close approaches buffer
-    return CloseApproachesBuffer{T, U, typeof(prop.cache.parse_eqs)}(tlim, prop, root)
+    return CloseApproachesBuffer(tlim, prop, root)
 end
 
 """
-    VirtualImpactorsBuffer{T <: Real, P <: Val, Q <: Val} <: AbstractBuffer
+    VirtualImpactorsBuffer{T <: Real, C <: VectorCache, R <: VectorCache} <: AbstractBuffer
 
 Pre-allocated memory for [`verifyvirtualimpactor`](@ref).
 
 # Fields
 
 - `res::Vector{OpticalResidual{T, TaylorN{T}}}`: vector of residuals.
-- `propres::PropresBuffer{T, TaylorN{T}, T, P}`: buffer for [`propres`](@ref).
-- `CAs::CloseApproachesBuffer{T, TaylorN{T}, Q}`: buffer for [`closeapproaches`](@ref).
+- `propres::PropresBuffer{T, TaylorN{T}, T, C}`: buffer for [`propres`](@ref).
+- `CAs::CloseApproachesBuffer{T, TaylorN{T}, R}`: buffer for [`closeapproaches`](@ref).
 """
-struct VirtualImpactorsBuffer{T <: Real, P <: Val, Q <: Val} <: AbstractBuffer
+struct VirtualImpactorsBuffer{T <: Real, C <: VectorCache, R <: VectorCache} <: AbstractBuffer
     res::Vector{OpticalResidual{T, TaylorN{T}}}
-    propres::PropresBuffer{T, TaylorN{T}, T, P}
-    CAs::CloseApproachesBuffer{T, TaylorN{T}, Q}
+    propres::PropresBuffer{T, TaylorN{T}, T, C}
+    CAs::CloseApproachesBuffer{T, TaylorN{T}, R}
 end
 
 """
@@ -311,6 +310,5 @@ function VirtualImpactorsBuffer(
     nyears = _nyears(epoch(orbit), MAXDAYSTDB)
     CAs = CloseApproachesBuffer(IM, q0, nyears, params)
     # Virtual impactors buffer
-    P, Q = typeof(propres.prop.cache.parse_eqs), typeof(CAs.prop.cache.parse_eqs)
-    return VirtualImpactorsBuffer{T, P, Q}(res, propres, CAs)
+    return VirtualImpactorsBuffer(res, propres, CAs)
 end

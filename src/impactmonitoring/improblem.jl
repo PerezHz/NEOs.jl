@@ -85,7 +85,7 @@ function PropresBuffer(
                              orbitparams(IM.orbit, params))
     optical = [OpticalBuffer(q0[1], x) for x in IM.orbit.optical]
     radar = RadarBuffer{T, U}[]
-    return PropresBuffer{T, U, V, typeof(prop.cache.parse_eqs)}(prop, optical, radar)
+    return PropresBuffer(prop, optical, radar)
 end
 
 function propres!(
