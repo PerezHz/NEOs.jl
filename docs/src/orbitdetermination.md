@@ -688,6 +688,94 @@ estimated by integrating inverse density over draws inside each contour,
 independently of the plotting grid. Check sensitivity to `rng`, `draws` and
 `maxkernels` for sparse predictions or positions close to a boundary.
 
+### Plotting short arcs
+
+Load Plots.jl to use the RecipesBase extension. For a solution `sol` and
+predictions `sky` computed with the same parameters:
+
+```julia
+using Plots
+
+plot(sol; projection = :qe, params, probabilities = (0.68, 0.95))
+plot(sol; projection = :rangerate, params)
+plot(sol; projection = :qH, params, V = 21.5)
+
+c = skycontours(sky, 1)
+plot(c; sky, resolution = 301)
+plot(c; observed = [(rad2deg(ra(obs)), rad2deg(dec(obs)))])
+```
+
+Use `:qe`, `:qi`, `:ae` or `:ai` for heliocentric osculating elements at the
+solution epoch. The semimajor axis is negative for hyperbolic samples.
+Prefer `:qe` near escape, where the semimajor axis diverges. The dashed
+lines mark the NEO boundary and escape where applicable. Use `:rangerate`
+for simultaneous geocentric distance and radial velocity, not the
+topocentric coordinates at the ranging anchor. For `:qH` supply a geocentric
+apparent V magnitude at the solution epoch. This estimates H from the
+instantaneous geometry, not a photometric fit over the arc.
+
+Marker area is proportional to sample mass when available. Stars mark the
+nominal orbit and diamonds mark other local minima, not their probability.
+Set `shownominal = false`, `showmodes = false` or `boundaries = false` to
+omit these. Pass additional orbits as `solutions` or use `plot!` to compare
+ensembles. For weighted samples, `probabilities` draws approximate
+highest-density contours of a uniform histogram smoothed with three
+binomial passes along each axis. Check sensitivity to `bins` (default 64),
+especially for thin or widely separated regions. These are not RMS curves.
+To keep negligible tails from setting the bin width, the grid may omit
+up to 0.1% of the mass, never more than a tenth of the mass outside the
+outermost requested level. The ranks use the original total mass. The
+scatter retains the tails. If either coordinate is constant, only the
+scatter and overlays are shown. These rules also apply to motion contours.
+
+Both recipes label the contours by probability. The defaults for 68%, 95%
+and 99.7% are navy, dark orange and dashed purple. Pass `contourcolors`
+and `contourstyles` as symbols or tuples in the requested level order.
+For example, use color for the sampler and line style for the probability:
+
+```julia
+opts = (; probabilities = (0.68, 0.95), contourstyles = (:solid, :dash))
+plot(mov; opts..., contourcolors = :navy, label = "MOV")
+plot!(sr; opts..., contourcolors = :darkorange, label = "Systematic")
+```
+
+The sky recipe evaluates the existing spherical contours on a grid in
+degrees. Pass `sky` for the sample overlay. For a small field, pass
+`center = (α, δ)` in degrees and `covariance = Γ` in (RA cos Dec, Dec)
+square arcseconds for a nominal position and its one-sigma ellipse.
+This overlay does not change the probability regions. Set
+`window = (αmin, αmax, δmin, δmax)` to choose the contour grid, e.g.
+`(-0.5, 0.5, 14.5, 15.5)` across zero RA. Use the same window for
+overlaid predictions and increase `resolution` for narrow features.
+
+Use the same predictions for instantaneous motion. No new propagation is
+needed. The first two plots use the weighted motion samples at the time
+and station of `c`, with the probability levels from `c.levels`. They do
+not add position measurement errors to the rates.
+
+```julia
+plot(c; sky, projection = :motion)
+plot(c; sky, projection = :ratepa, bins = 100, maxpoints = 500)
+plot(c; sky, projection = :vectors, minutes = 5, maxarrows = 8)
+```
+
+For both motion plots supply `observed` and `modes` as collections of
+(east, north) pairs in arcsec/minute and `center` as one such pair.
+The east component already includes cos(Dec). Position angle is measured
+east of north and unwrapped about the highest-weight sample. It is
+undefined at zero speed. For `:vectors` the overlays remain (RA, Dec)
+in degrees. Arrows show a local linear displacement over `minutes`
+(default 0.2), not a propagation to a second epoch.
+
+The open arrowheads have a length of `headsize` arcseconds (default 0.05),
+capped at 8% of the displacement. Set it to zero for plain segments.
+Changing the head size does not move the tip.
+
+By default all positive-weight points and up to 8 arrows are displayed.
+When a limit is smaller than the sample count, the recipe selects rows
+at evenly spaced cumulative probability intervals. Repeated arrows are
+shown once. Neither display limit changes the contour calculation.
+
 ## References
 ```@bibliography
 Pages = ["orbitdetermination.md"]
