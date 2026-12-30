@@ -60,6 +60,13 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
         _, _, ranks = ext.massgrid([0., 0., 1.], [0., 0., 1.], [0.05, 0.05, 0.9], 16)
         @test ranks[20,20] == 0
         @test ranks[5,5] > 0.68
+        # An isolated tail should not set the resolution unless the requested
+        # contour is close enough to unit probability to need it.
+        x = [0., 1., 1e6]
+        w = [0.5, 0.4999, 0.0001]
+        @test maximum(first(ext.massgrid(x, x, w, 16))) < 2
+        @test maximum(first(ext.massgrid(x, x, w, 16, (0.9999,)))) > 1e6
+        @test maximum(first(ext.massgrid(x, x, [0.5, 0.49, 0.01], 16))) > 1e6
         choice = NEOs.NominalSelection(:success, samples[1], :member, MinimumChiSquare(),
             nothing, jd0, [(orbit = samples[1],), (orbit = samples[2],)])
         selected = ShortArcSolution(newtonian!, jd0, samples, info;
@@ -68,6 +75,9 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
         @test length(marks) == 3
         @test marks[2][:markershape] == :diamond
         @test marks[3][:markershape] == :star5
+        hidden = plot(selected; boundaries = false, shownominal = false).series_list
+        @test length(hidden) == 2
+        @test hidden[2][:x] == marks[2][:x]
 
         data = reshape([(ra = mod(i/3600, 360), dec = 10.) for i in -4:3], :, 1)
         sky = (; data, observer = observatory(first(obs99942)),
@@ -109,6 +119,10 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
         thin = plot(c; sky = predicted, projection = :motion, maxpoints = 3)
         @test length(thin[1][1][:x]) == 3
         @test thin[1][2][:z].surf == components[1][2][:z].surf
+        constant = merge(sky, (; data = map(p -> merge(p, (east = 0.,)), predicted.data)))
+        @test only(plot(c; sky = constant, projection = :motion).series_list)[:seriestype] == :scatter
+        unit = merge(sky, (; data = map(p -> merge(p, (east = sign(p.east), north = 0.)), predicted.data)))
+        @test only(plot(c; sky = unit, projection = :ratepa).series_list)[:x] == ones(8)
         polar = plot(c; sky = predicted, projection = :ratepa, observed = [(0., 1.)],
                      modes = [(0.01, 1.)], center = (0., 1.))
         @test first(polar[1][1][:x]) ≈ hypot(rates[1].east, rates[1].north)
@@ -117,12 +131,28 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
         @test only(last(polar.series_list)[:y]) ≈ 360
         @test polar.series_list[end-2][:markershape] == :diamond
         @test polar.series_list[end-1][:markershape] == :xcross
-        arrows = plot(c; sky = predicted, projection = :vectors, maxarrows = 2, minutes = 5)
+        defaults = plot(c; sky = predicted, projection = :vectors, maxarrows = 2)
+        shaft = last(defaults.series_list)
+        @test shaft[:linewidth] == 0.4
+        @test shaft[:linealpha] == 1.0
+        @test shaft[:linecolor] == plot([1, 2]; linecolor = :black)[1][1][:linecolor]
+        dy = filter(isfinite, shaft[:y])
+        @test dy[2]-dy[1] ≈ 0.2rates[2].north/3600
+        @test dy[2]-(dy[3]+dy[5])/2 ≈ 0.08*(dy[2]-dy[1])
+        arrows = plot(c; sky = predicted, projection = :vectors, maxarrows = 2, minutes = 5,
+                      headsize = 0.3)
         paths = last(arrows.series_list)
         x, y = filter(isfinite, paths[:x]), filter(isfinite, paths[:y])
-        @test length(x) == length(y) == 4
+        @test length(x) == length(y) == 10
+        @test (x[2], y[2]) == (x[4], y[4])
         @test x[2]-x[1] ≈ 5rates[2].east/(3600cosd(10.)) atol=1e-12
         @test y[2]-y[1] ≈ 5rates[2].north/3600
+        small = plot(c; sky = predicted, projection = :vectors, maxarrows = 2,
+                     minutes = 5, headsize = 0.15)
+        ys = filter(isfinite, last(small.series_list)[:y])
+        @test ys[1:2] == y[1:2]
+        @test ys[2]-ys[3] ≈ (y[2]-y[3])/2
+        @test_throws ArgumentError plot(c; sky = predicted, projection = :vectors, headsize = -1)
         @test_throws ArgumentError plot(c; projection = :motion)
         @test_throws ArgumentError plot(c; sky = predicted, projection = :vectors, minutes = 0)
         @test_throws ArgumentError plot(c; sky = predicted, maxpoints = 0)

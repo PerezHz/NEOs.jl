@@ -33,16 +33,27 @@ end
 
 # Smooth a padded mass histogram with a separable binomial kernel. Rank cells
 # by density, including ties together, on the uniform projection grid.
-function massgrid(x, y, w, bins)
+function massgrid(x, y, w, bins, levels = (0.68, 0.95))
     bins isa Int && bins >= 4 || throw(ArgumentError("Expected at least four bins"))
-    axes = map((x, y)) do values
-        lo, hi = extrema(values)
-        lo < hi || throw(ArgumentError("Cannot contour a constant coordinate"))
+    # Allow at most 0.1% outside the grid, and at most a tenth of the
+    # probability outside the outermost contour, across all four tails.
+    total = sum(w)
+    tail = total * min(0.001, (1 - maximum(levels))/10) / 4
+    limits = map((x, y)) do values
+        perm = sortperm(values)
+        cumulative = cumsum(w[perm])
+        lo = values[perm[searchsortedfirst(cumulative, tail)]]
+        hi = values[perm[searchsortedfirst(cumulative, last(cumulative)-tail)]]
+        lo < hi ? (lo, hi) : extrema(values)
+    end
+    any(lim -> first(lim) == last(lim), limits) && return nothing
+    axes = map(limits) do (lo, hi)
         step = (hi-lo)/(bins-1)
         range(lo-4step; step, length=bins+8)
     end
     z = zeros(bins+8, bins+8)
     for (a, b, mass) in zip(x, y, w)
+        limits[1][1] <= a <= limits[1][2] && limits[2][1] <= b <= limits[2][2] || continue
         i, j = map((a, b), axes) do v, axis
             1 + round(Int, (v-first(axis))/step(axis))
         end
@@ -53,8 +64,8 @@ function massgrid(x, y, w, bins)
              circshift(z, dim == 1 ? (-1,0) : (0,-1))) / 4
     end
     sorted = sort(vec(z); rev=true)
-    masses = [0.; cumsum(sorted) ./ sum(sorted)]
-    return axes..., map(v -> masses[searchsortedfirst(sorted, v; rev=true)], z)
+    masses = [0.; cumsum(sorted) ./ total]
+    return axes..., map(v -> iszero(v) ? 1.0 : masses[searchsortedfirst(sorted, v; rev=true)], z)
 end
 
 struct ProbabilityContours{G,P}
@@ -103,21 +114,25 @@ end
     all(isfinite, x) && all(isfinite, y) || throw(ArgumentError("Nonfinite orbital projection"))
     xlabel --> axeslabels[projection][1]
     ylabel --> axeslabels[projection][2]
+    grid = nothing
+    if !isempty(probabilities)
+        isnothing(w) && throw(ArgumentError("Probability contours require sample weights"))
+        all(p -> 0 < p < 1, probabilities) || throw(ArgumentError("Invalid probabilities"))
+        grid = massgrid(x, y, w[idx], bins, probabilities)
+    end
     @series begin
         seriestype := :scatter
-        isempty(probabilities) ? (label --> "") : (label := "")
+        isnothing(grid) ? (label --> "") : (label := "")
         markercolor --> :steelblue
         markeralpha --> 0.45
         markerstrokewidth --> 0
         markersize --> isnothing(w) ? 2 : 3 .* sqrt.(w[idx] ./ maximum(w))
         return x, y
     end
-    if !isempty(probabilities)
+    if !isnothing(grid)
         colorbar --> false
-        isnothing(w) && throw(ArgumentError("Probability contours require sample weights"))
-        all(p -> 0 < p < 1, probabilities) || throw(ArgumentError("Invalid probabilities"))
         @series begin
-            return ProbabilityContours(massgrid(x, y, w[idx], bins), probabilities)
+            return ProbabilityContours(grid, probabilities)
         end
     end
     if boundaries && projection in (:qe, :qi, :qH) && minimum(x) < 1.3 < maximum(x)
@@ -138,10 +153,10 @@ end
             return [1.]
         end
     end
-    nominal = shownominal ? N.nominalorbit(sol) : nothing
+    nominal = N.nominalorbit(sol)
     modes = showmodes && sol isa N.ShortArcSolution && !isnothing(sol.nominal) ?
             (m.orbit for m in sol.nominal.modes if m.orbit !== nominal) : ()
-    for o in (solutions..., modes..., nominal)
+    for o in (solutions..., modes..., shownominal ? nominal : nothing)
         isnothing(o) && continue
         state = o isa N.ShortArcOrbit ? o.state :
                 abs(N.epoch(o)-t) < 1e-9 ? o()[1:6] : N.cte.(o(t)[1:6])
@@ -180,7 +195,7 @@ end
 @recipe function f(c::N.SkyContours; sky = nothing, observed = (), center = nothing,
                    covariance = nothing, resolution = 151, window = nothing,
                    projection = :sky, bins = 64, maxpoints = typemax(Int),
-                   maxarrows = 16, minutes = 1.0, modes = ())
+                   maxarrows = 8, minutes = 0.2, headsize = 0.05, modes = ())
     projection in (:sky, :vectors, :motion, :ratepa) ||
         throw(ArgumentError("Unknown sky projection"))
     motion = projection in (:motion, :ratepa)
@@ -204,7 +219,7 @@ end
         pa = mod(atand(ref.east, ref.north), 360)
         project = projection === :motion ? tuple : (a, b) -> rateangle(a, b, pa)
         xy = [project(points[j].east, points[j].north) for j in keep]
-        grid = massgrid(first.(xy), last.(xy), w[keep], bins)
+        grid = massgrid(first.(xy), last.(xy), w[keep], bins, c.levels)
         xlabel --> (projection === :motion ? "East (arcsec/min)" : "Rate (arcsec/min)")
         ylabel --> (projection === :motion ? "North (arcsec/min)" : "PA (deg)")
     else
@@ -250,28 +265,47 @@ end
             markeralpha --> 0.45
             markersize --> 2 .* sizes
             markerstrokewidth --> 0
-            label := ""
+            isnothing(grid) ? (label --> "") : (label := "")
             displayed = [motion ? project(points[j].east, points[j].north) :
                          project(points[j].ra, points[j].dec) for j in idx]
             return first.(displayed), last.(displayed)
         end
     end
-    @series begin
-        return ProbabilityContours(grid, c.levels)
+    if !isnothing(grid)
+        @series begin
+            return ProbabilityContours(grid, c.levels)
+        end
     end
     if projection === :vectors
         isfinite(minutes) && minutes > 0 || throw(ArgumentError("Expected positive minutes"))
+        isfinite(headsize) && headsize >= 0 || throw(ArgumentError("Invalid arrowhead size"))
         rows, _ = displayrows(w, maxarrows)
         origins = points[unique(rows)]
         any(p -> abs(p.dec) == 90, origins) && throw(ArgumentError("Undefined RA rate at pole"))
+        # Draw open heads in the local tangent plane. Backend quiver heads
+        # can dwarf short vectors and do not consistently honor size options.
+        xs, ys = Float64[], Float64[]
+        for p in origins
+            speed = hypot(p.east, p.north)
+            iszero(speed) && continue
+            scale = 3600cosd(p.dec)
+            a, d = unwrap(p.ra), p.dec
+            u, v = a + minutes*p.east/scale, d + minutes*p.north/3600
+            push!(xs, a, u, NaN)
+            push!(ys, d, v, NaN)
+            iszero(headsize) && continue
+            h = min(headsize / speed, 0.08minutes)
+            e, n = h*p.east, h*p.north
+            push!(xs, u-(e+0.4n)/scale, u, u-(e-0.4n)/scale, NaN)
+            push!(ys, v-(n-0.4e)/3600, v, v-(n+0.4e)/3600, NaN)
+        end
         @series begin
-            seriestype := :quiver
-            arrow --> true
-            quiver := ([minutes*p.east/(3600cosd(p.dec)) for p in origins],
-                       [minutes*p.north/3600 for p in origins])
+            seriestype := :path
             linecolor := :black
+            linewidth --> 0.4
+            linealpha --> 1.0
             label := ""
-            return [unwrap(p.ra) for p in origins], [p.dec for p in origins]
+            return xs, ys
         end
     end
     if !isempty(modes)

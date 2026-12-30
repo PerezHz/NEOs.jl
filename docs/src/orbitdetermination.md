@@ -722,6 +722,11 @@ ensembles. For weighted samples, `probabilities` draws approximate
 highest-density contours of a uniform histogram smoothed with three
 binomial passes along each axis. Check sensitivity to `bins` (default 64),
 especially for thin or widely separated regions. These are not RMS curves.
+To keep negligible tails from setting the bin width, the grid may omit
+up to 0.1% of the mass, never more than a tenth of the mass outside the
+outermost requested level. The ranks use the original total mass. The
+scatter retains the tails. If either coordinate is constant, only the
+scatter and overlays are shown. These rules also apply to motion contours.
 
 Both recipes label the contours by probability. The defaults for 68%, 95%
 and 99.7% are navy, dark orange and dashed purple. Pass `contourcolors`
@@ -760,9 +765,13 @@ The east component already includes cos(Dec). Position angle is measured
 east of north and unwrapped about the highest-weight sample. It is
 undefined at zero speed. For `:vectors` the overlays remain (RA, Dec)
 in degrees. Arrows show a local linear displacement over `minutes`
-(default 1), not a propagation to a second epoch.
+(default 0.2), not a propagation to a second epoch.
 
-By default all positive-weight points and up to 16 arrows are displayed.
+The open arrowheads have a length of `headsize` arcseconds (default 0.05),
+capped at 8% of the displacement. Set it to zero for plain segments.
+Changing the head size does not move the tip.
+
+By default all positive-weight points and up to 8 arrows are displayed.
 When a limit is smaller than the sample count, the recipe selects rows
 at evenly spaced cumulative probability intervals. Repeated arrows are
 shown once. Neither display limit changes the contour calculation.
