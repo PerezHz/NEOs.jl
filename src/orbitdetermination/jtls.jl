@@ -285,37 +285,30 @@ function addobservations!(
     return oidxs, ridxs, fit
 end
 
-function updateorbit(orbit::AbstractOrbit{D, T, TaylorN{T}}, lsmethods::Tuple,
-                     params::Parameters{T}) where {D, T <: Real}
-    # Unpack parameters
-    @unpack jtlsproject, H_max = params
-    # Projection onto the admissible region
-    !jtlsproject && return evalfit(orbit)
-    # Reference epoch
-    t0 = epoch(orbit)
-    # Least squares fit
-    @unpack fit = orbit
-    # Barycentric initial condition
-    q0 = orbit()
+function projectregion!(x, q0, t0, params::Parameters{T}) where {T <: Real}
     # Only the Cartesian coordinates enter the admissible region.
     q0cart = view(q0, 1:6)
-    attr = cartesian2attributable(q0cart(fit.x) - params.eph_ea(t0))
+    attr = cartesian2attributable(q0cart(x) - params.eph_ea(t0))
     ρ, v_ρ = attr[5], attr[6]
-    h = H_max + 5 * log10(R_EA)
+    h = params.H_max + 5 * log10(R_EA)
     # Admissible region
     A = AdmissibleRegion(
         days2dtutc(t0), deg2rad(attr[1]), deg2rad(attr[2]), deg2rad(attr[3]),
         deg2rad(attr[4]), h, search_observatory_code("500"), params
     )
-    iszero(A) && return evalfit(orbit)
-    # Projection onto the admissible region
-    if !((ρ, v_ρ) in A)
-        ρ, v_ρ = boundary_projection(A, ρ, v_ρ)
-        # Barycentric initial condition
-        q1 = attributable2cartesian(SVector{6, T}(attr[1], attr[2], attr[3],
-                attr[4], ρ, v_ρ)) + params.eph_ea(t0)
-        # New deltas and covariance matrix
-        @. fit.x[1:6] = (q1 - cte(q0cart)) / scalingfactor(q0cart)
+    (iszero(A) || (ρ, v_ρ) in A) && return false
+    ρ, v_ρ = boundary_projection(A, ρ, v_ρ)
+    q1 = attributable2cartesian(SVector{6, T}(attr[1], attr[2], attr[3],
+            attr[4], ρ, v_ρ)) + params.eph_ea(t0)
+    @. x[1:6] = (q1 - cte(q0cart)) / scalingfactor(q0cart)
+    return true
+end
+
+function updateorbit(orbit::AbstractOrbit{D, T, TaylorN{T}}, lsmethods::Tuple,
+                     params::Parameters{T}) where {D, T <: Real}
+    !params.jtlsproject && return evalfit(orbit)
+    q0, fit = orbit(), orbit.fit
+    if projectregion!(fit.x, q0, epoch(orbit), params)
         for method in lsmethods
             if typeof(method) == fit.routine
                 # The new normal matrix is in the jet transport variables.
@@ -334,9 +327,56 @@ function convergenceconditions(i::Int, Qs::AbstractVector, outs, params::Paramet
     if i > 1
         C1 = abs(Qs[i-1] - Qs[i]) < 0.01
         C2 = outrej ? (outs[i-1] == outs[i]) : true
-        C3 = i > 2 && Qs[i-2] < Qs[i-1] < Qs[i]
-        return (C1 && C2) || C3
+        return C1 && C2
     end
+    return false
+end
+
+# A small change in NRMS can also mean that a damped correction stalled.
+# Check the undamped step in the metric of the fitted observations.
+function jtlsstep(res, x0, penalty)
+    v = normalized_residuals(res)
+    length(v) >= length(x0) || return nothing
+    J = TS.jacobian(v)
+    y = cte.(v)
+    all(isfinite, J) && all(isfinite, y) || return nothing
+    if isnothing(penalty)
+        F = qr(J)
+        R = UpperTriangular(F.R)
+        rank(R) == length(x0) || return nothing
+        step = -(F \ y)
+    else
+        # As in DCVB, the penalty refers to the mean square.
+        P = (length(v) / 2) * penalty
+        F = cholesky(Symmetric(J' * J + TS.hessian(P, x0)); check = false)
+        issuccess(F) || return nothing
+        R = F.U
+        step = -(F \ (J' * y + TS.gradient(P)(x0)))
+    end
+    all(isfinite, step) || return nothing
+    return (; step, R)
+end
+
+function checkjtls!(next, q0, od, jd0, params, buffer, subres, x0)
+    TS.constant_term!.(q0, next)
+    res = buffer.res
+    propres!(res, od, q0, jd0, params; buffer = buffer.prbuffer)
+    (hasradar(od) ? any(isempty, res) : isempty(res)) && return nothing
+    penalty = nothing
+    if params.lspenalty > 0
+        q = equatorial2ecliptic(q0 - params.eph_su(jd0 - PE.J2000))
+        e = eccentricity(q..., μ_S, zero(eltype(x0)))
+        penalty = (params.lspenalty / notout(subres)) * eccentricitypenalty(e)
+    end
+    correction = jtlsstep(subres, x0, penalty)
+    isnothing(correction) && return nothing
+    @unpack step, R = correction
+    params.jtlsproject && projectregion!(step, q0, jd0 - PE.J2000, params)
+    if norm(R * step) <= params.lsMtol * sqrt(length(step))
+        return true
+    end
+    # Recenter the next propagation without rejecting data on a trial step.
+    TS.evaluate!(q0, step, next)
     return false
 end
 
@@ -351,6 +391,10 @@ section of [`Parameters`](@ref).
 The `mode` optional argument determines how many tracklets are added
 to the fit per iteration, either as much as possible (`true`, default)
 or one (`false`).
+
+When the NRMS and the number of retained observations stabilize, check that
+the undamped correction per fitted parameter is below `lsMtol` in units of
+the formal uncertainty. Otherwise recenter the next propagation.
 
 If the final covariance matrix is not finite or not positive definite,
 return the orbit with a warning.
@@ -441,13 +485,17 @@ function jtls(
             outs[i] = notout(orbits[i])
         end
         # Convergence conditions
+        next = view(q00s, :, i+1)
+        TS.evaluate!(q0, fit.x, next)
         if convergenceconditions(i, Qs, outs, params)
+            subres = view(res, oidxs)
+            converged = checkjtls!(next, q0, od, jd0, params, buffer, subres, x0)
+            isnothing(converged) && break
+            converged || continue
             isposdefcov(covariance(orbits[i])) || @warn "Final covariance matrix \
                 is not positive-definite"
             return orbits[i]
         end
-        # Update initial condition
-        TS.evaluate!(q0, fit.x, view(q00s, :, i+1))
     end
     return zero(eltype(orbits))
 end
@@ -527,13 +575,17 @@ function jtls(
             outs[i] = notout(orbits[i])
         end
         # Convergence conditions
+        next = view(q00s, :, i+1)
+        TS.evaluate!(q0, fit.x, next)
         if convergenceconditions(i, Qs, outs, params)
+            subres = (view(res[1], oidxs), view(res[2], ridxs))
+            converged = checkjtls!(next, q0, od, jd0, params, buffer, subres, x0)
+            isnothing(converged) && break
+            converged || continue
             isposdefcov(covariance(orbits[i])) || @warn "Final covariance matrix \
                 is not positive-definite"
             return orbits[i]
         end
-        # Update initial condition
-        TS.evaluate!(q0, fit.x, view(q00s, :, i+1))
     end
     return zero(eltype(orbits))
 end

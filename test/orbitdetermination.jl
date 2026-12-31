@@ -700,6 +700,23 @@ end
         @test accepted
     end
 
+    @testset "Remaining JTLS correction" begin
+        # A small change in NRMS need not mean a small correction along
+        # a weakly constrained direction. The distance is scale independent.
+        for scale in (1.0, 1E-6)
+            res = [R(0.6 + scale * x, y, W, 0.0, 0.0)]
+            step, U = NEOs.jtlsstep(res, x0, nothing)
+            @test step ≈ [-0.6 / scale, 0.0]
+            @test norm(U * step) ≈ 0.6
+        end
+        @test isnothing(NEOs.jtlsstep([R(x, x, W, 0.0, 0.0)], x0, nothing))
+        res = [R(x - 1, y, W, 0.0, 0.0)]
+        step, U = NEOs.jtlsstep(res, x0, (x + y)^2 / 2)
+        @test step ≈ [2/3, -1/3]
+        @test U' * U ≈ [2 1; 1 2]
+        @test !NEOs.convergenceconditions(3, [1., 2., 3.], [4, 4, 4], Parameters())
+    end
+
     @testset "Penalized differential corrections" begin
         # Minimize ((x - 1)^2 + y^2 + (x + y)^2) / 2.
         res = [R(x - 1, y, W, 0.0, 0.0)]
