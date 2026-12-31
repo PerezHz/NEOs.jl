@@ -862,6 +862,41 @@ end
         @test nout(d) == nout(e)
         @test !NEOs.rejectioncycle([a, b, c, e], 5, 42, false)
         @test !NEOs.rejectioncycle(buffer.orbits, 5, 43, true)
+
+        # An inactive energy constraint must not change the converged
+        # solution or reintroduce observations rejected by JTLS.
+        bound = NEOs.boundjtls(od, orbit, params)
+        @test NEOs.sameoutliers(bound, orbit)
+        @test bound() ≈ orbit()
+    end
+
+    @testset "Bound gravity refinement (P22u1cW)" begin
+        optical = read_optical_ades(joinpath(TEST_DATA, "P22u1cW.psv"))
+        od = ODProblem(gravityonly!, optical; weights = SourceWeights)
+        params = Parameters(order = 15, abstol = 1E-12, coeffstol = Inf, threads = false,
+            jtlsmask = false, jtlsproject = false, jtlsiter = 20, lsiter = 30, outrej = false)
+        jd0 = 2461399.955429858
+        q0 = [-3.787103451498, 3.299825804848, -0.1782631878505,
+               0.0002501421075809, 0.002446711145757, 0.008752402063087]
+        seed = LeastSquaresOrbit(od, q0, jd0, params)
+        free = jtls(od, seed, params; jd0)
+        @test ishyperbolic(keplerian(free, params))
+        @test 36 * nrms(free)^2 ≈ 24.34 atol = 0.01
+
+        # Merely retaining the elliptic seed gives χ² = 48.56. Refit the
+        # other five degrees of freedom at two different energy limits.
+        for (a_max, χ²) in ((100.0, 25.484), (567.08, 25.228))
+            bound = NEOs.boundjtls(od, free, Parameters(params; a_max))
+            @test !isnothing(bound)
+            @test epoch(bound) == epoch(free)
+            @test nobs(bound) == 18 && iszero(nout(bound))
+            @test NEOs.semimajoraxis(keplerian(bound, params)) ≈ a_max rtol = 1E-6
+            @test 36 * nrms(bound)^2 ≈ χ² atol = 0.001
+            @test nrms(free) < nrms(bound) < nrms(seed)
+            @test isposdef(Symmetric(covariance(bound)))
+        end
+        @test isnothing(NEOs.boundjtls(od, free, Parameters(params; jtlsiter = 1)))
+        @test isnothing(NEOs.boundjtls(od, free, Parameters(params; a_max = Inf)))
     end
 
     @testset "Jet transport perturbations" begin

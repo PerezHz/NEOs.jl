@@ -403,6 +403,65 @@ function checkjtls!(orbit, next, q0, od, jd0, params, buffer, subres, x0)
 end
 
 """
+    boundjtls(od, orbit, params)
+
+Refine a six-parameter optical fit subject to the heliocentric constraint
+`1/a >= 1/params.a_max` at the epoch of `orbit`. Keep the same observations
+and outliers. Return `nothing` if the constrained correction fails.
+
+The returned covariance describes the local, unconstrained astrometric
+fit at the new state. The bound is not a measurement of the semimajor axis.
+"""
+function boundjtls(od::OpticalODProblem{D, T}, orbit::OpticalLeastSquaresOrbit{D, T, T},
+                   params::Parameters{T}) where {D, T <: Real}
+    dof(od) == 6 || return nothing
+    isfinite(params.a_max) && params.a_max > 0 || return nothing
+    iszero(orbit) && return nothing
+    od.optical == orbit.optical || return nothing
+    αmin = inv(params.a_max)
+    jd0 = epoch(orbit) + PE.J2000
+    sun = params.eph_su(epoch(orbit))
+    set_od_order(T, 1)
+    q = collect(orbit())
+    q0 = q + jtperturbation(orbit, orbit.variables, 6, 1, params)
+    x0 = zeros(T, 6)
+    res = init_optical_residuals(TaylorN{T}, od, opticalindices(od), isoutlier.(orbit.ores))
+    buffer = PropresBuffer(od, q0, jd0, params)
+    for _ in 1:params.jtlsiter
+        TS.constant_term!.(q0, q)
+        bwd, fwd = propres!(res, od, q0, jd0, params; buffer)
+        isempty(res) && return nothing
+        correction = jtlsstep(res, x0, nothing)
+        isnothing(correction) && return nothing
+        @unpack step, R = correction
+        # Project the correction onto the linearized energy boundary in
+        # the least squares metric, using the same QR factorization.
+        h = q0 - sun
+        v = h[4:6]
+        α = 2 / euclid3D(h) - dot(v, v) / μ_S
+        g = TS.gradient(α)(x0)
+        deficit = αmin - cte(α) - dot(g, step)
+        if deficit > 0
+            z = R' \ g
+            step .+= (deficit / dot(z, z)) .* (R \ z)
+        end
+        all(isfinite, step) || return nothing
+        feasible = deficit > 0 ? isapprox(cte(α), αmin) : cte(α) >= αmin
+        if feasible && norm(R * step) <= params.lsMtol * sqrt(length(step))
+            L = TS.jacobian(q0) / R
+            Γ = Matrix(Symmetric(L * L'))
+            isposdefcov(Γ) || return nothing
+            fit = LeastSquaresFit(true, x0, Γ, DifferentialCorrections{T})
+            return evalfit(LeastSquaresOrbit(od.dynamics, orbit.variables, marsden(orbit),
+                od.optical, od.tracklets, nothing, CustomWeights(od.weights), bwd, fwd,
+                res, nothing, fit, reshape(q, 6, 1), [nrms(res, fit)]))
+        end
+        TS.evaluate!(q0, step, q)
+    end
+    return nothing
+end
+
+"""
     jtls(od, orbit, params [, mode::Bool]; kwargs...)
 
 Given an orbit determination problem `od`, return a `LeastSquaresOrbit`
