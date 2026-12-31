@@ -207,7 +207,13 @@ function ellipsepoints(center, covariance, projection, project)
         # Unwrap around the plotted measurement, not the origin of PA.
         _, reference = project(a, b)
         xy = [rateangle(a + x, b + y, reference) for (x, y) in eachcol(offsets)]
-        return first.(xy), last.(xy)
+        rate, pa = first.(xy), last.(xy)
+        # An ellipse enclosing zero speed spans all position angles.
+        for i in reverse(findall(>(180), abs.(diff(pa))))
+            insert!(rate, i+1, NaN)
+            insert!(pa, i+1, NaN)
+        end
+        return rate, pa
     end
     x, y = project(a, b)
     return x .+ offsets[1,:], y .+ offsets[2,:]

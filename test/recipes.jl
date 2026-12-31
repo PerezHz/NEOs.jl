@@ -141,6 +141,11 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
             @test first(curve[:x]) ≈ hypot(0.05, 1.05)
             @test first(curve[:y]) ≈ 360 + atand(0.05, 1.05)
             @test maximum(abs, diff(curve[:y])) < 1
+            slow = plot(c; sky = predicted, projection = :ratepa, observed = [(0., 0.1)],
+                        observed_covariance = Γ)
+            angles = slow.series_list[end-1][:y]
+            @test any(isnan, angles)
+            @test all(d -> isnan(d) || abs(d) <= 180, diff(angles))
             @test_throws ArgumentError plot(c; observed = obs, observed_covariance = ones(2,2))
             @test_throws ArgumentError plot(c; observed = obs, observed_covariance = [Γ, Γ])
         end
