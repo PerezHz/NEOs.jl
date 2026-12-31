@@ -1,7 +1,7 @@
 """
     SystematicRanging(; grid, domain, prior = domain, bound = true, sampler = :importance,
                       samples = 1000, maxtrials = 10samples, conditional = true,
-                      broad = 0.02, chi = 5, maxiter = 10)
+                      broad = 0.02, chi = 5, maxiter = 10, proposal_dynamics = nothing)
 
 Fit the four angular coordinates at fixed topocentric range and range rate.
 The prior weights the profile likelihood in physical range and range rate,
@@ -31,13 +31,18 @@ For such narrow fits, search the range profile for additional minima and
 divide the local proposal equally among the distinct, competitive fits.
 Use `broad = 1` for uniform proposals alone.
 
+For `:importance`, set `proposal_dynamics` to a six-dimensional dynamical
+model such as [`sunearthmoon!`](@ref) to build and refine the proposal grid.
+By default use the dynamics of the orbit determination problem. In either
+case refit each draw and compute its weight with the original dynamics.
+
 Use `:rejection` for uniform proposals with acceptance probability
 exp(-χ²/2) under fixed Gaussian
 weights and the flat prior. Both methods draw conditional Gaussian angular
 errors unless `conditional = false`. Use `:raster` for the weighted fitted
 nodes alone. No surface or conditional covariance determinant is applied.
 """
-struct SystematicRanging{P} <: AbstractShortArcMethod
+struct SystematicRanging{P,D} <: AbstractShortArcMethod
     grid::MOVGrid
     domain::FlatRangePrior{Float64}
     prior::P
@@ -49,12 +54,21 @@ struct SystematicRanging{P} <: AbstractShortArcMethod
     broad::Float64
     chi::Float64
     maxiter::Int
+    proposal_dynamics::D
     function SystematicRanging(; grid = MOVGrid(size = (48, 48), adaptive = true),
                                domain = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05)),
                                prior = domain, bound = true, sampler = :importance,
                                samples::Int = 1000, maxtrials::Int = 10samples,
-                               conditional = true, broad = 0.02, chi = 5, maxiter::Int = 10)
+                               conditional = true, broad = 0.02, chi = 5, maxiter::Int = 10,
+                               proposal_dynamics = nothing)
         sampler in (:importance, :rejection, :raster) || throw(ArgumentError("Unknown sampler"))
+        if !isnothing(proposal_dynamics)
+            sampler == :importance ||
+                throw(ArgumentError("Proposal dynamics require importance sampling"))
+            model = Val(proposal_dynamics)
+            applicable(dof, model) && dof(model) == 6 ||
+                throw(ArgumentError("Expected a six-dimensional proposal model"))
+        end
         prior = rangeprior(prior)
         sampler == :rejection && prior != domain &&
             throw(ArgumentError("Rejection requires a flat prior on the search domain"))
@@ -63,8 +77,8 @@ struct SystematicRanging{P} <: AbstractShortArcMethod
         0 < broad <= 1 && 0 < samples <= maxtrials ||
             throw(ArgumentError("Invalid sample count or uniform fraction"))
         isfinite(chi) && chi > 0 && maxiter > 0 || throw(ArgumentError("Invalid fit limits"))
-        new{typeof(prior)}(grid, domain, prior, bound, sampler, samples, maxtrials,
-                           conditional, broad, chi, maxiter)
+        new{typeof(prior),typeof(proposal_dynamics)}(grid, domain, prior, bound, sampler,
+            samples, maxtrials, conditional, broad, chi, maxiter, proposal_dynamics)
     end
 end
 
@@ -508,8 +522,8 @@ end
 Fit an optical short arc by systematic ranging. Pass a seeded `rng` for
 reproducibility. The anchor, timing uncertainties, nominal selection and
 batching options are the same as for [`ManifoldOfVariations`](@ref).
-Inspect `sol.payload.raster` for the fitted nodes and their normalized
-masses. The returned orbits already include any conditional draws.
+Inspect `sol.payload.raster` for the nodes and normalized masses fitted with
+the proposal dynamics. The returned orbits already include any conditional draws.
 """
 shortarcod(od::OpticalODProblem, method::SystematicRanging; kwargs...) =
     shortarcod(od, Parameters(method), method; kwargs...)
@@ -533,7 +547,19 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Sy
     A = RangingFrame(ctx)
     ctx, work = rangingbuffer(ctx, A, last(method.domain.ρ), OpticalGaussian(), mapchunks)
     gridfailures, failures = Dict{Symbol,Int}(), Dict{Symbol,Int}()
-    raster = rangingraster(ctx, A, method, work, gridfailures, nchunks, mapchunks)
+    # Share the prepared astrometry and light-time offset, but not the
+    # propagation buffer when the grid uses a different dynamical model.
+    dynamics = method.proposal_dynamics
+    if isnothing(dynamics) || dynamics === od.dynamics
+        pilot, buffer = ctx, work
+    else
+        data = ctx.od
+        problem = ODProblem(dynamics, data.optical, data.tracklets, nothing, data.weights,
+                            data.debias, data.satellite_gap)
+        pilot = ShortArcContext(problem, ctx.params, trk, ctx.jd, ctx.idxs)
+        buffer = isnothing(work) ? nothing : AttributableBuffer(pilot, A)
+    end
+    raster = rangingraster(pilot, A, method, buffer, gridfailures, nchunks, mapchunks)
     if method.sampler == :raster
         samples = ShortArcOrbit{T}[x.orbit for (x, w) in zip(raster.nodes, raster.masses) if w > 0]
         weights = isempty(samples) ? nothing : filter(>(0), raster.masses)

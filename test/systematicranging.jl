@@ -22,6 +22,10 @@ const od = ODProblem(newtonian!, obs; debias = ZeroDebiasing)
     @test_throws ArgumentError SystematicRanging(samples = 0)
     @test_throws ArgumentError SystematicRanging(broad = 0)
     @test_throws ArgumentError SystematicRanging(sampler = :unknown)
+    @test_throws ArgumentError SystematicRanging(proposal_dynamics = nongravs!)
+    for sampler in (:raster, :rejection)
+        @test_throws ArgumentError SystematicRanging(; sampler, proposal_dynamics = sunearthmoon!)
+    end
     @test_throws ArgumentError SystematicRanging(sampler = :rejection, prior = domain)
     @test_throws ArgumentError SystematicRanging(domain = FlatRangePrior((0.,1.), (-1.,1.)))
     for scale in (:linear, :log)
@@ -312,6 +316,18 @@ end
     sky = predictsky(sol, observatory(first(data)), [date(first(data))], p)
     @test only(sky.missing_mass) == 0
     @test maximum(x -> x.topocentric, sky.data) > 40
+
+    # On the widened domain, refit even the distant draws with the
+    # original dynamics and the full light-time allowance.
+    mixed = SystematicRanging(; method.grid, method.domain, proposal_dynamics = sunearthmoon!,
+                              samples = 32, conditional = false)
+    draws = shortarcod(problem, p, mixed; rng = Xoshiro(42), nchunks = 3,
+                       mapchunks = (f, xs) -> map(f, xs))
+    @test length(orbits(draws)) == mixed.samples
+    far = argmax(x -> norm(x.state[1:3]), orbits(draws))
+    @test norm(far.state[1:3]) > 40
+    @test NEOs.loglikelihood(NEOs.OpticalGaussian(), far.state, ctx) ≈
+          far.loglikelihood atol = 1e-5
 end
 
 @testset "Distant component crossing the range limit" begin
@@ -585,6 +601,23 @@ end
     @test diagnostics(miss).exhausted && diagnostics(miss).trials == 5
     @test diagnostics(miss).prefers_unbound
     @test isempty(orbits(miss)) && isnothing(sampleweights(miss))
+end
+
+@testset "Proposal dynamics" begin
+    # Uniform proposals on a fixed grid give both models the same draws.
+    opts = (; grid, domain, samples = 8, bound = false, broad = 1.)
+    sr = SystematicRanging(; opts...)
+    mixed = SystematicRanging(; opts..., proposal_dynamics = sunearthmoon!)
+    reduced = ODProblem(sunearthmoon!, obs; debias = ZeroDebiasing)
+    full = shortarcod(od, sr; timing_sigma = 2, rng = Xoshiro(123))
+    pilot = shortarcod(reduced, sr; timing_sigma = 2, rng = Xoshiro(123))
+    sol = shortarcod(od, mixed; timing_sigma = 2, rng = Xoshiro(123))
+    @test sol.payload.raster.nodes == pilot.payload.raster.nodes
+    @test sol.payload.raster.nodes != full.payload.raster.nodes
+    @test sol.dynamics === od.dynamics === newtonian!
+    @test length(orbits(sol)) == sr.samples
+    @test orbits(sol) == orbits(full)
+    @test sampleweights(sol) == sampleweights(full)
 end
 
 @testset "Refitted proposals" begin
