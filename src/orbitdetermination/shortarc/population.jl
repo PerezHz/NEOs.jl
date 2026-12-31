@@ -84,7 +84,7 @@ function logpopulationdensity(p, q, e, i, H)
     return total
 end
 
-function logpopulation(p, state, ctx, emission, ρ, observer)
+function logpopulation(p, state, ctx, emission, ρ, n)
     sun = SVector{6}(ctx.params.eph_su(ctx.jd - JD_J2000))
     x = SMatrix{6,6}(eq2ecl(ϵ0_deg)) * (SVector{6}(state) - sun)
     iszero(cross(x[SVector(1, 2, 3)], x[SVector(4, 5, 6)])) && return -Inf
@@ -92,17 +92,10 @@ function logpopulation(p, state, ctx, emission, ρ, observer)
     0 < e < 1 && 0 < i < 180 || return -Inf
     H = if !isnothing(p.V)
         te = dtutc2days(date(ctx.anchor)) - ρ / c_au_per_day
-        r = euclid3D(emission - ctx.params.eph_su(te))
-        # Near conjunction or opposition the separate emission and
-        # reception times can put the phase cosine just outside [-1, 1].
-        d = euclid3D(observer)
-        if abs(r^2 + ρ^2 - d^2) <= 2r * ρ
-            absolutemagnitude(p.V, r, ρ, d; slope = ctx.params.slope)
-        elseif r + ρ < d
-            return -Inf
-        else
-            p.V - 5log10(r * ρ)
-        end
+        # Both directions point to the emitting body: from the Sun at
+        # emission and from the observer at reception, respectively.
+        r = (emission - ctx.params.eph_su(te))[1:3]
+        p.V + magnitudedifference(norm(r), ρ; phase = skyangle(r, n), slope = ctx.params.slope)
     end
     # In Delaunay variables the Cartesian volume per dq de di and
     # angular elements is proportional to sqrt(a) e sin(i) / (1 - e).
@@ -114,8 +107,9 @@ end
 # rate. Include the dependence of emission time on range as in trylogprior.
 function populationcorrection(p, ctx, A, z, state, emission)
     ρ = z[5]
-    radial = z[6] + dot(topounit(z[1], z[2]), (A.observer + A.sun)[4:6])
+    n = topounit(z[1], z[2])
+    radial = z[6] + dot(n, (A.observer + A.sun)[4:6])
     radial > -c_au_per_day || return -Inf
-    return logpopulation(p, state, ctx, emission, ρ, A.observer) +
+    return logpopulation(p, state, ctx, emission, ρ, n) +
            4log(ρ) + log1p(radial / c_au_per_day)
 end

@@ -81,7 +81,7 @@ function trylogprior(p::AbstractAttributablePrior, state, ctx::ShortArcContext, 
             # The population density is already per unit Cartesian volume
             # at the common epoch. The anchor only sets the domain and V.
             if p isa PopulationPrior
-                return lp + logpopulation(p, state, ctx, cte.(x), ρ, observer)
+                return lp + logpopulation(p, state, ctx, cte.(x), ρ, n)
             end
             # The fixed-time state transition omits the dependence of the
             # emission epoch on range. The observer stays at reception.

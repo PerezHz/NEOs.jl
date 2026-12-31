@@ -831,10 +831,33 @@ end
     fit = score(NEOs.chaincoordinates(frame, z))
     # Compare each chart to the population density at the common epoch,
     # not just to each other. Only the anchor chart needs the forward map.
-    lp = NEOs.logpopulation(marginal, fit.state, ctx, NEOs.attr2bary(A, z), z[5], A.observer)
+    lp = NEOs.logpopulation(marginal, fit.state, ctx, NEOs.attr2bary(A, z), z[5],
+                            NEOs.topounit(z[1], z[2]))
     @test NEOs.logprior(marginal, fit.state, ctx) ≈ lp atol = 1e-10
     lj = NEOs.logabsdetjac(A, z, ctx) + log(z[5]) - log(cos(z[2]))
     @test fit.logdensity - fit.loglikelihood ≈ lp + lj atol = 1e-10
+
+    # Put H at the last bin edge, first at opposition and then near
+    # inferior conjunction. Half of the photometric likelihood lies in
+    # the bin. Use the Sun at emission and the observer at reception.
+    table = OrbitalPopulation([0., 3.], e, i, [20., 25.5], ones(1, 1, 1, 1))
+    base = PopulationPrior(table)
+    ctx = NEOs.ShortArcContext(od, params)
+    frame = NEOs.RangingFrame(ctx)
+    ρ = 0.1
+    te = dtutc2jdtdb(date(ctx.anchor)) - ρ / NEOs.c_au_per_day
+    ctx = NEOs.ShortArcContext(od, params, ctx.anchor, te, ctx.idxs)
+    R = (frame.observer + frame.sun - params.eph_su(te - NEOs.JD_J2000))[1:3]
+    for n in (normalize(R), -normalize(R + [0., 0., 0.1]))
+        z = [atan(n[2], n[1]), asin(n[3]), 0., 0., ρ, 0.]
+        x = NEOs.attr2bary(frame, z)
+        r = norm(R + ρ * n)
+        V = dot(n, R) > 0 ? 25.5 + 5log10(r * ρ) : apparentmagnitude(25.5, r, ρ, norm(R))
+        phot = PopulationPrior(table; V, overflow = false)
+        @test NEOs.logprior(phot, x, ctx) - NEOs.logprior(base, x, ctx) ≈ log(0.5 / 5.5)
+        @test NEOs.populationcorrection(phot, ctx, frame, z, x, x) -
+              NEOs.populationcorrection(base, ctx, frame, z, x, x) ≈ log(0.5 / 5.5)
+    end
 
     # Both importance samplers should recover the same density ratio
     # on identical proposals, including the range and light-time factors.
