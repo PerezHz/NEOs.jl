@@ -27,6 +27,8 @@ follow a narrow correlation extending beyond the refined interval if
 the likelihood improves at least tenfold over the coarse grid. If neither
 proposal applies, also use the Gaussian when the local correction converges
 and the marginal uncertainty in topocentric range is below 10% of the range.
+For such narrow fits, search the range profile for additional minima and
+divide the local proposal equally among the distinct, competitive fits.
 Use `broad = 1` for uniform proposals alone.
 
 Use `:rejection` for uniform proposals with acceptance probability
@@ -115,15 +117,51 @@ function boundaryproposals!(logs, cells, nodes, profile)
     return logs
 end
 
-# Correct only the proposal, leaving the raster and target density intact.
-function localrangeproposal(correction, seed)
+function localrangemode(correction)
     @unpack fit, R = correction
-    # Broaden the local linear approximation along both axes.
-    R = 1.5 * R
-    Σ = Symmetric(R * R')
+    # Broaden the proposal, but compare modes with the fitted covariance.
+    C = Symmetric(R * R')
+    Σ = 1.5^2 * C
     all(isfinite, Σ) && isposdef(Σ) || return nothing
-    dist = MvNormal(collect(fit.z[5:6]), Σ)
-    return (; dist, fraction = 0.75, chi2 = fit.S, seed = seed.orbit.id)
+    z = fit.z[5:6]
+    return (; z, fit.S, C, dist = MvNormal(collect(z), Σ))
+end
+
+# Compare the separation in units of the combined uncertainty.
+function samemode(dx, C)
+    F = cholesky(Symmetric(C); check = false)
+    return issuccess(F) && norm(F.L \ dx) <= 1
+end
+
+# Correct only the proposal, leaving the raster and target density intact.
+function localrangeproposal(correction, seed, work, ctx, A, method, narrow)
+    mode = localrangemode(correction)
+    isnothing(mode) && return nothing
+    modes = [mode]
+    if narrow
+        buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
+        domain = method.domain
+        foreachprofileminimum(buffer, ctx, A, domain.ρ..., domain.vρ, method.maxiter) do a, b
+            # The better endpoint may fail to converge. Try the other
+            # side of the bracket before discarding this minimum.
+            for x in (a, b)
+                node = (; x.z, orbit = (; chi2 = x.S))
+                c = correctrange(buffer, ctx, A, node, domain, method.maxiter;
+                                 bound = method.bound, gain = -1e-3, tol = 1e-3)
+                isnothing(c) && continue
+                method.bound && !rangebound(c.fit.state, ctx) && continue
+                candidate = localrangemode(c)
+                isnothing(candidate) && continue
+                duplicate = any(m -> samemode(candidate.z - m.z, candidate.C + m.C), modes)
+                duplicate || push!(modes, candidate)
+                break
+            end
+        end
+    end
+    best = minimum(m -> m.S, modes)
+    components = [m.dist for m in modes if m.S <= best + method.chi^2]
+    dist = length(components) == 1 ? only(components) : MixtureModel(components)
+    return (; dist, fraction = 0.75, chi2 = best, seed = seed.orbit.id)
 end
 
 # Within each column draw uniformly in physical range and follow the
@@ -167,6 +205,29 @@ function fitrate!(buffer, ctx, A, r, v, limits, maxiter; constrained = false)
         v = rate
     end
     return nothing
+end
+
+# A narrow minimum may receive no draws, even within one admissible
+# interval. Bracket it by a change of sign in the profile derivative.
+function foreachprofileminimum(f, buffer, ctx, A, lo, hi, limits, maxiter)
+    # A linear input grid can include zero, which is not a physical range.
+    iszero(lo) && (lo = min(first(DEFAULT_RANGING_DOMAIN.ρ), hi / 64))
+    ranges = exp10.(Base.range(log10(lo), log10(hi); length = 64))
+    previous = nothing
+    for r in ranges
+        result = fitrate!(buffer, ctx, A, r, clamp(zero(r), limits...), limits, maxiter)
+        if isnothing(result)
+            previous = nothing
+            continue
+        end
+        fit = result.fit
+        slope = dot(view(rangejacobian(fit), :, 1), fit.residuals)
+        if !isnothing(previous) && previous.slope < 0 <= slope
+            a, b = previous.fit, fit
+            a.S < b.S ? f(a, b) : f(b, a)
+        end
+        previous = (; fit, slope)
+    end
 end
 
 function fitrate!(buffer, ctx, A, method, seed)
@@ -297,18 +358,20 @@ function rangingraster(ctx, A, method, work, failures, nchunks, mapchunks)
         # chi-square can be lost in the noise of the refitted residuals.
         correction = correctrange(work, ctx, A, node, domain, method.maxiter;
                                   bound = method.bound, gain = 0, tol = 1e-3)
-        if !isnothing(correction) && node.orbit.chi2 - correction.fit.S >= 2log(10)
-            proposal = localrangeproposal(correction, node)
+        # Use the marginal error before broadening the proposal. A narrow
+        # minimum near a grid point may give little likelihood gain.
+        narrow = !isnothing(correction) &&
+                 norm(view(correction.R, 1, :)) < 0.1 * correction.fit.z[5]
+        improved = !isnothing(correction) && node.orbit.chi2 - correction.fit.S >= 2log(10)
+        if improved
+            proposal = localrangeproposal(correction, node, work, ctx, A, method, narrow)
         end
         if isnothing(proposal) && !isempty(seeds)
             proposal = rateproposal(work, ctx, A, method, seeds, cells, box, refined,
                                     seed.orbit.chi2, nchunks, mapchunks)
         end
-        # A well determined range can have little likelihood gain near a
-        # grid point. Use the marginal error before broadening the proposal.
-        if isnothing(proposal) && !isnothing(correction) &&
-           norm(view(correction.R, 1, :)) < 0.1 * correction.fit.z[5]
-            proposal = localrangeproposal(correction, node)
+        if isnothing(proposal) && !improved && narrow
+            proposal = localrangeproposal(correction, node, work, ctx, A, method, true)
         end
     end
     return (; nodes, masses, cells, probs, refined, ridge, edge, best, unbound, proposal)
@@ -483,7 +546,8 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T}, method::Sy
     info = (; status, measure, method, timing_sigma, mask = ctx.idxs, anchor = trk,
              trials, accepted, outside, rejected, effective, exhausted, failures, gridfailures,
              edge_mass = raster.edge, prefers_unbound = raster.unbound < raster.best,
-             local_proposal = !isnothing(raster.proposal) && raster.proposal.dist isa MvNormal,
+             local_proposal = !isnothing(raster.proposal) &&
+                              raster.proposal.dist isa Union{MvNormal, MixtureModel},
              rate_proposal = !isnothing(raster.proposal) && raster.proposal.dist isa RateProposal,
              bwdoffset = ctx.params.bwdoffset)
     sol = ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload = (; raster, origins))

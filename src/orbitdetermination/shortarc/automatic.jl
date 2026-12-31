@@ -155,8 +155,6 @@ function shortarccorrection(ctx, seed::ShortArcOrbit{T}) where {T}
     return nothing
 end
 
-# A narrow minimum may receive no draws, even within one admissible
-# interval. Look for changes of sign of the derivative of the profile.
 function profileseeds!(seeds, sol, ctx)
     isnothing(ctx.anchor) && return
     info = diagnostics(sol)
@@ -172,23 +170,8 @@ function profileseeds!(seeds, sol, ctx)
     end
     A = RangingFrame(ctx)
     ctx, buffer = rangingbuffer(ctx, A, hi, OpticalGaussian(), map)
-    # A linear input grid can include zero, which is not a physical range.
-    iszero(lo) && (lo = min(first(DEFAULT_RANGING_DOMAIN.ρ), hi / 64))
-    ranges = exp10.(Base.range(log10(lo), log10(hi); length = 64))
-    previous = nothing
-    for r in ranges
-        result = fitrate!(buffer, ctx, A, r, clamp(zero(r), limits...), limits, 10)
-        if isnothing(result)
-            previous = nothing
-            continue
-        end
-        fit = result.fit
-        slope = dot(view(rangejacobian(fit), :, 1), fit.residuals)
-        if !isnothing(previous) && previous.slope < 0 <= slope
-            best = previous.fit.S < fit.S ? previous.fit : fit
-            push!(seeds, ShortArcOrbit(0, best.state, best.S, best.l))
-        end
-        previous = (; fit, slope)
+    foreachprofileminimum(buffer, ctx, A, lo, hi, limits, 10) do best, _
+        push!(seeds, ShortArcOrbit(0, best.state, best.S, best.l))
     end
 end
 
@@ -223,8 +206,7 @@ function selectnominal(sol::ShortArcSolution, rule::AutomaticNominal, ctx::Short
         duplicate = any(modes) do mode
             dx = fit.orbit() - mode.orbit()
             C = covariance(fit.orbit) + covariance(mode.orbit)
-            F = cholesky(Symmetric(C); check = false)
-            issuccess(F) && norm(F.L \ dx) <= 1
+            samemode(dx, C)
         end
         duplicate || push!(modes, fit)
     end
