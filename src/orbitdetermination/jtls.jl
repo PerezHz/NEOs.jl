@@ -343,7 +343,10 @@ function jtlsstep(res, x0, penalty)
     if isnothing(penalty)
         F = qr(J)
         R = UpperTriangular(F.R)
-        rank(R) == length(x0) || return nothing
+        # Test independence without depending on the scale of each jet variable.
+        scales = norm.(eachcol(R))
+        all(x -> isfinite(x) && x > 0, scales) || return nothing
+        rank(R ./ scales') == length(x0) || return nothing
         step = -(F \ y)
     else
         # As in DCVB, the penalty refers to the mean square.

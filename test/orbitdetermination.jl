@@ -703,13 +703,14 @@ end
     @testset "Remaining JTLS correction" begin
         # A small change in NRMS need not mean a small correction along
         # a weakly constrained direction. The distance is scale independent.
-        for scale in (1.0, 1E-6)
+        for scale in (1.0, 1E-6, 1E-16)
             res = [R(0.6 + scale * x, y, W, 0.0, 0.0)]
             step, U = NEOs.jtlsstep(res, x0, nothing)
             @test step ≈ [-0.6 / scale, 0.0]
             @test norm(U * step) ≈ 0.6
         end
         @test isnothing(NEOs.jtlsstep([R(x, x, W, 0.0, 0.0)], x0, nothing))
+        @test isnothing(NEOs.jtlsstep([R(x + y, x + y, W, 0.0, 0.0)], x0, nothing))
         res = [R(x - 1, y, W, 0.0, 0.0)]
         step, U = NEOs.jtlsstep(res, x0, (x + y)^2 / 2)
         @test step ≈ [2/3, -1/3]
