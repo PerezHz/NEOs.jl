@@ -753,6 +753,14 @@ end
     end
 
     @testset "Choice of least squares fit" begin
+        # The quadratic expansion of the mean square favours x = 2 over x = 1.
+        # Evaluating the residual first gives 2 and 1/4, respectively.
+        res = [R(x - 1 + x^2 / 4, y, W, 0.0, 0.0),
+               R(2one(x), zero(y), W, 0.0, 0.0)]
+        fit = tryls(res, x0; maxiter = 1)
+        @test fit.routine == DifferentialCorrections{Float64}
+        @test fit.x ≈ [1.0, 0.0]
+
         # Newton gives the same (a = 0) or a smaller (a = 10) mean square
         # residual, but only differential corrections give a valid covariance.
         for a in (0, 10)
