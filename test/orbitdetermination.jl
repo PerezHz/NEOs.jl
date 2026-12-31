@@ -700,6 +700,23 @@ end
         @test accepted
     end
 
+    @testset "One new rejection per iteration" begin
+        res = [R(x + a, y, W, 0.0, 0.0) for a in (5, 7, 6, 0, 0)]
+        res[4] = NEOs.setoutlier(res[4], true)
+        res[5] = NEOs.setoutlier(res[5], true)
+        Γ = Matrix(0.1I, 2, 2)
+        mro = [false, false, false, false, true]
+        normal = copy(res)
+        outlier_rejection!(normal, x0, Γ; mro, fudge = 0.0, max_per = 100.0)
+        @test isoutlier.(normal) == [true, true, true, false, true]
+        # Recover the fourth observation but keep the manual rejection.
+        outlier_rejection!(res, x0, Γ; mro, fudge = 0.0, max_per = 100.0, max_new = 1)
+        @test isoutlier.(res) == [false, true, false, false, true]
+        # The limit does not override the overall rejection budget.
+        outlier_rejection!(res, x0, Γ; mro, fudge = 0.0, max_per = 40.0, max_new = 1)
+        @test isoutlier.(res) == [false, true, false, false, true]
+    end
+
     @testset "Remaining JTLS correction" begin
         # A small change in NRMS need not mean a small correction along
         # a weakly constrained direction. The distance is scale independent.
@@ -817,6 +834,35 @@ end
 end
 
 @testset "Orbit Determination" begin
+
+    @testset "Alternating outliers (2015 VZ1)" begin
+        # The Newtonian linkage of the 2015 and 2026 apparitions leads to
+        # alternating selections when refining with the reported uncertainties.
+        optical = read_optical_ades(joinpath(TEST_DATA, "K15V01Z.psv"))
+        od = ODProblem(gravityonly!, optical; weights = SourceWeights)
+        params = Parameters(order = 15, abstol = 1E-12, maxsteps = 20_000, coeffstol = Inf,
+            threads = false, jtlsmask = false, jtlsiter = 15, lsiter = 30, outrej = true,
+            χ2_rec = 8.21, χ2_rej = 9.21, fudge = 100.0, max_per = 40.0)
+        jd0 = 2460971.900869021
+        q0 = [-2.638152992228, 0.4363199204471, 0.4600645995836,
+               0.001804622343213, -0.006734594837969, -0.004326787735510]
+        seed = LeastSquaresOrbit(od, q0, jd0, params)
+        buffer = NEOs.JTLSBuffer(od, seed, params)
+        orbit = jtls(od, seed, params; buffer)
+        @test !iszero(orbit)
+        @test findall(isoutlier, orbit.ores) == [32, 35, 37]
+        @test nrms(orbit) ≈ 0.78238 atol = 1E-4
+        @test isposdef(Symmetric(covariance(orbit)))
+
+        a, b, c, d, e = buffer.orbits[1:5]
+        @test !NEOs.rejectioncycle(buffer.orbits, 4, 42, false)
+        @test NEOs.rejectioncycle(buffer.orbits, 5, 42, false)
+        @test !NEOs.rejectioncycle([a, a, a, a], 5, 42, false)
+        # The same number of outliers does not imply the same selection.
+        @test nout(d) == nout(e)
+        @test !NEOs.rejectioncycle([a, b, c, e], 5, 42, false)
+        @test !NEOs.rejectioncycle(buffer.orbits, 5, 43, true)
+    end
 
     @testset "Jet transport perturbations" begin
         params = Parameters(verbose = false, threads = false, coeffstol = Inf,

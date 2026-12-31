@@ -322,6 +322,21 @@ function updateorbit(orbit::AbstractOrbit{D, T, TaylorN{T}}, lsmethods::Tuple,
     return evalfit(orbit)
 end
 
+function sameoutliers(a, b)
+    return all(j -> isoutlier(a.ores[j]) == isoutlier(b.ores[j]), eachindex(a.ores, b.ores))
+end
+
+# After two alternating selections A, B, A, B, reject only the worst new
+# outlier at each iteration. Adding observations starts a new sequence.
+function rejectioncycle(orbits, i, n, limited)
+    i > 4 && nobs(orbits[i-1]) == n || return false
+    limited && return true
+    # The set of observations can only grow during JTLS.
+    nobs(orbits[i-4]) == n || return false
+    return !sameoutliers(orbits[i-1], orbits[i-2]) &&
+           sameoutliers(orbits[i-1], orbits[i-3]) && sameoutliers(orbits[i-2], orbits[i-4])
+end
+
 function convergenceconditions(i::Int, Qs::AbstractVector, outs, params::Parameters)
     @unpack outrej = params
     if i > 1
@@ -399,6 +414,10 @@ The `mode` optional argument determines how many tracklets are added
 to the fit per iteration, either as much as possible (`true`, default)
 or one (`false`).
 
+If two different sets of optical outliers alternate twice, reject at most
+one new outlier per iteration until more observations are added. Recovery
+and the maximum rejection percentage are unchanged.
+
 When the NRMS and the number of retained observations stabilize, check that
 the undamped correction per fitted parameter is below `lsMtol` in units of
 the formal uncertainty. Otherwise recenter the next propagation.
@@ -447,6 +466,7 @@ function jtls(
     # Initial subset of astrometry for orbit fit
     trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets, od.optical)
     # Jet Transport Least Squares
+    limited = false
     TS.evaluate!(q0, x0, view(q00s, :, 1))
     for i in 1:jtlsiter
         # Initial conditions
@@ -476,9 +496,10 @@ function jtls(
         # The residual derivatives and covariance must refer to the same
         # jet transport variables during outlier rejection.
         if outrej
+            limited = rejectioncycle(orbits, i, length(oidxs), limited)
             mro = view(outliers(od), oidxs)
             outlier_rejection!(view(res, oidxs), fit.x, fit.Γ, orcache;
-                mro, χ2_rec, χ2_rej, fudge, max_per)
+                mro, χ2_rec, χ2_rej, fudge, max_per, max_new = limited ? 1 : length(oidxs))
         end
         # Update orbit
         fit.Γ .= project(q0[variables], fit)
@@ -495,6 +516,7 @@ function jtls(
         next = view(q00s, :, i+1)
         TS.evaluate!(q0, fit.x, next)
         if convergenceconditions(i, Qs, outs, params)
+            limited && !sameoutliers(orbits[i], orbits[i-1]) && continue
             subres = view(res, oidxs)
             converged = checkjtls!(orbits[i], next, q0, od, jd0, params, buffer, subres, x0)
             isnothing(converged) && break
@@ -540,6 +562,7 @@ function jtls(
     trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets, od.optical)
     radarin, radarout, ridxs = _initialradar(od, orbit)
     # Jet Transport Least Squares
+    limited = false
     TS.evaluate!(q0, x0, view(q00s, :, 1))
     for i in 1:jtlsiter
         # Initial conditions
@@ -566,9 +589,10 @@ function jtls(
         # The residual derivatives and covariance must refer to the same
         # jet transport variables during outlier rejection.
         if outrej
+            limited = rejectioncycle(orbits, i, length(oidxs) + length(ridxs), limited)
             mro = view(outliers(od), oidxs)
             outlier_rejection!(view(res[1], oidxs), fit.x, fit.Γ, orcache;
-                mro, χ2_rec, χ2_rej, fudge, max_per)
+                mro, χ2_rec, χ2_rej, fudge, max_per, max_new = limited ? 1 : length(oidxs))
         end
         # Update orbit
         fit.Γ .= project(q0[variables], fit)
@@ -585,6 +609,7 @@ function jtls(
         next = view(q00s, :, i+1)
         TS.evaluate!(q0, fit.x, next)
         if convergenceconditions(i, Qs, outs, params)
+            limited && !sameoutliers(orbits[i], orbits[i-1]) && continue
             subres = (view(res[1], oidxs), view(res[2], ridxs))
             converged = checkjtls!(orbits[i], next, q0, od, jd0, params, buffer, subres, x0)
             isnothing(converged) && break
