@@ -50,8 +50,12 @@ function trylogprior(p::AbstractAttributablePrior, state, ctx::ShortArcContext, 
     base.bound && !rangebound(state, ctx) && return -Inf
     if isnothing(jet)
         T = typeof(jd)
-        set_od_order(T, 1)
-        q = [state[i] + TaylorN(T, i, order = 1) for i in 1:6]
+        if p isa PopulationPrior
+            q = collect(state)
+        else
+            set_od_order(T, 1)
+            q = [state[i] + TaylorN(T, i, order = 1) for i in 1:6]
+        end
         bwd, fwd, _ = propres(ctx.od, q, jd, lighttimeparams(ctx, state); idxs = ctx.idxs)
         logscale = zero(T)
     else
@@ -74,15 +78,17 @@ function trylogprior(p::AbstractAttributablePrior, state, ctx::ShortArcContext, 
             lp = logprior(base.prior, (ρ, rate), ctx)
             lp == -Inf && return -Inf
             isfinite(lp) || return :weight
+            # The population density is already per unit Cartesian volume
+            # at the common epoch. The anchor only sets the domain and V.
+            if p isa PopulationPrior
+                return lp + logpopulation(p, state, ctx, cte.(x), ρ, observer)
+            end
             # The fixed-time state transition omits the dependence of the
             # emission epoch on range. The observer stays at reception.
             radial = dot(n, cte.(x[4:6]))
             radial > -c_au_per_day || return :domain
             lj = first(logabsdet(TS.jacobian(x))) - logscale
             isfinite(lj) || return :derivatives
-            if p isa PopulationPrior
-                return lp + lj + logpopulation(p, state, ctx, cte.(x), ρ, observer)
-            end
             return lp + lj - log1p(radial / c_au_per_day) - 4log(ρ)
         end
         t = te

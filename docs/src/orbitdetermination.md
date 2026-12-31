@@ -470,8 +470,8 @@ method = ProfileRanging(; prior, trials = 10000)
 
 The same prior works with `StatisticalRanging`, `MCMCRanging` and
 `AttributableMCMC`. It assumes bound orbits and uniform angular elements
-and mean anomaly. For a density in ``(q,e,i)``, the corresponding Cartesian
-density is proportional to that density times
+and mean anomaly. For a density in ``(q,e,i)`` at the common epoch, the
+Cartesian density at that epoch is proportional to that density times
 ``(1-e)/(\sqrt{a}\, e\sin i)``. Zero-count cells have no support.
 The table is supplied by the caller and no survey selection function is
 applied. Use the same `domain` for the prior and the sampler when changing

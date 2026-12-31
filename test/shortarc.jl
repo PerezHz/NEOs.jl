@@ -817,6 +817,25 @@ end
     @test density(prior, 1.5, 30.) < 1e-16
     @test density(prior, 0.5, 24.) ≈ 1 / π
 
+    # Move the common epoch far enough from the anchor to resolve the
+    # change in phase volume under velocity-dependent accelerations.
+    m = ProfileRanging(; prior = marginal, nsigma = 10)
+    p = Parameters(m; threads = false, fwdoffset = 3.1)
+    problem = ODProblem(gravityonly!, obs; debias = ZeroDebiasing)
+    ctx = NEOs.ShortArcContext(problem, p)
+    ctx = NEOs.ShortArcContext(problem, p, ctx.anchor, ctx.jd + 3, ctx.idxs)
+    A = NEOs.AdmissibleRegion(ctx.anchor, p)
+    z = [NEOs.attributable(A)[1:4]; 0.001; -0.002]
+    frame = NEOs.RangingFrame(ctx)
+    score = NEOs.attributablescore(ctx, frame, NEOs.endpointproposal(ctx, m.initial), m)
+    fit = score(NEOs.chaincoordinates(frame, z))
+    # Compare each chart to the population density at the common epoch,
+    # not just to each other. Only the anchor chart needs the forward map.
+    lp = NEOs.logpopulation(marginal, fit.state, ctx, NEOs.attr2bary(A, z), z[5], A.observer)
+    @test NEOs.logprior(marginal, fit.state, ctx) ≈ lp atol = 1e-10
+    lj = NEOs.logabsdetjac(A, z, ctx) + log(z[5]) - log(cos(z[2]))
+    @test fit.logdensity - fit.loglikelihood ≈ lp + lj atol = 1e-10
+
     # Both importance samplers should recover the same density ratio
     # on identical proposals, including the range and light-time factors.
     for sampler in (StatisticalRanging, ProfileRanging)

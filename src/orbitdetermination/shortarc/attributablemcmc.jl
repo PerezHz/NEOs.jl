@@ -121,8 +121,16 @@ end
 function attributablescore(ctx, A, proposal, method)
     @unpack od, idxs, params = ctx
     T = typeof(ctx.jd)
-    res = init_optical_residuals(T, od, idxs)
-    buffer = PropresBuffer(od, zeros(T, 6), dtutc2jdtdb(date(A)), idxs, params)
+    # Newtonian accelerations preserve phase volume. For other dynamics
+    # propagate the fixed-time state derivatives with the residuals.
+    dz, res, buffer = if method.prior isa PopulationPrior &&
+                         od.dynamics !== newtonian! && od.dynamics !== sunearthmoon!
+        work = AttributableBuffer(ctx, A)
+        work.dz, work.res, work.buffer
+    else
+        buf = PropresBuffer(od, zeros(T, 6), dtutc2jdtdb(date(A)), idxs, params)
+        nothing, init_optical_residuals(T, od, idxs), buf
+    end
     m = method.initial
     function score(x)
         abs(x[1]) <= π && abs(x[2]) < π/2 && all(isfinite, x) || return :outside
@@ -132,25 +140,31 @@ function attributablescore(ctx, A, proposal, method)
         lp = logprior(m.prior, (ρ, v), ctx)
         lp == -Inf && return :outside
         emission = attr2bary(A, z)
-        orbit = attributableorbit!(ctx, A, z, res, buffer, 0, emission)
-        orbit isa Symbol && return orbit
-        m.bound && !rangebound(orbit.state, ctx) && return :outside
+        q = isnothing(dz) ? emission : emission .+ dz
+        fit = attributablefit!(ctx, A, z, res, buffer, q)
+        fit isa Symbol && return fit
+        state = cte.(SVector{6}(fit.state))
+        m.bound && !rangebound(state, ctx) && return :outside
         if method.prior isa PopulationPrior
-            lp += populationcorrection(method.prior, ctx, A, z, orbit.state, emission)
+            lp += populationcorrection(method.prior, ctx, A, z, state, emission)
             isfinite(lp) || return :outside
+            if !isnothing(dz)
+                lp += first(logabsdet(TS.jacobian(fit.state)))
+                isfinite(lp) || return :derivatives
+            end
         end
         # Match the endpoint proposal support, without solving for the state
         # from the endpoints or including the endpoint proposal density.
         a, b = first(res), last(res)
-        r = norm(losvector(first(buffer.optical))) / au
-        s = norm(losvector(last(buffer.optical))) / au
-        u = SVector(ra(a), dec(a), r, ra(b), dec(b), s)
+        r = norm(cte.(SVector{3}(losvector(first(buffer.optical))))) / au
+        s = norm(cte.(SVector{3}(losvector(last(buffer.optical))))) / au
+        u = SVector(cte(ra(a)), cte(dec(a)), r, cte(ra(b)), cte(dec(b)), s)
         y = endpointcoordinates(proposal, u)
         insupport(m.domain, (y[3], y[6]), ctx) || return :outside
         maximum(abs, y[SVector(1, 2, 4, 5)]) <= method.nsigma || return :outside
         # Convert solid angle and range to RA, Dec and log range.
-        logdensity = orbit.loglikelihood + lp + x[5] + log(cos(x[2]))
-        return (; orbit.state, orbit.chi2, orbit.loglikelihood, logdensity, first_range = r)
+        logdensity = fit.loglikelihood + lp + x[5] + log(cos(x[2]))
+        return (; state, fit.chi2, fit.loglikelihood, logdensity, first_range = r)
     end
 end
 
