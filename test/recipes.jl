@@ -116,6 +116,34 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
         components = plot(c; sky = predicted, projection = :motion)
         @test components[1][1][:x] == getproperty.(rates, :east)
         @test components[1][1][:y] == getproperty.(rates, :north)
+        @testset "Observed position and motion uncertainties" begin
+            Γ = radeccovariance(0.5, 1.0, 0.5)
+            measured = skycontours(sky; measurement_covariance = Γ, draws = 512)
+            pos = plot(measured; observed = [(0., 60.)], resolution = 11,
+                       window = (-0.01, 0.01, 59.99, 60.01))
+            ellipse = pos.series_list[end-1]
+            @test ellipse[:label] == "Observed 1σ"
+            @test first(ellipse[:x]) ≈ 1/3600
+            @test first(ellipse[:y]) ≈ 60 + 0.5/3600
+            @test last(pos.series_list)[:markershape] == :xcross
+
+            # Position uncertainties alone cannot determine a tracklet's motion error.
+            obs = [(0., 1.)]
+            plain = plot(measured; sky = predicted, observed = obs, projection = :motion)
+            @test length(plain.series_list) == length(components.series_list) + 1
+            motion = plot(measured; sky = predicted, projection = :motion, observed = obs,
+                          observed_covariance = Γ / 100)
+            @test first(motion.series_list[end-1][:x]) ≈ 0.05
+            @test first(motion.series_list[end-1][:y]) ≈ 1.05
+            polar = plot(c; sky = predicted, projection = :ratepa, observed = obs,
+                         observed_covariance = [Γ / 100])
+            curve = polar.series_list[end-1]
+            @test first(curve[:x]) ≈ hypot(0.05, 1.05)
+            @test first(curve[:y]) ≈ 360 + atand(0.05, 1.05)
+            @test maximum(abs, diff(curve[:y])) < 1
+            @test_throws ArgumentError plot(c; observed = obs, observed_covariance = ones(2,2))
+            @test_throws ArgumentError plot(c; observed = obs, observed_covariance = [Γ, Γ])
+        end
         thin = plot(c; sky = predicted, projection = :motion, maxpoints = 3)
         @test length(thin[1][1][:x]) == 3
         @test thin[1][2][:z].surf == components[1][2][:z].surf
