@@ -406,8 +406,9 @@ end
     boundjtls(od, orbit, params)
 
 Refine a six-parameter optical fit subject to the heliocentric constraint
-`1/a >= 1/params.a_max` at the epoch of `orbit`. Keep the same observations
-and outliers. Return `nothing` if the constrained correction fails.
+`1/a >= 1/params.a_max` at the epoch of `orbit`. Set `a_max = Inf` to allow
+the parabolic boundary. Keep the same observations and outliers. Return
+`nothing` if the constrained correction fails.
 
 The returned covariance describes the local, unconstrained astrometric
 fit at the new state. The bound is not a measurement of the semimajor axis.
@@ -415,7 +416,7 @@ fit at the new state. The bound is not a measurement of the semimajor axis.
 function boundjtls(od::OpticalODProblem{D, T}, orbit::OpticalLeastSquaresOrbit{D, T, T},
                    params::Parameters{T}) where {D, T <: Real}
     dof(od) == 6 || return nothing
-    isfinite(params.a_max) && params.a_max > 0 || return nothing
+    params.a_max > 0 || return nothing
     iszero(orbit) && return nothing
     od.optical == orbit.optical || return nothing
     αmin = inv(params.a_max)
@@ -438,7 +439,8 @@ function boundjtls(od::OpticalODProblem{D, T}, orbit::OpticalLeastSquaresOrbit{D
         # the least squares metric, using the same QR factorization.
         h = q0 - sun
         v = h[4:6]
-        α = 2 / euclid3D(h) - dot(v, v) / μ_S
+        r = euclid3D(h)
+        α = 2 / r - dot(v, v) / μ_S
         g = TS.gradient(α)(x0)
         deficit = αmin - cte(α) - dot(g, step)
         if deficit > 0
@@ -446,7 +448,9 @@ function boundjtls(od::OpticalODProblem{D, T}, orbit::OpticalLeastSquaresOrbit{D
             step .+= (deficit / dot(z, z)) .* (R \ z)
         end
         all(isfinite, step) || return nothing
-        feasible = deficit > 0 ? isapprox(cte(α), αmin) : cte(α) >= αmin
+        # At escape 1/a vanishes by cancellation of terms of order 1/r.
+        atol = iszero(αmin) ? 8eps(T) / cte(r) : zero(T)
+        feasible = deficit > 0 ? isapprox(cte(α), αmin; atol) : cte(α) >= αmin
         if feasible && norm(R * step) <= params.lsMtol * sqrt(length(step))
             L = TS.jacobian(q0) / R
             Γ = Matrix(Symmetric(L * L'))

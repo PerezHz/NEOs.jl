@@ -949,7 +949,25 @@ end
             @test isposdef(Symmetric(covariance(bound)))
         end
         @test isnothing(NEOs.boundjtls(od, free, Parameters(params; jtlsiter = 1)))
-        @test isnothing(NEOs.boundjtls(od, free, Parameters(params; a_max = Inf)))
+        @test isnothing(NEOs.boundjtls(od, free, Parameters(params; a_max = NaN)))
+        @test isnothing(NEOs.boundjtls(od, free, Parameters(params; a_max = 0.0)))
+
+        # The parabolic boundary is not an additional measurement.
+        p = Parameters(params; a_max = Inf)
+        par = NEOs.boundjtls(od, free, p)
+        @test nobs(par) == 18 && iszero(nout(par))
+        @test 36 * nrms(par)^2 ≈ 25.178 atol = 0.001
+        kep = keplerian(par, p)
+        @test isparabolic(kep)
+        @test pericenter(kep) ≈ 4.91063 atol = 1E-4
+        @test timeperipass(kep) ≈ 61657.01 atol = 0.02
+        @test kep() ≈ equatorial2ecliptic(par() - p.eph_su(epoch(par)))
+        @test isposdef(Symmetric(covariance(kep)))
+        @test sigmas(kep)[2] ≈ 0.326 atol = 0.001
+        @test_throws ArgumentError uncertaintyparameter(par, p)
+        @test_throws ArgumentError earthmoid(par, p)
+        @test occursin("MJD TDB", sprint(print_mpec_elements, par, p))
+        @test occursin("q,e,i", sprint(print_mpec_ephemeris, par, p, [Day(0)]))
     end
 
     @testset "Jet transport perturbations" begin
