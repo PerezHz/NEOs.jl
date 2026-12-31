@@ -116,6 +116,42 @@ end
         @test isnothing(NEOs.barkeranomaly(100.0, -0.1))
     end
 
+    @testset "Parabolic elements and derivatives" begin
+        # Exact periapsis with unit distance and escape speed sqrt(2).
+        x = [1.0, 0, 0, 0, 1, 1]
+        k = cartesian2keplerian(x, 0.0; μ = 1.0)
+        @test k ≈ [1, 1, 45, 0, 0, 0]
+        kep = KeplerianElements(1.0, 0.0, :ecliptic, k, SMatrix{6,6}(1.0I))
+        @test conicsection(kep) == :parabolic
+        @test pericenter(kep) ≈ 1 && iszero(timeperipass(kep))
+        @test semimajoraxis(kep) == Inf
+        @test_throws ArgumentError meananomaly(kep)
+        @test_throws ArgumentError keplerian2equinoctial(k, 0.0; μ = 1.0)
+        @test_throws ArgumentError cartesian2equinoctial(x; μ = 1.0)
+        @test kep() ≈ x
+        # D = ±1 gives true anomaly ±90 degrees.
+        for s in (-1, 1)
+            @test kep(s * 4sqrt(2)/3) ≈ [0, s*sqrt(2), s*sqrt(2), -s/sqrt(2), 0.5, 0.5]
+        end
+
+        NEOs.set_od_order(Float64, 2)
+        δ = TaylorSeries.variables(Float64, 2)
+        for tp in (-200.0, 0.0, 200.0)
+            k0 = [1.3, 1.0, 45.0, 35.0, 160.0, tp] + δ
+            x0 = keplerian2cartesian(k0, 0.0)
+            for Δe in (-1E-9, 0.0, 1E-9)
+                k1 = copy(k0)
+                k1[2] += Δe
+                x1 = keplerian2cartesian(k1, 0.0; cometary = true)
+                # Compare all coefficients through second order with the
+                # parabolic limit, then check the inverse map independently.
+                @test maximum(norm, x1 - x0) < 1E-7
+                k2 = cartesian2keplerian(x1, 0.0; cometary = true)
+                @test maximum(norm, k2 - k1) < 1E-9
+            end
+        end
+    end
+
     @testset "Rotation between the equatorial plane and the ecliptic" begin
         using NEOs: eq2ecl, ecl2eq, ϵ0_deg
 

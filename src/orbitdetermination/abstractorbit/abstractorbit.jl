@@ -646,9 +646,7 @@ function uncertaintyparameter(orbit::AbstractOrbit{D, T, T},
     elements = cartesian2keplerian(q0, mjd0; μ = μ_S)
     Γ_kep = project(elements, covariance(orbit))
     kep = KeplerianElements{T, TaylorN{T}}(μ_S, mjd0, :ecliptic, elements, Γ_kep)
-    # Uncertainty parameter is not defined for hyperbolic orbits
-    ishyperbolic(kep) && throw(ArgumentError("Uncertainty parameter is not defined for \
-        hyperbolic orbits"))
+    iselliptic(kep) || throw(ArgumentError("Uncertainty parameter requires an elliptic orbit"))
     # Semimajor axis [au], eccentricity and time of perihelion passage [MJD TDB]
     a = semimajoraxis(kep)
     e = eccentricity(kep)
@@ -784,6 +782,7 @@ and the Earth at time t [TDB days since J2000] (default: `epoch(orbit)`).
 function earthmoid(orbit::AbstractOrbit, params::Parameters, t::Real = epoch(orbit))
     # Asteroid's keplerian elements
     kepA = keplerian(orbit, params, t)
+    isparabolic(kepA) && throw(ArgumentError("MOID calculation requires a finite semimajor axis"))
     # Earth's keplerian elements
     kepB = keplerian(Val(:earth), params, t)
     # MOID [au]
@@ -817,10 +816,19 @@ function print_mpec_elements(io::IO, orbit::AbstractOrbit, params::Parameters,
     jdt = t + PE.J2000 + ttmtdb(t) / daysec
     dt = julian2datetime(jdt)
     fd = day(dt) + Dates.value(dt - DateTime(Date(dt))) / (daysec * 1000)
+    kep = keplerian(orbit, params, t)
+    if isparabolic(kep)
+        # A parabola has no orbital period or mean anomaly.
+        write(io, "Orbital elements:\n", string(designation(orbit)), "\n",
+            @sprintf("Epoch %s %.8f TT = JDT %.8f\n", Dates.format(dt, "yyyy U"), fd, jdt),
+            @sprintf("T %.8f MJD TDB     Peri. %11.5f\n", timeperipass(kep), argperi(kep)),
+            @sprintf("q %12.7f            Node  %11.5f\n", pericenter(kep), longascnode(kep)),
+            @sprintf("e %12.7f            Incl. %11.5f\n", eccentricity(kep), inclination(kep)))
+        return nothing
+    end
     G = params.slope
     H = absolutemagnitude(orbit, params)[1]
     U = uncertaintyparameter(orbit, params)
-    kep = keplerian(orbit, params, t)
     n = meanmotion(kep)
     M = meananomaly(kep)
     e = eccentricity(kep)
@@ -872,7 +880,7 @@ function print_mpec_ephemeris(io::IO, orbit::AbstractOrbit, params::Parameters,
     a = semimajoraxis(kep)
     e = eccentricity(kep)
     i = inclination(kep)
-    q = a * (1 - e)
+    q = pericenter(kep)
     H = absolutemagnitude(orbit, params)[1]
     d0 = DateTime(Date(days2dtutc(epoch(orbit))))
     lines = Vector{String}(undef, length(ts))
@@ -900,10 +908,12 @@ function print_mpec_ephemeris(io::IO, orbit::AbstractOrbit, params::Parameters,
             d_BO, d_BS, rad2deg(elong), rad2deg(phase), V
         )
     end
+    header = isparabolic(kep) ?
+        @sprintf("%-25sq,e,i = %.4f, %.2f, %d    T = %.5f MJD TDB\n", desig, q, e, i, timeperipass(kep)) :
+        @sprintf("%-25sa,e,i = %.2f, %.2f, %d%19sq = %.4f\n", desig, a, e, i, "", q)
     write(
         io,
-        "Ephemeris:\n",
-        @sprintf("%-25sa,e,i = %.2f, %.2f, %d%19sq = %.4f\n", desig, a, e, i, "", q),
+        "Ephemeris:\n", header,
         "Date    TT    R. A. (2000) Decl.     Delta      r    Elong.  Phase     V\n",
         join(lines)
     )

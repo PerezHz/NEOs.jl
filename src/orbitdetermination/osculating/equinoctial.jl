@@ -67,6 +67,7 @@ function keplerian2equinoctial(x::AbstractVector{U}, t::T;
                                μ::Real = μ_S) where {T <: Real, U <: Number}
     # Eccentricity
     e = x[2]
+    isone(cte(e)) && throw(ArgumentError("Equinoctial elements require a finite semimajor axis"))
     # Inclination [rad], argument of pericentre [rad] and
     # longitude of ascending node [rad]
     i, ω, Ω = deg2rad(x[3]), deg2rad(x[4]), deg2rad(x[5])
@@ -114,6 +115,7 @@ function equinoctial2keplerian(x::AbstractVector{U}, t::T;
     a, h, k, λ, p, q = x[1], x[2], x[3], deg2rad(x[4]), x[5], x[6]
     # Eccentricity
     e = sqrt(h^2 + k^2)
+    isone(cte(e)) && throw(ArgumentError("Equinoctial elements require a finite semimajor axis"))
     # Inclination [rad]
     i = 2 * atan(sqrt(p^2 + q^2))
     # Longitude of the ascending node [rad]
@@ -165,7 +167,10 @@ function cartesian2equinoctial(x::AbstractVector{U}; μ::Real = μ_S) where {U <
     # Eccentricity vector
     e_vec = cross(v_vec, h_vec) / μ - r_vec / r
     # Semimajor axis
-    a = 1 / (2/r - dot(v_vec, v_vec)/μ)
+    α = 2/r - dot(v_vec, v_vec)/μ
+    abs(cte(α) * cte(r)) <= 16eps(one(cte(r))) &&
+        throw(ArgumentError("Equinoctial elements require a finite semimajor axis"))
+    a = 1 / α
     # Components of the eccentricity vector
     hx, hy, hz = h_vec / h
     p = hx / (1 + hz)
