@@ -588,7 +588,11 @@ function _tryls(best, res, x0, cache, methods::Tuple; penalty, kwargs...)
     method = first(methods)
     update!(method, res, x0, cache.idxs; penalty)
     fit = leastsquares!(method, cache; kwargs...)
-    Q = targetfunction(method, fit)
+    # Squaring the Taylor series before evaluation truncates terms that can
+    # matter for large corrections. Compare the evaluated residuals instead.
+    issuccess(fit) || return _tryls(best, res, x0, cache, Base.tail(methods); penalty, kwargs...)
+    Q = nms(res, fit)
+    isnothing(penalty) || (Q += penalty(fit.x))
     if 0 <= Q < Inf
         # Prefer a valid covariance, then the smaller target function.
         rank = (!isposdefcov(fit.Γ), Q)
@@ -615,8 +619,9 @@ set of O-C residuals `res`, starting from initial guess `x0`. If `idxs`
 (default: `eachindex(x0)`) is given, perform the minimization over a
 subset of the parameters.
 
-Prefer the fit with the smallest target function among those with a finite,
-positive definite covariance matrix. If none has such a covariance, keep the
+Prefer the smallest mean square of the evaluated residuals, including any
+penalty, among the fits with a finite, positive definite covariance matrix.
+If none has such a covariance, keep the
 best successful fit for further refinement.
 
 See also [`LeastSquaresCache`](@ref), [`AbstractLeastSquaresMethod`](@ref),

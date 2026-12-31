@@ -192,7 +192,44 @@ function rateangle(east, north, reference)
     return rate, reference + mod(atand(east, north) - reference + 180, 360) - 180
 end
 
+function ellipsepoints(center, covariance, projection, project)
+    a, b = center
+    Γ = Matrix(covariance)
+    size(Γ) == (2, 2) && N.isposdefcov(Γ) ||
+        throw(ArgumentError("Expected a positive definite 2 by 2 covariance matrix"))
+    θ = range(0, 2; length = 181)
+    offsets = N.cholesky(N.Symmetric(Γ)).L * [cospi.(θ)'; sinpi.(θ)']
+    if projection in (:sky, :vectors)
+        abs(b) <= 90 || throw(ArgumentError("Invalid tangent-plane ellipse"))
+        # Rotate each tangent-plane direction back to the equatorial frame.
+        s, c = sincosd(b)
+        xy = map(eachcol(offsets)) do offset
+            east, north = N.arcsec2rad.(offset)
+            r = c - north*s
+            project(a + atand(east, r), atand(s + north*c, hypot(r, east)))
+        end
+    elseif projection === :ratepa
+        # Unwrap around the plotted measurement, not the origin of PA.
+        _, reference = project(a, b)
+        xy = map(eachcol(offsets)) do offset
+            east, north = a + offset[1], b + offset[2]
+            iszero(east) && iszero(north) ? (NaN, NaN) : rateangle(east, north, reference)
+        end
+    else
+        return a .+ offsets[1,:], b .+ offsets[2,:]
+    end
+    # Break the curve where RA or position angle wraps.
+    x, y = first.(xy), last.(xy)
+    angles = projection === :ratepa ? y : x
+    for i in reverse(findall(>(180), abs.(diff(angles))))
+        insert!(x, i+1, NaN)
+        insert!(y, i+1, NaN)
+    end
+    return x, y
+end
+
 @recipe function f(c::N.SkyContours; sky = nothing, observed = (), center = nothing,
+                   observed_covariance = nothing,
                    covariance = nothing, resolution = 151, window = nothing,
                    projection = :sky, bins = 64, maxpoints = typemax(Int),
                    maxarrows = 8, minutes = 0.2, headsize = 0.05, modes = ())
@@ -322,6 +359,21 @@ end
         end
     end
     if !isempty(observed)
+        # A position covariance is not a rate covariance.
+        Γ = isnothing(observed_covariance) && !motion ? c.measurement_covariance : observed_covariance
+        if !isnothing(Γ)
+            matrices = Γ isa AbstractMatrix ? fill(Γ, length(observed)) : Γ
+            length(matrices) == length(observed) ||
+                throw(ArgumentError("Expected one covariance per observation"))
+            for (i, (point, matrix)) in enumerate(zip(observed, matrices))
+                @series begin
+                    seriestype := :path
+                    linecolor := :red
+                    label := i == 1 ? "Observed 1σ" : ""
+                    return ellipsepoints(point, matrix, projection, project)
+                end
+            end
+        end
         @series begin
             seriestype := :scatter
             markershape := :xcross
@@ -343,15 +395,10 @@ end
     end
     if !isnothing(covariance)
         isnothing(center) && throw(ArgumentError("Expected a nominal position"))
-        a, d = center
-        size(covariance) == (2,2) && N.isposdefcov(covariance) && abs(d) < 90 ||
-            throw(ArgumentError("Invalid tangent-plane ellipse"))
-        θ = range(0, 2π; length=181)
-        ellipse = N.cholesky(covariance).L * [cos.(θ)'; sin.(θ)'] / 3600
         @series begin
             seriestype := :path
             label --> "1σ"
-            return unwrap(a) .+ ellipse[1,:] ./ cosd(d), d .+ ellipse[2,:]
+            return ellipsepoints(center, covariance, projection, project)
         end
     end
 end

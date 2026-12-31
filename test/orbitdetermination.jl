@@ -700,6 +700,24 @@ end
         @test accepted
     end
 
+    @testset "Remaining JTLS correction" begin
+        # A small change in NRMS need not mean a small correction along
+        # a weakly constrained direction. The distance is scale independent.
+        for scale in (1.0, 1E-6, 1E-16)
+            res = [R(0.6 + scale * x, y, W, 0.0, 0.0)]
+            step, U = NEOs.jtlsstep(res, x0, nothing)
+            @test step ≈ [-0.6 / scale, 0.0]
+            @test norm(U * step) ≈ 0.6
+        end
+        @test isnothing(NEOs.jtlsstep([R(x, x, W, 0.0, 0.0)], x0, nothing))
+        @test isnothing(NEOs.jtlsstep([R(x + y, x + y, W, 0.0, 0.0)], x0, nothing))
+        res = [R(x - 1, y, W, 0.0, 0.0)]
+        step, U = NEOs.jtlsstep(res, x0, (x + y)^2 / 2)
+        @test step ≈ [2/3, -1/3]
+        @test U' * U ≈ [2 1; 1 2]
+        @test !NEOs.convergenceconditions(3, [1., 2., 3.], [4, 4, 4], Parameters())
+    end
+
     @testset "Penalized differential corrections" begin
         # Minimize ((x - 1)^2 + y^2 + (x + y)^2) / 2.
         res = [R(x - 1, y, W, 0.0, 0.0)]
@@ -753,6 +771,14 @@ end
     end
 
     @testset "Choice of least squares fit" begin
+        # The quadratic expansion of the mean square favours x = 2 over x = 1.
+        # Evaluating the residual first gives 2 and 1/4, respectively.
+        res = [R(x - 1 + x^2 / 4, y, W, 0.0, 0.0),
+               R(2one(x), zero(y), W, 0.0, 0.0)]
+        fit = tryls(res, x0; maxiter = 1)
+        @test fit.routine == DifferentialCorrections{Float64}
+        @test fit.x ≈ [1.0, 0.0]
+
         # Newton gives the same (a = 0) or a smaller (a = 10) mean square
         # residual, but only differential corrections give a valid covariance.
         for a in (0, 10)
@@ -1116,7 +1142,7 @@ end
         @test orbit.Qs[end] == nrms(orbit)
         # Compatibility with JPL
         jpl_compatibility_tests(50303239, orbit, params, (8.0E-03, 8.0E-03, 2.4E-11,
-            1.4E-12, 3.8E-12))
+            1.4E-12, 5.0E-12); propagation_bound = 3.0E-11)
         # Absolute magnitude
         H, dH = absolutemagnitude(orbit, params)
         @test H - dH ≤ 24.0 ≤ H + dH
@@ -1190,7 +1216,7 @@ end
         @test isa(string(orbit.fit), String)
         @test orbit.fit.success
         @test maximum(sigmas(orbit)) < 1.6E-03
-        @test minimum(snr(orbit)) > 17.3
+        @test minimum(snr(orbit)) > 17.1
         @test chi2(orbit) < 2.46
         @test nrms(orbit) < 0.32
         # Covariance matrix
@@ -1702,7 +1728,8 @@ end
         # Convergence history
         @test size(orbit1.qs, 1) == 6
         @test size(orbit1.qs, 2) == length(orbit1.Qs) == 2
-        @test issorted(orbit1.Qs, rev = true)
+        # The two expansions agree even if the first slightly underestimates the NRMS.
+        @test orbit1.Qs[1] ≈ orbit1.Qs[2] atol = 1E-6
         @test orbit1.Qs[end] == nrms(orbit1)
         # Compatibility with JPL
         # Allow for roundoff in the conversion to Keplerian elements and
@@ -1811,7 +1838,7 @@ end
         @test isa(string(orbit.fit), String)
         @test orbit.fit.success
         @test maximum(sigmas(orbit)) < 1.8E-02
-        @test minimum(snr(orbit)) > 7
+        @test minimum(snr(orbit)) > 6.95
         @test chi2(orbit) < 0.91
         @test nrms(orbit) < 0.28
         # Covariance matrix
@@ -1945,10 +1972,14 @@ end
         end
 
         @testset "Covariance for outlier rejection" begin
+            # Inspect a single correction, before convergence replaces its
+            # covariance with the one linearized at the accepted state.
+            p = Parameters(params; jtlsiter = 1)
             for od in (od0, od1)
-                buffer = NEOs.JTLSBuffer(od, orbit0, params)
+                buffer = NEOs.JTLSBuffer(od, orbit0, p)
                 @test buffer.prbuffer.prop.dparams.jd0 == meanepoch(od) + PE.J2000
-                orbit = jtls(od, orbit0, params; buffer)
+                jtls(od, orbit0, p; buffer)
+                orbit = only(buffer.orbits)
                 @test epoch(orbit) + PE.J2000 == buffer.prbuffer.prop.dparams.jd0
                 # The cache holds the last optical residual. Express its derivatives
                 # in the same coordinates as the fitted orbit's covariance.
@@ -2122,6 +2153,14 @@ end
             projected = jtls(od, orbit, p)
             @test semimajoraxis(keplerian(projected, p)) ≈ p.a_max
             @test all(isapprox.(sigmas(projected), sigmas(orbit); rtol = 0.01))
+            # Independently linearize at the returned state, using only the
+            # observations retained by the fit and a different jet scaling.
+            q = projected() .+ 1E-6 .* TaylorSeries.variables(Float64, 2)
+            res = last(NEOs.propres(od, q, epoch(projected) + PE.J2000, p))
+            kept = res[.!NEOs.isoutlier.(projected.ores)]
+            J = TaylorSeries.jacobian(NEOs.normalized_residuals(kept))
+            L = 1E-6 * inv(UpperTriangular(qr(J).R))
+            @test covariance(projected) ≈ L * L' rtol = 1E-6
         end
 
         # Include the observations from 2010

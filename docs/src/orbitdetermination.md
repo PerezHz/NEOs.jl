@@ -789,6 +789,21 @@ plot(c; sky, projection = :vectors, minutes = 5, maxarrows = 8)
 
 For both motion plots supply `observed` and `modes` as collections of
 (east, north) pairs in arcsec/minute and `center` as one such pair.
+Pass `observed_covariance` to draw a one-sigma ellipse around each
+measurement. Use one 2 by 2 matrix for all points or one per point.
+Position plots use east and north in arcsec, defaulting to the measurement
+covariance supplied to `skycontours`. Motion plots need a separate covariance
+in (arcsec/minute)², also for `:ratepa`. The ellipses do not modify the
+probability contours.
+
+```julia
+# Straight-line fit with independent positions of equal precision.
+minutes = Dates.value.(times .- first(times)) ./ 60_000
+Γrate = Γ / sum(abs2, minutes .- sum(minutes)/length(minutes))
+plot(c; sky, projection = :motion, observed = [(east, north)],
+     observed_covariance = Γrate)
+```
+
 The east component already includes cos(Dec). Position angle is measured
 east of north and unwrapped about the highest-weight sample. It is
 undefined at zero speed. For `:vectors` the overlays remain (RA, Dec)
