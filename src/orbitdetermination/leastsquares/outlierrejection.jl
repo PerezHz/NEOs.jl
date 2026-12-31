@@ -40,6 +40,8 @@ See also [`carpino_smoothing`](@ref).
 - `fudge::Real`: rejection fudge term coefficient (default: `400.0`).
 - `α::Real`: scaling factor for maximum chi (default: `0.25`).
 - `max_per::Real`: maximum allowed drop percentage (default: `10.0`).
+- `max_new::Int`: maximum number of new automatic rejections in this call
+    (default: `length(res)`).
 
 !!! reference
     See:
@@ -51,7 +53,7 @@ function outlier_rejection!(
         cache::OutlierRejectionCache{T} = OutlierRejectionCache(T, length(res));
         mro::AbstractVector{Bool} = falses(length(res)),
         χ2_rec::T = 7.0, χ2_rej::T = 8.0,
-        fudge::T = 400.0, α::T = 0.25, max_per::T = 10.0
+        fudge::T = 400.0, α::T = 0.25, max_per::T = 10.0, max_new::Int = length(res)
     ) where {T <: Real}
     # Number of residuals
     L = length(res)
@@ -111,9 +113,10 @@ function outlier_rejection!(
         if mro[i]
             res[i] = setoutlier(res[i], true)
         # Reject
-        elseif χ2s[i] > χ2_rej && N_drop < max_drop && !mask[i]
+        elseif χ2s[i] > χ2_rej && N_drop < max_drop && max_new > 0 && !mask[i]
             res[i] = setoutlier(res[i], true)
             N_drop += 1
+            max_new -= 1
         # Recover
         elseif χ2s[i] < χ2_rec && mask[i]
             res[i] = setoutlier(res[i], false)

@@ -626,6 +626,15 @@ for (f, opr, opc) in ((:atan, :+, :-), (:atanh, :-, :+))
     end
 end
 
+# Expand around the larger component, keeping the quadrant of the nominal angle.
+function Base.atan(y::Taylor1S{N, T}, x::Taylor1S{N, T}) where {N, T <: Real}
+    a = swapaxes(x, y) ? -atan(x / y) : atan(y / x)
+    return Taylor1S(Base.setindex(a.coeffs, atan(cte(y), cte(x)), 1))
+end
+
+# Half-angle identity for the hyperbolic eccentric anomaly.
+Base.asinh(x::Taylor1S) = 2 * atanh(x / (1 + sqrt(1 + x^2)))
+
 # Reduction of the constant term to [0, 2π) (`mod2pi`)
 Base.mod2pi(x::Taylor1S{N, T}) where {N, T <: Real} =
     Taylor1S{N, T}(Base.setindex(x.coeffs, mod2pi(x.coeffs[1]), 1))

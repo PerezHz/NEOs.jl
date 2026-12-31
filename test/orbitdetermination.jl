@@ -99,6 +99,59 @@ end
 
 @testset "AbstractOsculatingElements" begin
 
+    @testset "Near-parabolic time of flight" begin
+        # At D = 1 the first three terms in β follow from integrating
+        # (1 + D²) / (1 - βD²)^2 term by term.
+        β = Taylor1(Float64, 2)
+        τ = NEOs.barkertime(1.0, β)
+        @test [τ[k] for k in 0:2] ≈ [4/3, 16/15, 36/35]
+        D = NEOs.barkeranomaly(τ, β)
+        @test [D[k] for k in 0:2] ≈ [1.0, 0.0, 0.0]
+        for b in (-0.02, -1E-10, 0.0, 1E-10, 0.02), d in (-2.0, 0.0, 0.4, 2.0)
+            time = first(NEOs.quadgk(x -> (1 + x^2) / (1 - b*x^2)^2, 0.0, d))
+            @test NEOs.barkertime(d, b) ≈ time atol = 1E-13
+            @test NEOs.barkeranomaly(time, b) ≈ d atol = 1E-13
+        end
+        @test isnothing(NEOs.barkertime(10.0, 0.1))
+        @test isnothing(NEOs.barkeranomaly(100.0, -0.1))
+    end
+
+    @testset "Parabolic elements and derivatives" begin
+        # Exact periapsis with unit distance and escape speed sqrt(2).
+        x = [1.0, 0, 0, 0, 1, 1]
+        k = cartesian2keplerian(x, 0.0; μ = 1.0)
+        @test k ≈ [1, 1, 45, 0, 0, 0]
+        kep = KeplerianElements(1.0, 0.0, :ecliptic, k, SMatrix{6,6}(1.0I))
+        @test conicsection(kep) == :parabolic
+        @test pericenter(kep) ≈ 1 && iszero(timeperipass(kep))
+        @test semimajoraxis(kep) == Inf
+        @test_throws ArgumentError meananomaly(kep)
+        @test_throws ArgumentError keplerian2equinoctial(k, 0.0; μ = 1.0)
+        @test_throws ArgumentError cartesian2equinoctial(x; μ = 1.0)
+        @test kep() ≈ x
+        # D = ±1 gives true anomaly ±90 degrees.
+        for s in (-1, 1)
+            @test kep(s * 4sqrt(2)/3) ≈ [0, s*sqrt(2), s*sqrt(2), -s/sqrt(2), 0.5, 0.5]
+        end
+
+        NEOs.set_od_order(Float64, 2)
+        δ = TaylorSeries.variables(Float64, 2)
+        for tp in (-200.0, 0.0, 200.0)
+            k0 = [1.3, 1.0, 45.0, 35.0, 160.0, tp] + δ
+            x0 = keplerian2cartesian(k0, 0.0)
+            for Δe in (-1E-9, 0.0, 1E-9)
+                k1 = copy(k0)
+                k1[2] += Δe
+                x1 = keplerian2cartesian(k1, 0.0; cometary = true)
+                # Compare all coefficients through second order with the
+                # parabolic limit, then check the inverse map independently.
+                @test maximum(norm, x1 - x0) < 1E-7
+                k2 = cartesian2keplerian(x1, 0.0; cometary = true)
+                @test maximum(norm, k2 - k1) < 1E-9
+            end
+        end
+    end
+
     @testset "Rotation between the equatorial plane and the ecliptic" begin
         using NEOs: eq2ecl, ecl2eq, ϵ0_deg
 
@@ -700,6 +753,23 @@ end
         @test accepted
     end
 
+    @testset "One new rejection per iteration" begin
+        res = [R(x + a, y, W, 0.0, 0.0) for a in (5, 7, 6, 0, 0)]
+        res[4] = NEOs.setoutlier(res[4], true)
+        res[5] = NEOs.setoutlier(res[5], true)
+        Γ = Matrix(0.1I, 2, 2)
+        mro = [false, false, false, false, true]
+        normal = copy(res)
+        outlier_rejection!(normal, x0, Γ; mro, fudge = 0.0, max_per = 100.0)
+        @test isoutlier.(normal) == [true, true, true, false, true]
+        # Recover the fourth observation but keep the manual rejection.
+        outlier_rejection!(res, x0, Γ; mro, fudge = 0.0, max_per = 100.0, max_new = 1)
+        @test isoutlier.(res) == [false, true, false, false, true]
+        # The limit does not override the overall rejection budget.
+        outlier_rejection!(res, x0, Γ; mro, fudge = 0.0, max_per = 40.0, max_new = 1)
+        @test isoutlier.(res) == [false, true, false, false, true]
+    end
+
     @testset "Remaining JTLS correction" begin
         # A small change in NRMS need not mean a small correction along
         # a weakly constrained direction. The distance is scale independent.
@@ -817,6 +887,88 @@ end
 end
 
 @testset "Orbit Determination" begin
+
+    @testset "Alternating outliers (2015 VZ1)" begin
+        # The Newtonian linkage of the 2015 and 2026 apparitions leads to
+        # alternating selections when refining with the reported uncertainties.
+        optical = read_optical_ades(joinpath(TEST_DATA, "K15V01Z.psv"))
+        od = ODProblem(gravityonly!, optical; weights = SourceWeights)
+        params = Parameters(order = 15, abstol = 1E-12, maxsteps = 20_000, coeffstol = Inf,
+            threads = false, jtlsmask = false, jtlsiter = 15, lsiter = 30, outrej = true,
+            χ2_rec = 8.21, χ2_rej = 9.21, fudge = 100.0, max_per = 40.0)
+        jd0 = 2460971.900869021
+        q0 = [-2.638152992228, 0.4363199204471, 0.4600645995836,
+               0.001804622343213, -0.006734594837969, -0.004326787735510]
+        seed = LeastSquaresOrbit(od, q0, jd0, params)
+        buffer = NEOs.JTLSBuffer(od, seed, params)
+        orbit = jtls(od, seed, params; buffer)
+        @test !iszero(orbit)
+        @test findall(isoutlier, orbit.ores) == [32, 35, 37]
+        @test nrms(orbit) ≈ 0.78238 atol = 1E-4
+        @test isposdef(Symmetric(covariance(orbit)))
+
+        a, b, c, d, e = buffer.orbits[1:5]
+        @test !NEOs.rejectioncycle(buffer.orbits, 4, 42, false)
+        @test NEOs.rejectioncycle(buffer.orbits, 5, 42, false)
+        @test !NEOs.rejectioncycle([a, a, a, a], 5, 42, false)
+        # The same number of outliers does not imply the same selection.
+        @test nout(d) == nout(e)
+        @test !NEOs.rejectioncycle([a, b, c, e], 5, 42, false)
+        @test !NEOs.rejectioncycle(buffer.orbits, 5, 43, true)
+
+        # An inactive energy constraint must not change the converged
+        # solution or reintroduce observations rejected by JTLS.
+        bound = NEOs.boundjtls(od, orbit, params)
+        @test NEOs.sameoutliers(bound, orbit)
+        @test bound() ≈ orbit()
+    end
+
+    @testset "Bound gravity refinement (P22u1cW)" begin
+        optical = read_optical_ades(joinpath(TEST_DATA, "P22u1cW.psv"))
+        od = ODProblem(gravityonly!, optical; weights = SourceWeights)
+        params = Parameters(order = 15, abstol = 1E-12, coeffstol = Inf, threads = false,
+            jtlsmask = false, jtlsproject = false, jtlsiter = 20, lsiter = 30, outrej = false)
+        jd0 = 2461399.955429858
+        q0 = [-3.787103451498, 3.299825804848, -0.1782631878505,
+               0.0002501421075809, 0.002446711145757, 0.008752402063087]
+        seed = LeastSquaresOrbit(od, q0, jd0, params)
+        free = jtls(od, seed, params; jd0)
+        @test ishyperbolic(keplerian(free, params))
+        @test 36 * nrms(free)^2 ≈ 24.34 atol = 0.01
+
+        # Merely retaining the elliptic seed gives χ² = 48.56. Refit the
+        # other five degrees of freedom at two different energy limits.
+        for (a_max, χ²) in ((100.0, 25.484), (567.08, 25.228))
+            bound = NEOs.boundjtls(od, free, Parameters(params; a_max))
+            @test !isnothing(bound)
+            @test epoch(bound) == epoch(free)
+            @test nobs(bound) == 18 && iszero(nout(bound))
+            @test NEOs.semimajoraxis(keplerian(bound, params)) ≈ a_max rtol = 1E-6
+            @test 36 * nrms(bound)^2 ≈ χ² atol = 0.001
+            @test nrms(free) < nrms(bound) < nrms(seed)
+            @test isposdef(Symmetric(covariance(bound)))
+        end
+        @test isnothing(NEOs.boundjtls(od, free, Parameters(params; jtlsiter = 1)))
+        @test isnothing(NEOs.boundjtls(od, free, Parameters(params; a_max = NaN)))
+        @test isnothing(NEOs.boundjtls(od, free, Parameters(params; a_max = 0.0)))
+
+        # The parabolic boundary is not an additional measurement.
+        p = Parameters(params; a_max = Inf)
+        par = NEOs.boundjtls(od, free, p)
+        @test nobs(par) == 18 && iszero(nout(par))
+        @test 36 * nrms(par)^2 ≈ 25.178 atol = 0.001
+        kep = keplerian(par, p)
+        @test isparabolic(kep)
+        @test pericenter(kep) ≈ 4.91063 atol = 1E-4
+        @test timeperipass(kep) ≈ 61657.01 atol = 0.02
+        @test kep() ≈ equatorial2ecliptic(par() - p.eph_su(epoch(par)))
+        @test isposdef(Symmetric(covariance(kep)))
+        @test sigmas(kep)[2] ≈ 0.326 atol = 0.001
+        @test_throws ArgumentError uncertaintyparameter(par, p)
+        @test_throws ArgumentError earthmoid(par, p)
+        @test occursin("MJD TDB", sprint(print_mpec_elements, par, p))
+        @test occursin("q,e,i", sprint(print_mpec_ephemeris, par, p, [Day(0)]))
+    end
 
     @testset "Jet transport perturbations" begin
         params = Parameters(verbose = false, threads = false, coeffstol = Inf,

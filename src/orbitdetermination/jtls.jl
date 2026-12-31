@@ -322,6 +322,21 @@ function updateorbit(orbit::AbstractOrbit{D, T, TaylorN{T}}, lsmethods::Tuple,
     return evalfit(orbit)
 end
 
+function sameoutliers(a, b)
+    return all(j -> isoutlier(a.ores[j]) == isoutlier(b.ores[j]), eachindex(a.ores, b.ores))
+end
+
+# After two alternating selections A, B, A, B, reject only the worst new
+# outlier at each iteration. Adding observations starts a new sequence.
+function rejectioncycle(orbits, i, n, limited)
+    i > 4 && nobs(orbits[i-1]) == n || return false
+    limited && return true
+    # The set of observations can only grow during JTLS.
+    nobs(orbits[i-4]) == n || return false
+    return !sameoutliers(orbits[i-1], orbits[i-2]) &&
+           sameoutliers(orbits[i-1], orbits[i-3]) && sameoutliers(orbits[i-2], orbits[i-4])
+end
+
 function convergenceconditions(i::Int, Qs::AbstractVector, outs, params::Parameters)
     @unpack outrej = params
     if i > 1
@@ -388,6 +403,69 @@ function checkjtls!(orbit, next, q0, od, jd0, params, buffer, subres, x0)
 end
 
 """
+    boundjtls(od, orbit, params)
+
+Refine a six-parameter optical fit subject to the heliocentric constraint
+`1/a >= 1/params.a_max` at the epoch of `orbit`. Set `a_max = Inf` to allow
+the parabolic boundary. Keep the same observations and outliers. Return
+`nothing` if the constrained correction fails.
+
+The returned covariance describes the local, unconstrained astrometric
+fit at the new state. The bound is not a measurement of the semimajor axis.
+"""
+function boundjtls(od::OpticalODProblem{D, T}, orbit::OpticalLeastSquaresOrbit{D, T, T},
+                   params::Parameters{T}) where {D, T <: Real}
+    dof(od) == 6 || return nothing
+    params.a_max > 0 || return nothing
+    iszero(orbit) && return nothing
+    od.optical == orbit.optical || return nothing
+    αmin = inv(params.a_max)
+    jd0 = epoch(orbit) + PE.J2000
+    sun = params.eph_su(epoch(orbit))
+    set_od_order(T, 1)
+    q = collect(orbit())
+    q0 = q + jtperturbation(orbit, orbit.variables, 6, 1, params)
+    x0 = zeros(T, 6)
+    res = init_optical_residuals(TaylorN{T}, od, opticalindices(od), isoutlier.(orbit.ores))
+    buffer = PropresBuffer(od, q0, jd0, params)
+    for _ in 1:params.jtlsiter
+        TS.constant_term!.(q0, q)
+        bwd, fwd = propres!(res, od, q0, jd0, params; buffer)
+        isempty(res) && return nothing
+        correction = jtlsstep(res, x0, nothing)
+        isnothing(correction) && return nothing
+        @unpack step, R = correction
+        # Project the correction onto the linearized energy boundary in
+        # the least squares metric, using the same QR factorization.
+        h = q0 - sun
+        v = h[4:6]
+        r = euclid3D(h)
+        α = 2 / r - dot(v, v) / μ_S
+        g = TS.gradient(α)(x0)
+        deficit = αmin - cte(α) - dot(g, step)
+        if deficit > 0
+            z = R' \ g
+            step .+= (deficit / dot(z, z)) .* (R \ z)
+        end
+        all(isfinite, step) || return nothing
+        # At escape 1/a vanishes by cancellation of terms of order 1/r.
+        atol = iszero(αmin) ? 8eps(T) / cte(r) : zero(T)
+        feasible = deficit > 0 ? isapprox(cte(α), αmin; atol) : cte(α) >= αmin
+        if feasible && norm(R * step) <= params.lsMtol * sqrt(length(step))
+            L = TS.jacobian(q0) / R
+            Γ = Matrix(Symmetric(L * L'))
+            isposdefcov(Γ) || return nothing
+            fit = LeastSquaresFit(true, x0, Γ, DifferentialCorrections{T})
+            return evalfit(LeastSquaresOrbit(od.dynamics, orbit.variables, marsden(orbit),
+                od.optical, od.tracklets, nothing, CustomWeights(od.weights), bwd, fwd,
+                res, nothing, fit, reshape(q, 6, 1), [nrms(res, fit)]))
+        end
+        TS.evaluate!(q0, step, q)
+    end
+    return nothing
+end
+
+"""
     jtls(od, orbit, params [, mode::Bool]; kwargs...)
 
 Given an orbit determination problem `od`, return a `LeastSquaresOrbit`
@@ -398,6 +476,10 @@ section of [`Parameters`](@ref).
 The `mode` optional argument determines how many tracklets are added
 to the fit per iteration, either as much as possible (`true`, default)
 or one (`false`).
+
+If two different sets of optical outliers alternate twice, reject at most
+one new outlier per iteration until more observations are added. Recovery
+and the maximum rejection percentage are unchanged.
 
 When the NRMS and the number of retained observations stabilize, check that
 the undamped correction per fitted parameter is below `lsMtol` in units of
@@ -447,6 +529,7 @@ function jtls(
     # Initial subset of astrometry for orbit fit
     trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets, od.optical)
     # Jet Transport Least Squares
+    limited = false
     TS.evaluate!(q0, x0, view(q00s, :, 1))
     for i in 1:jtlsiter
         # Initial conditions
@@ -476,9 +559,10 @@ function jtls(
         # The residual derivatives and covariance must refer to the same
         # jet transport variables during outlier rejection.
         if outrej
+            limited = rejectioncycle(orbits, i, length(oidxs), limited)
             mro = view(outliers(od), oidxs)
             outlier_rejection!(view(res, oidxs), fit.x, fit.Γ, orcache;
-                mro, χ2_rec, χ2_rej, fudge, max_per)
+                mro, χ2_rec, χ2_rej, fudge, max_per, max_new = limited ? 1 : length(oidxs))
         end
         # Update orbit
         fit.Γ .= project(q0[variables], fit)
@@ -495,6 +579,7 @@ function jtls(
         next = view(q00s, :, i+1)
         TS.evaluate!(q0, fit.x, next)
         if convergenceconditions(i, Qs, outs, params)
+            limited && !sameoutliers(orbits[i], orbits[i-1]) && continue
             subres = view(res, oidxs)
             converged = checkjtls!(orbits[i], next, q0, od, jd0, params, buffer, subres, x0)
             isnothing(converged) && break
@@ -540,6 +625,7 @@ function jtls(
     trksin, trksout, oidxs = _initialtracklets(od.tracklets, orbit.tracklets, od.optical)
     radarin, radarout, ridxs = _initialradar(od, orbit)
     # Jet Transport Least Squares
+    limited = false
     TS.evaluate!(q0, x0, view(q00s, :, 1))
     for i in 1:jtlsiter
         # Initial conditions
@@ -566,9 +652,10 @@ function jtls(
         # The residual derivatives and covariance must refer to the same
         # jet transport variables during outlier rejection.
         if outrej
+            limited = rejectioncycle(orbits, i, length(oidxs) + length(ridxs), limited)
             mro = view(outliers(od), oidxs)
             outlier_rejection!(view(res[1], oidxs), fit.x, fit.Γ, orcache;
-                mro, χ2_rec, χ2_rej, fudge, max_per)
+                mro, χ2_rec, χ2_rej, fudge, max_per, max_new = limited ? 1 : length(oidxs))
         end
         # Update orbit
         fit.Γ .= project(q0[variables], fit)
@@ -585,6 +672,7 @@ function jtls(
         next = view(q00s, :, i+1)
         TS.evaluate!(q0, fit.x, next)
         if convergenceconditions(i, Qs, outs, params)
+            limited && !sameoutliers(orbits[i], orbits[i-1]) && continue
             subres = (view(res[1], oidxs), view(res[2], ridxs))
             converged = checkjtls!(orbits[i], next, q0, od, jd0, params, buffer, subres, x0)
             isnothing(converged) && break
