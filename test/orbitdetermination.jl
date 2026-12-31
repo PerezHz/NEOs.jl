@@ -99,6 +99,23 @@ end
 
 @testset "AbstractOsculatingElements" begin
 
+    @testset "Near-parabolic time of flight" begin
+        # At D = 1 the first three terms in β follow from integrating
+        # (1 + D²) / (1 - βD²)^2 term by term.
+        β = Taylor1(Float64, 2)
+        τ = NEOs.barkertime(1.0, β)
+        @test [τ[k] for k in 0:2] ≈ [4/3, 16/15, 36/35]
+        D = NEOs.barkeranomaly(τ, β)
+        @test [D[k] for k in 0:2] ≈ [1.0, 0.0, 0.0]
+        for b in (-0.02, -1E-10, 0.0, 1E-10, 0.02), d in (-2.0, 0.0, 0.4, 2.0)
+            time = first(NEOs.quadgk(x -> (1 + x^2) / (1 - b*x^2)^2, 0.0, d))
+            @test NEOs.barkertime(d, b) ≈ time atol = 1E-13
+            @test NEOs.barkeranomaly(time, b) ≈ d atol = 1E-13
+        end
+        @test isnothing(NEOs.barkertime(10.0, 0.1))
+        @test isnothing(NEOs.barkeranomaly(100.0, -0.1))
+    end
+
     @testset "Rotation between the equatorial plane and the ecliptic" begin
         using NEOs: eq2ecl, ecl2eq, ϵ0_deg
 

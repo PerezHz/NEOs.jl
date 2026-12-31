@@ -90,6 +90,49 @@ function timeperipass(x::KeplerianElements)
     return tp
 end
 
+# Time since periapsis in units of 2sqrt(q^3 / (μ * (1 + e))).
+# D = tan(ν/2), β = (e - 1)/(e + 1). Expand (1 - βD²)^(-2) in dt/dD
+# near the parabola (Farnocchia et al. 2013, doi:10.1007/s10569-013-9476-9).
+function barkertime(D, β)
+    d2 = D^2
+    z = β * d2
+    z0 = abs(float(cte(z)))
+    z0 <= 0.25 || return nothing
+    # The m-th derivative of z^k can still contribute at k = m even
+    # when the nominal orbit is exactly parabolic.
+    m = z isa Union{Taylor1, TaylorN} ? TS.order(z) : 0
+    s = one(z) + d2 / 3
+    power = one(z)
+    k = 1
+    while k <= m || (k + 1.0)^(m + 1) * z0^(k - m) > eps(one(z0))
+        power *= z
+        s += (k + 1) * power * (one(z0) / (2k + 1) + d2 / (2k + 3))
+        k += 1
+    end
+    return D * s
+end
+
+# Start at the real root of Barker's cubic and lift it to the full
+# eccentricity and time jets. Outside the series use the ordinary anomaly.
+function barkeranomaly(τ, β)
+    d = 2 * sinh(asinh(3 * cte(τ) / 2) / 3)
+    abs(cte(β)) * d^2 <= 0.125 || return nothing
+    D = d * one(τ + β)
+    m = D isa Union{Taylor1, TaylorN} ? TS.order(D) : 0
+    for _ in 1:12
+        t = barkertime(D, β)
+        isnothing(t) && return nothing
+        δ = (t - τ) * (1 - β * D^2)^2 / (1 + D^2)
+        D -= δ
+        if abs(cte(δ)) <= 4eps(one(d)) * max(one(d), abs(cte(D)))
+            # Each Newton step doubles the number of correct jet degrees.
+            m == 0 && return D
+            m ÷= 2
+        end
+    end
+    return nothing
+end
+
 """
     cartesian2keplerian(x, t; kwargs...)
 
