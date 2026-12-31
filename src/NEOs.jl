@@ -23,8 +23,8 @@ using AstroMOID: wisric_moid
 using DataFrames: AsTable, DataFrame, nrow, groupby, combine
 using Dates: epochms2datetime
 using DelimitedFiles: readdlm
-using Distributions: Chisq, LogUniform, MixtureModel, MvNormal, Normal, Uniform, cdf, logpdf,
-                     quantile, truncated
+using Distributions: Chisq, LogUniform, MixtureModel, MvNormal, Normal, Uniform, cdf, logdiffcdf,
+                     logpdf, quantile, truncated
 using Healpix: Resolution, ang2pixRing
 using HORIZONS: smb_spk
 using LinearAlgebra: inv!
@@ -124,7 +124,7 @@ export skycontours
 export MOVGrid, ManifoldOfVariations, ConfidenceSet, MOVSurface
 export SystematicRanging, FlatRangePrior, PowerLawRangePrior
 export StatisticalRanging, ProfileRanging, MCMCRanging, AttributableMCMC
-export BoundedCartesianPrior, AttributablePrior
+export BoundedCartesianPrior, AttributablePrior, OrbitalPopulation, PopulationPrior
 # Impact monitoring
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
        valsecchi_circle

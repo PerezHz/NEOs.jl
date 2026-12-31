@@ -11,8 +11,9 @@ Use the domain and endpoint limits of [`AttributableMCMC`](@ref). The lower
 range limit must be positive. As in [`StatisticalRanging`](@ref), `trials`
 counts all draws, including those outside the support.
 """
-struct ProfileRanging{S <: SystematicRanging} <: AbstractShortArcMethod
+struct ProfileRanging{S <: SystematicRanging,P} <: AbstractShortArcMethod
     initial::S
+    prior::P
     trials::Int
     nsigma::Float64
     function ProfileRanging(; domain = DEFAULT_RANGING_DOMAIN, prior = AttributablePrior(domain),
@@ -20,7 +21,7 @@ struct ProfileRanging{S <: SystematicRanging} <: AbstractShortArcMethod
         trials > 0 || throw(ArgumentError("Expected a positive number of trials"))
         grid = MOVGrid(size = (64, 48))
         initial = attributableinitial(domain, prior, grid, nsigma; maxiter = 12)
-        return new{typeof(initial)}(initial, trials, nsigma)
+        return new{typeof(initial),typeof(prior)}(initial, prior, trials, nsigma)
     end
 end
 

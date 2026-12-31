@@ -6,7 +6,8 @@ const DEFAULT_RANGING_DOMAIN = FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))
                        maxiter = 8)
 
 Sample orbits from the first and last accepted observations. Specify a Cartesian
-prior, e.g. [`BoundedCartesianPrior`](@ref) or [`AttributablePrior`](@ref).
+prior, e.g. [`BoundedCartesianPrior`](@ref), [`AttributablePrior`](@ref) or
+[`PopulationPrior`](@ref).
 Draw the first topocentric range
 [au] and the range difference divided by the receiving time span [au/day]
 uniformly on `domain`, by default `FlatRangePrior((0.0001, 5.0), (-0.05, 0.05))`.
@@ -360,7 +361,7 @@ end
 
 Start with `method.trials` draws. Use a seeded `rng` for reproducibility. The
 timing uncertainties, nominal selection and batching options are the same
-as for [`SystematicRanging`](@ref). Only [`AttributablePrior`](@ref) needs an anchor.
+as for [`SystematicRanging`](@ref). Attributable and population priors need an anchor.
 Inspect `diagnostics(sol)` for the effective sample size, draws outside the
 prior or angular limits and numerical failures. `sol.payload.origins` gives the endpoint draws
 (east, north, range at each epoch), log proposal densities, log Jacobians and
@@ -393,8 +394,8 @@ function statisticalranging(od, params, method, anchor, timing_sigma, rng, nchun
                             pilotrange = pilotdistribution(method), expand_box = false,
                             guide = nothing)
     base, timing_sigma = rangingcontext(od, params, anchor, timing_sigma, nchunks)
-    method.prior isa AttributablePrior && isnothing(base.anchor) &&
-        throw(ArgumentError("AttributablePrior requires a ranging anchor"))
+    method.prior isa AbstractAttributablePrior && isnothing(base.anchor) &&
+        throw(ArgumentError("Expected a ranging anchor"))
     target = OrbitPosterior(method.prior)
     offset = params.bwdoffset
     ctx = rangingoffset(base, last(method.domain.ρ), target.likelihood, mapchunks)

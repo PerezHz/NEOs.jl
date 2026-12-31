@@ -12,6 +12,8 @@ function rangeprior(prior)
     return prior isa PowerLawRangePrior && iszero(prior.exponent) ? prior.domain : prior
 end
 
+abstract type AbstractAttributablePrior end
+
 """
     AttributablePrior(prior; bound = true)
 
@@ -20,7 +22,7 @@ per unit solid angle and per unit east and north angular rate. Use the same
 anchor and geometric emission time as [`SystematicRanging`](@ref). By
 default exclude heliocentrically unbound states at the common epoch.
 """
-struct AttributablePrior{P}
+struct AttributablePrior{P} <: AbstractAttributablePrior
     prior::P
     bound::Bool
     function AttributablePrior(prior; bound::Bool = true)
@@ -29,21 +31,23 @@ struct AttributablePrior{P}
     end
 end
 
-priorcoordinates(::AttributablePrior) = CartesianCoordinates()
+priorcoordinates(::AbstractAttributablePrior) = CartesianCoordinates()
+anchorprior(p::AttributablePrior) = p
 
 # Statistical ranging already propagated the state derivatives in the
 # endpoint solve. Other Cartesian priors need only the state.
 trylogprior(p, state, ctx, jet) = logprior(p, state, ctx)
 
-function logprior(p::AttributablePrior, state, ctx::ShortArcContext)
+function logprior(p::AbstractAttributablePrior, state, ctx::ShortArcContext)
     lp = trylogprior(p, state, ctx, nothing)
     return lp isa Symbol ? -Inf : lp
 end
 
-function trylogprior(p::AttributablePrior, state, ctx::ShortArcContext, jet)
+function trylogprior(p::AbstractAttributablePrior, state, ctx::ShortArcContext, jet)
     @unpack anchor, params, jd = ctx
-    isnothing(anchor) && throw(ArgumentError("AttributablePrior requires a ranging anchor"))
-    p.bound && !rangebound(state, ctx) && return -Inf
+    isnothing(anchor) && throw(ArgumentError("Expected a ranging anchor"))
+    base = anchorprior(p)
+    base.bound && !rangebound(state, ctx) && return -Inf
     if isnothing(jet)
         T = typeof(jd)
         set_od_order(T, 1)
@@ -67,7 +71,7 @@ function trylogprior(p::AttributablePrior, state, ctx::ShortArcContext, jet)
         if abs(te - t) <= 2eps(tr)
             n = y[1:3] / ρ
             rate = dot(n, y[4:6])
-            lp = logprior(p.prior, (ρ, rate), ctx)
+            lp = logprior(base.prior, (ρ, rate), ctx)
             lp == -Inf && return -Inf
             isfinite(lp) || return :weight
             # The fixed-time state transition omits the dependence of the
@@ -76,6 +80,9 @@ function trylogprior(p::AttributablePrior, state, ctx::ShortArcContext, jet)
             radial > -c_au_per_day || return :domain
             lj = first(logabsdet(TS.jacobian(x))) - logscale
             isfinite(lj) || return :derivatives
+            if p isa PopulationPrior
+                return lp + lj + logpopulation(p, state, ctx, cte.(x), ρ, observer)
+            end
             return lp + lj - log1p(radial / c_au_per_day) - 4log(ρ)
         end
         t = te

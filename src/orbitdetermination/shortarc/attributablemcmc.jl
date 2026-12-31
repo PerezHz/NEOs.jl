@@ -3,7 +3,8 @@
                        chains = 4, draws = 10000, warmup = 1500, maxfailures = 100, extend = true)
 
 Sample direction, east and north angular rates, log range and range rate
-jointly at the ranging anchor. Use an [`AttributablePrior`](@ref) and the
+jointly at the ranging anchor. Use an [`AttributablePrior`](@ref) or
+[`PopulationPrior`](@ref) with the
 same default search domain as [`SystematicRanging`](@ref). The default
 48 by 48 grid supplies starting points and proposal scales, not sample masses.
 Fit the dependence of the angular coordinates on range and range rate on
@@ -15,8 +16,9 @@ also limit the first range and range difference per day to `domain` and
 the whitened angular residuals at the endpoints to ±`nsigma`.
 Use the same chain extension and failure limits as [`MCMCRanging`](@ref).
 """
-struct AttributableMCMC{S <: SystematicRanging} <: AbstractShortArcMethod
+struct AttributableMCMC{S <: SystematicRanging,P} <: AbstractShortArcMethod
     initial::S
+    prior::P
     nsigma::Float64
     chains::Int
     draws::Int
@@ -29,16 +31,18 @@ struct AttributableMCMC{S <: SystematicRanging} <: AbstractShortArcMethod
                                 warmup::Int = 1500, maxfailures::Int = 100, extend::Bool = true)
         checkchains(chains, draws, warmup, maxfailures)
         initial = attributableinitial(domain, prior, grid, nsigma)
-        return new{typeof(initial)}(initial, nsigma, chains, draws, warmup, maxfailures, extend)
+        return new{typeof(initial),typeof(prior)}(initial, prior, nsigma, chains, draws,
+                                                 warmup, maxfailures, extend)
     end
 end
 
 Parameters(m::AttributableMCMC; kwargs...) = Parameters(m.initial; kwargs...)
 
 function attributableinitial(domain, prior, grid, nsigma; kwargs...)
-    prior isa AttributablePrior || throw(ArgumentError("Expected an attributable prior"))
+    prior isa AbstractAttributablePrior || throw(ArgumentError("Expected an attributable prior"))
     isfinite(nsigma) && nsigma > 0 || throw(ArgumentError("Invalid angular limit"))
-    return SystematicRanging(; grid, domain, prior = prior.prior, bound = prior.bound,
+    base = anchorprior(prior)
+    return SystematicRanging(; grid, domain, prior = base.prior, bound = base.bound,
                              sampler = :raster, kwargs...)
 end
 
@@ -77,8 +81,9 @@ function angulartrend(z, w)
     end
 end
 
-function chainproposal(A::RangingFrame, raster, chains)
+function chainproposal(A::RangingFrame, raster, chains; supported = Returns(true))
     ids = findall(>(0), raster.masses)
+    filter!(i -> supported(raster.nodes[i]), ids)
     length(ids) >= chains || return nothing
     nodes = view(raster.nodes, ids)
     z = [chaincoordinates(A, n.z) for n in nodes]
@@ -126,9 +131,14 @@ function attributablescore(ctx, A, proposal, method)
         ρ > 0 && insupport(m.domain, (ρ, v), ctx) || return :outside
         lp = logprior(m.prior, (ρ, v), ctx)
         lp == -Inf && return :outside
-        orbit = attributableorbit!(ctx, A, z, res, buffer, 0)
+        emission = attr2bary(A, z)
+        orbit = attributableorbit!(ctx, A, z, res, buffer, 0, emission)
         orbit isa Symbol && return orbit
         m.bound && !rangebound(orbit.state, ctx) && return :outside
+        if method.prior isa PopulationPrior
+            lp += populationcorrection(method.prior, ctx, A, z, orbit.state, emission)
+            isfinite(lp) || return :outside
+        end
         # Match the endpoint proposal support, without solving for the state
         # from the endpoints or including the endpoint proposal density.
         a, b = first(res), last(res)
@@ -138,8 +148,7 @@ function attributablescore(ctx, A, proposal, method)
         y = endpointcoordinates(proposal, u)
         insupport(m.domain, (y[3], y[6]), ctx) || return :outside
         maximum(abs, y[SVector(1, 2, 4, 5)]) <= method.nsigma || return :outside
-        # The native prior is per unit solid angle, angular rates, range
-        # and range rate. The state transformation cancels in this chart.
+        # Convert solid angle and range to RA, Dec and log range.
         logdensity = orbit.loglikelihood + lp + x[5] + log(cos(x[2]))
         return (; orbit.state, orbit.chi2, orbit.loglikelihood, logdensity, first_range = r)
     end
@@ -167,7 +176,14 @@ function rangingtrial(od, params, method::AttributableMCMC, anchor, timing_sigma
     proposal = endpointproposal(ctx, m)
     failures = Dict{Symbol,Int}()
     raster = rangingraster(ctx, A, m, work, failures, nchunks, mapchunks)
-    setup = chainproposal(A, raster, method.chains)
+    # The starting raster uses the range limits only. Do not start a
+    # chain in an empty population bin.
+    function supported(node)
+        method.prior isa PopulationPrior || return true
+        return isfinite(populationcorrection(method.prior, ctx, A, node.z,
+                                             node.orbit.state, attr2bary(A, node.z)))
+    end
+    setup = chainproposal(A, raster, method.chains; supported)
     if !isnothing(setup)
         score = attributablescore(ctx, A, proposal, method)
         all(x -> mhpoint(score, x) isa NamedTuple, setup.starts) || (setup = nothing)

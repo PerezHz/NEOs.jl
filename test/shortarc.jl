@@ -788,6 +788,76 @@ end
     end
 end
 
+@testset "Orbital population prior" begin
+    q, e, i, H = [0., 1., 3.], [0., 1.], [0., 180.], [20., 24., 25.5]
+    counts = reshape([4., 8., 1.5, 0.], 2, 1, 1, 2)
+    model = OrbitalPopulation(q, e, i, H, counts)
+    @test_throws DimensionMismatch OrbitalPopulation(q, e, i, [20., 30.], counts)
+    @test_throws ArgumentError OrbitalPopulation(q, e, i, reverse(H), counts)
+    @test_throws ArgumentError OrbitalPopulation(q, e, i, H, -counts)
+    @test_throws ArgumentError PopulationPrior(model; sigma = 0)
+    @test_throws ArgumentError PopulationPrior(model; V = NaN)
+    @test_throws ArgumentError SystematicRanging(prior = PopulationPrior(model))
+
+    # The first q cell has constant density in H. The second is twice
+    # as wide in q and has no objects in the faint bin.
+    marginal = PopulationPrior(model)
+    finite = PopulationPrior(model; V = 18., overflow = false)
+    density(p, q, h) = exp(NEOs.logpopulationdensity(p, q, 0.2, 10., h))
+    @test density(marginal, 0.5, nothing) ≈ 5.5 / π
+    @test density(marginal, 1., nothing) ≈ 4 / π
+    @test density(marginal, 4., nothing) == 0
+    @test density(finite, 0.5, 25.5) ≈ 0.5 / π
+    @test density(finite, 0.5, 30.) < 1e-16
+    @test isfinite(NEOs.logpopulationdensity(finite, 0.5, 0.2, 10., 60.))
+
+    domain = FlatRangePrior((0.0008, 0.0012), (-0.003, -0.001))
+    prior = PopulationPrior(model; domain, V = 18.)
+    @test density(prior, 0.5, 30.) ≈ 1 / π
+    @test density(prior, 1.5, 30.) < 1e-16
+    @test density(prior, 0.5, 24.) ≈ 1 / π
+
+    # Both importance samplers should recover the same density ratio
+    # on identical proposals, including the range and light-time factors.
+    for sampler in (StatisticalRanging, ProfileRanging)
+        opts = (; domain, trials = 16)
+        m = sampler(; opts..., prior)
+        p = Parameters(m; threads = false)
+        ctx = NEOs.ShortArcContext(od, p)
+        flat = sampler(; opts..., prior = AttributablePrior(domain))
+        a = shortarcod(od, p, m; rng = Xoshiro(32))
+        b = shortarcod(od, p, flat; rng = Xoshiro(32))
+        @test !isempty(orbits(a))
+        @test orbits(a) == orbits(b)
+        lp = [NEOs.logprior(prior, o.state, ctx) - NEOs.logprior(flat.prior, o.state, ctx)
+              for o in orbits(a)]
+        @test sampleweights(a) ≈ normalize(sampleweights(b) .* exp.(lp .- maximum(lp)), 1) rtol = 1e-6
+        @test_throws ArgumentError shortarcod(od, p, m; max_range = 2.)
+    end
+
+    # Short chains suffice to check each coordinate change without
+    # requiring convergence or using their samples for prediction.
+    opts = (; domain, prior, chains = 2, draws = 20, warmup = 3, extend = false)
+    grid = MOVGrid(size = (8, 8), refine = false)
+    for m in (AttributableMCMC(; opts..., grid), MCMCRanging(; opts..., trials = 80, pilot = 0))
+        p = Parameters(m; threads = false)
+        ctx = NEOs.ShortArcContext(od, p)
+        sol = shortarcod(od, p, m; rng = Xoshiro(32))
+        @test length(sol.payload.chains) == 2
+        for chain in sol.payload.chains
+            x = first(chain.samples)
+            lj = if m isa AttributableMCMC
+                z = NEOs.physicalcoordinates(ctx, x.z)
+                A = NEOs.AdmissibleRegion(ctx.anchor, p)
+                NEOs.logabsdetjac(A, z, ctx) + log(z[5]) - log(cos(z[2]))
+            else
+                -x.logjac
+            end
+            @test x.logdensity - x.loglikelihood ≈ NEOs.logprior(prior, x.state, ctx) + lj atol = 1e-6
+        end
+    end
+end
+
 @testset "Attributable MCMC" begin
     domain = FlatRangePrior((0.0008, 0.0012), (-0.003, -0.001))
     prior = AttributablePrior(domain; bound = false)

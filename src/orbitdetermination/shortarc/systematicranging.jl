@@ -366,10 +366,10 @@ function scatterorbit!(rng, node, ctx, A, res, buffer)
     return attributableorbit!(ctx, A, z, res, buffer, node.orbit.id)
 end
 
-function attributableorbit!(ctx, A, z, res, buffer, id)
+function attributableorbit!(ctx, A, z, res, buffer, id, emission = attr2bary(A, z))
     @unpack od, params, idxs = ctx
     jd = dtutc2jdtdb(date(A)) - z[5] / c_au_per_day
-    bwd, fwd = propres!(res, od, attr2bary(A, z), jd, params; buffer, idxs)
+    bwd, fwd = propres!(res, od, emission, jd, params; buffer, idxs)
     l = loglikelihood(OpticalGaussian(), res, ctx)
     if !isfinite(l)
         empty!(res)
