@@ -363,22 +363,24 @@ function scatterorbit!(rng, node, ctx, A, res, buffer)
     z = collect(node.z)
     z[1:4] .+= F.L * randn(rng, 4)
     all(isfinite, z) && abs(z[2]) < π/2 || return :domain
-    return attributableorbit!(ctx, A, z, res, buffer, node.orbit.id)
+    fit = attributablefit!(ctx, A, z, res, buffer, attr2bary(A, z))
+    fit isa Symbol && return fit
+    return ShortArcOrbit(node.orbit.id, fit.state, fit.chi2, fit.loglikelihood)
 end
 
-function attributableorbit!(ctx, A, z, res, buffer, id)
+function attributablefit!(ctx, A, z, res, buffer, emission)
     @unpack od, params, idxs = ctx
     jd = dtutc2jdtdb(date(A)) - z[5] / c_au_per_day
-    bwd, fwd = propres!(res, od, attr2bary(A, z), jd, params; buffer, idxs)
+    bwd, fwd = propres!(res, od, emission, jd, params; buffer, idxs)
     l = loglikelihood(OpticalGaussian(), res, ctx)
     if !isfinite(l)
         empty!(res)
-        append!(res, init_optical_residuals(typeof(jd), od, idxs))
+        append!(res, init_optical_residuals(eltype(emission), od, idxs))
         return :propagation
     end
     state = bwdfwdeph(ctx.jd - JD_J2000, bwd, fwd, false, false)
     all(isfinite, state) || return :propagation
-    return ShortArcOrbit(id, state, sum(chi2, res), l)
+    return (; state, chi2 = sum(cte ∘ chi2, res), loglikelihood = l)
 end
 
 function rangesample(rng, ctx, A, method, raster, work, failures, nchunks, mapchunks)

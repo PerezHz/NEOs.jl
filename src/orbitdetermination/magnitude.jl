@@ -46,9 +46,11 @@ end
 
 """
     magnitudedifference(d_BS, d_BO, d_OS; kwargs...)
+    magnitudedifference(d_BS, d_BO; phase, kwargs...)
 
 Return the difference between the absolute and apparent magnitudes
-given the distances between the (B)ody, the (S)un and the (O)bserver.
+given the distances between the (B)ody, the (S)un and the (O)bserver,
+or the phase angle [rad] instead of the observer-Sun distance.
 
 See also [`apparentmagnitude`](@ref) and [`absolutemagnitude`](@ref).
 
@@ -58,8 +60,11 @@ See also [`apparentmagnitude`](@ref) and [`absolutemagnitude`](@ref).
 """
 function magnitudedifference(d_BS::Number, d_BO::Number, d_OS::Number;
                              slope::Number = 0.15)
-    α = phase_angle(d_BS, d_BO, d_OS)
-    Φ = phase_integral(α; slope)
+    return magnitudedifference(d_BS, d_BO; phase = phase_angle(d_BS, d_BO, d_OS), slope)
+end
+
+function magnitudedifference(d_BS::Number, d_BO::Number; phase::Number, slope::Number = 0.15)
+    Φ = phase_integral(phase; slope)
     return -5 * log10(d_BS * d_BO) + 2.5 * log10(Φ)
 end
 

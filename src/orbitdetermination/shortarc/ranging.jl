@@ -3,7 +3,7 @@ ranginglimits(m::StatisticalRanging) =
     (m.domain, m.prior isa AttributablePrior && m.prior.prior === m.domain)
 ranginglimits(m::MCMCRanging) = ranginglimits(m.initial)
 ranginglimits(m::Union{AttributableMCMC, ProfileRanging}) =
-    (m.initial.domain, m.initial.prior === m.initial.domain)
+    (m.initial.domain, m.prior isa AttributablePrior && m.initial.prior === m.initial.domain)
 
 function endpointoptions(m, domain)
     @unpack trials, nsigma, angles, pilot, pilot_log_fraction, broad, tol, maxiter = m

@@ -456,6 +456,34 @@ Identical range priors need not yield identical distributions: systematic
 ranging weights the best angular fit at each range and rate, whereas
 statistical ranging integrates over the angular uncertainty.
 
+To use a population model instead, pass bin edges and a four-dimensional
+array of counts in perihelion distance [au], eccentricity, ecliptic
+inclination [deg] and absolute magnitude. For example, given a table
+`counts` with dimensions `length(q)-1` by `length(e)-1` by `length(i)-1`
+by `length(H)-1`:
+
+```julia
+model = OrbitalPopulation(q, e, i, H, counts)
+prior = PopulationPrior(model; V = 21.3, sigma = 0.5)
+method = ProfileRanging(; prior, trials = 10000)
+```
+
+The same prior works with `StatisticalRanging`, `MCMCRanging` and
+`AttributableMCMC`. It assumes bound orbits and uniform angular elements
+and mean anomaly. For a density in ``(q,e,i)`` at the common epoch, the
+Cartesian density at that epoch is proportional to that density times
+``(1-e)/(\sqrt{a}\, e\sin i)``. Zero-count cells have no support.
+The table is supplied by the caller and no survey selection function is
+applied. Use the same `domain` for the prior and the sampler when changing
+the range limits. Population priors do not widen the domain automatically.
+
+Omit `V` to sum over the tabulated H bins. Otherwise supply an apparent
+V magnitude at the anchor and its uncertainty `sigma` [mag]. The likelihood
+uses the phase law in `absolutemagnitude`. By default the density in the
+last H bin continues to fainter magnitudes when integrating this likelihood.
+This is an extrapolation, not a calibrated size distribution. Pass
+`overflow = false` for a finite upper limit.
+
 Only the local solution reached from the short-time initial estimate is
 sampled. No weights can recover solutions outside the box or on another
 branch. Check `diagnostics(sol).effective`, `outside` and `failures` before

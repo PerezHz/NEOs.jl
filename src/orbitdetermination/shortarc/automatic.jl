@@ -38,8 +38,8 @@ end
 boundranging(method) = false
 boundranging(::ManifoldOfVariations) = true
 boundranging(m::SystematicRanging) = m.bound
-boundranging(m::StatisticalRanging) =
-    m.prior isa Union{AttributablePrior, BoundedCartesianPrior} && m.prior.bound
+boundranging(m::StatisticalRanging) = m.prior isa PopulationPrior ||
+    (m.prior isa Union{AttributablePrior, BoundedCartesianPrior} && m.prior.bound)
 boundranging(m::Union{MCMCRanging, AttributableMCMC, ProfileRanging}) = boundranging(m.initial)
 
 # Use the angles fitted to the entire arc, not just the anchor tracklet.
