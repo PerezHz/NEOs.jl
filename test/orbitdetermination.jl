@@ -2147,6 +2147,14 @@ end
             projected = jtls(od, orbit, p)
             @test semimajoraxis(keplerian(projected, p)) ≈ p.a_max
             @test all(isapprox.(sigmas(projected), sigmas(orbit); rtol = 0.01))
+            # Independently linearize at the returned state, using only the
+            # observations retained by the fit and a different jet scaling.
+            q = projected() .+ 1E-6 .* TaylorSeries.variables(Float64, 2)
+            res = last(NEOs.propres(od, q, epoch(projected) + PE.J2000, p))
+            kept = res[.!NEOs.isoutlier.(projected.ores)]
+            J = TaylorSeries.jacobian(NEOs.normalized_residuals(kept))
+            L = 1E-6 * inv(UpperTriangular(qr(J).R))
+            @test covariance(projected) ≈ L * L' rtol = 1E-6
         end
 
         # Include the observations from 2010

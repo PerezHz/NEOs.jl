@@ -357,7 +357,7 @@ function jtlsstep(res, x0, penalty)
     return (; step, R)
 end
 
-function checkjtls!(next, q0, od, jd0, params, buffer, subres, x0)
+function checkjtls!(orbit, next, q0, od, jd0, params, buffer, subres, x0)
     TS.constant_term!.(q0, next)
     res = buffer.res
     propres!(res, od, q0, jd0, params; buffer = buffer.prbuffer)
@@ -373,6 +373,10 @@ function checkjtls!(next, q0, od, jd0, params, buffer, subres, x0)
     @unpack step, R = correction
     params.jtlsproject && projectregion!(step, q0, jd0 - PE.J2000, params)
     if norm(R * step) <= params.lsMtol * sqrt(length(step))
+        # The last correction used a different expansion point. Project the
+        # covariance from the new linearization into the fitted variables.
+        L = TS.jacobian(q0[orbit.variables]) / R
+        covariance(orbit) .= L * L'
         return true
     end
     # Recenter the next propagation without rejecting data on a trial step.
@@ -489,7 +493,7 @@ function jtls(
         TS.evaluate!(q0, fit.x, next)
         if convergenceconditions(i, Qs, outs, params)
             subres = view(res, oidxs)
-            converged = checkjtls!(next, q0, od, jd0, params, buffer, subres, x0)
+            converged = checkjtls!(orbits[i], next, q0, od, jd0, params, buffer, subres, x0)
             isnothing(converged) && break
             converged || continue
             isposdefcov(covariance(orbits[i])) || @warn "Final covariance matrix \
@@ -579,7 +583,7 @@ function jtls(
         TS.evaluate!(q0, fit.x, next)
         if convergenceconditions(i, Qs, outs, params)
             subres = (view(res[1], oidxs), view(res[2], ridxs))
-            converged = checkjtls!(next, q0, od, jd0, params, buffer, subres, x0)
+            converged = checkjtls!(orbits[i], next, q0, od, jd0, params, buffer, subres, x0)
             isnothing(converged) && break
             converged || continue
             isposdefcov(covariance(orbits[i])) || @warn "Final covariance matrix \
