@@ -197,26 +197,35 @@ function ellipsepoints(center, covariance, projection, project)
     Γ = Matrix(covariance)
     size(Γ) == (2, 2) && N.isposdefcov(Γ) ||
         throw(ArgumentError("Expected a positive definite 2 by 2 covariance matrix"))
-    θ = range(0, 2π; length = 181)
-    offsets = N.cholesky(N.Symmetric(Γ)).L * [cos.(θ)'; sin.(θ)']
+    θ = range(0, 2; length = 181)
+    offsets = N.cholesky(N.Symmetric(Γ)).L * [cospi.(θ)'; sinpi.(θ)']
     if projection in (:sky, :vectors)
-        abs(b) < 90 || throw(ArgumentError("Invalid tangent-plane ellipse"))
-        offsets[1,:] ./= 3600cosd(b)
-        offsets[2,:] ./= 3600
+        abs(b) <= 90 || throw(ArgumentError("Invalid tangent-plane ellipse"))
+        # Rotate each tangent-plane direction back to the equatorial frame.
+        s, c = sincosd(b)
+        xy = map(eachcol(offsets)) do offset
+            east, north = N.arcsec2rad.(offset)
+            r = c - north*s
+            project(a + atand(east, r), atand(s + north*c, hypot(r, east)))
+        end
     elseif projection === :ratepa
         # Unwrap around the plotted measurement, not the origin of PA.
         _, reference = project(a, b)
-        xy = [rateangle(a + x, b + y, reference) for (x, y) in eachcol(offsets)]
-        rate, pa = first.(xy), last.(xy)
-        # An ellipse enclosing zero speed spans all position angles.
-        for i in reverse(findall(>(180), abs.(diff(pa))))
-            insert!(rate, i+1, NaN)
-            insert!(pa, i+1, NaN)
+        xy = map(eachcol(offsets)) do offset
+            east, north = a + offset[1], b + offset[2]
+            iszero(east) && iszero(north) ? (NaN, NaN) : rateangle(east, north, reference)
         end
-        return rate, pa
+    else
+        return a .+ offsets[1,:], b .+ offsets[2,:]
     end
-    x, y = project(a, b)
-    return x .+ offsets[1,:], y .+ offsets[2,:]
+    # Break the curve where RA or position angle wraps.
+    x, y = first.(xy), last.(xy)
+    angles = projection === :ratepa ? y : x
+    for i in reverse(findall(>(180), abs.(diff(angles))))
+        insert!(x, i+1, NaN)
+        insert!(y, i+1, NaN)
+    end
+    return x, y
 end
 
 @recipe function f(c::N.SkyContours; sky = nothing, observed = (), center = nothing,
