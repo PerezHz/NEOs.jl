@@ -107,6 +107,15 @@ t1(x::NEOs.Taylor1S) = Taylor1(collect(x.coeffs), TaylorSeries.order(x))
         @test s == t1s(sN) && c == t1s(cN)
         @test_throws DomainError acos(T1S(1.0))
         @test_throws DomainError atanh(T1S(-1.0))
+        # The B-plane conversion must preserve the full static jet, including
+        # eccentricity derivatives at the parabolic boundary.
+        for e in (1.0, 3.0)
+            k = T1S.([1.3, e, 45.0, 35.0, 160.0, -200.0])
+            k[2] += Taylor1S(Float64, Val(m + 1))
+            state = NEOs.keplerian2cartesian(k, 0.0)
+            kep = NEOs.cartesian2keplerian(state, 0.0; cometary = true)
+            @test maximum(z -> maximum(abs, z.coeffs), k .- kep) < 1e-10
+        end
         # Dense TaylorSolution evaluated at a Taylor1S time: exact composition, i.e.
         # all the time coefficients contribute (Taylor1 arguments of lower order
         # truncate the time polynomials)

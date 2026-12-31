@@ -106,7 +106,7 @@ function barkertime(D, β)
     z0 <= 0.25 || return nothing
     # The m-th derivative of z^k can still contribute at k = m even
     # when the nominal orbit is exactly parabolic.
-    m = z isa Union{Taylor1, TaylorN} ? TS.order(z) : 0
+    m = applicable(TS.order, z) ? TS.order(z) : 0
     s = one(z) + d2 / 3
     power = one(z)
     k = 1
@@ -124,7 +124,7 @@ function barkeranomaly(τ, β)
     d = 2 * sinh(asinh(3 * cte(τ) / 2) / 3)
     abs(cte(β)) * d^2 <= 0.125 || return nothing
     D = d * one(τ + β)
-    m = D isa Union{Taylor1, TaylorN} ? TS.order(D) : 0
+    m = applicable(TS.order, D) ? TS.order(D) : 0
     for _ in 1:12
         t = barkertime(D, β)
         isnothing(t) && return nothing
