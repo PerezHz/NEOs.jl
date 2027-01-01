@@ -180,6 +180,10 @@ epoch, stopping each trajectory at the first incoming crossing of `altitude`
 [km above WGS84]. Use the solution dynamics and the same propagation
 parameters as for [`shortarcod`](@ref). Return an [`ImpactAssessment`](@ref).
 
+With `Parameters(threads = true)` and multiple Julia threads, propagate
+independent samples in parallel instead of threading the force calculations
+within each orbit. Results and probability sums retain the original order.
+
 The impact fraction is conditional on the sampled distribution and search
 domain. Zero sampled impacts do not rule out an impact. A trajectory already
 below the entry height at the epoch is unresolved.
@@ -195,12 +199,18 @@ function impactassessment(sol::ShortArcSolution, params::Parameters{T} = Paramet
     MINDAYSTDB <= t0 < t0 + days <= MAXDAYSTDB ||
         throw(ArgumentError("Outside the ephemeris time span"))
     samples = orbits(sol)
-    q = collect(first(samples).state)
-    buffer = PropagationBuffer(sol.dynamics, q, jd, (t0, t0 + T(days)), params)
     results = Vector{Union{Missing,EarthEncounter{T}}}(missing, length(samples))
-    for (i, o) in pairs(samples)
-        copyto!(q, o.state)
-        results[i] = earthpassage!(buffer, sol.dynamics, q, jd, T(days), T(altitude), params)
+    nt = params.threads ? min(Threads.threadpoolsize(), length(samples)) : 1
+    p = nt > 1 ? Parameters(params; threads = false) : params
+    foreachchunk = nt > 1 ? tforeach : foreach
+    # Interleave samples to balance early entries across independent buffers.
+    foreachchunk(1:nt) do j
+        q = collect(samples[j].state)
+        buffer = PropagationBuffer(sol.dynamics, q, jd, (t0, t0 + T(days)), p)
+        for i in j:nt:length(samples)
+            copyto!(q, samples[i].state)
+            results[i] = earthpassage!(buffer, sol.dynamics, q, jd, T(days), T(altitude), p)
+        end
     end
     unresolved = sum(weights[ismissing.(results)])
     hits = map(x -> !ismissing(x) && !isnothing(x.entry), results)

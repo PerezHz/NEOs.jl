@@ -76,6 +76,21 @@ end
     short = impactassessment(sol, Parameters(maxsteps = 1, threads = false); days = 5)
     @test ismissing(short.encounters[2])
     @test unresolvedprobability(short) ≈ sum(short.masses[ismissing.(short.encounters)])
+
+    # Mix entries, flybys and unresolved states across uneven batches.
+    mixed = ensemble(jd, states[[3, 2, 1, 2, 3, 1, 1]], [1., 4., 0., 3., 2., 6., 5.])
+    serial = impactassessment(mixed, params; days = 0.1, altitude = 80)
+    threaded = Parameters(params; threads = true)
+    parallel = impactassessment(mixed, threaded; days = 0.1, altitude = 80)
+    @test parallel.ids == serial.ids
+    @test parallel.masses == serial.masses
+    @test isequal(parallel.encounters, serial.encounters)
+    @test impact_probability(parallel) == impact_probability(serial)
+    @test unresolvedprobability(parallel) == unresolvedprobability(serial)
+    @test parallel.geocentric_score == serial.geocentric_score
+    @test diagnostics(parallel) == diagnostics(serial)
+    @test threaded.threads
+
     @test_throws ArgumentError impactassessment(sol; days = 0)
     @test_throws ArgumentError impactassessment(sol; altitude = -1)
     unweighted = ensemble(jd, states, nothing)
