@@ -425,7 +425,8 @@ end
     @test diagnostics(sol).local_proposal
     @test !diagnostics(sol).rate_proposal
     @test length(points) == m.samples
-    components = r.proposal.dist.components
+    dist = r.proposal.dist
+    components = dist isa NEOs.MixtureModel ? dist.components : (dist,)
     @test length(components) == 2
     @test sort([mean(d)[1] for d in components]) ≈ [0.000262, 0.000518] rtol = 0.01
     near = [x.range < 0.00038 for x in points]
@@ -438,6 +439,19 @@ end
         localdensity = mean(NEOs.pdf(d, [x.range, x.rate]) for d in components)
         x.density ≈ 0.25 * r.probs[x.cell] / r.cells[x.cell].area + 0.75 * localdensity
     end
+
+    # A tiny shift of the profile grid used to make the angular fit stall
+    # at one or both endpoints of the bracket around the nearer solution.
+    ctx = NEOs.ShortArcContext(problem, p)
+    A = NEOs.RangingFrame(ctx)
+    lo, hi = m.domain.ρ .* (1 + 6e-9)
+    ctx, work = NEOs.rangingbuffer(ctx, A, hi, NEOs.OpticalGaussian(), map)
+    brackets = Tuple{Float64, Float64}[]
+    NEOs.foreachprofileminimum(work, ctx, A, lo, hi, m.domain.vρ, m.maxiter;
+                               angular_atol = 1e-3) do a, b
+        push!(brackets, minmax(a.z[5], b.z[5]))
+    end
+    @test any((l < 0.000262 < h) for (l, h) in brackets)
 end
 
 @testset "Small range correction" begin

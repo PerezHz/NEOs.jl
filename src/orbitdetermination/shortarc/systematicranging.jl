@@ -141,13 +141,17 @@ function localrangeproposal(correction, seed, work, ctx, A, method, narrow)
     if narrow
         buffer = isnothing(work) ? AttributableBuffer(ctx, A) : work
         domain = method.domain
-        foreachprofileminimum(buffer, ctx, A, domain.ρ..., domain.vρ, method.maxiter) do a, b
+        # Resolve angles to the same precision as the range correction.
+        # Smaller steps can stall on roundoff and erase a profile bracket.
+        tol = 1e-3
+        foreachprofileminimum(buffer, ctx, A, domain.ρ..., domain.vρ, method.maxiter;
+                              angular_atol = tol) do a, b
             # The better endpoint may fail to converge. Try the other
             # side of the bracket before discarding this minimum.
             for x in (a, b)
                 node = (; x.z, orbit = (; chi2 = x.S))
                 c = correctrange(buffer, ctx, A, node, domain, method.maxiter;
-                                 bound = method.bound, gain = -1e-3, tol = 1e-3)
+                                 bound = method.bound, gain = -1e-3, tol, angular_atol = tol)
                 isnothing(c) && continue
                 method.bound && !rangebound(c.fit.state, ctx) && continue
                 candidate = localrangemode(c)
@@ -191,10 +195,10 @@ function pdf(p::RateProposal, x::AbstractVector)
 end
 
 # Correct only the rate. Refit the angles at each step, as in correctrange.
-function fitrate!(buffer, ctx, A, r, v, limits, maxiter; constrained = false)
+function fitrate!(buffer, ctx, A, r, v, limits, maxiter; constrained = false, angular_atol = 0)
     lo, hi = limits
     for _ in 1:maxiter
-        fit = fitattributable!(buffer, ctx, A, r, v; maxiter)
+        fit = fitattributable!(buffer, ctx, A, r, v; maxiter, angular_atol)
         fit isa Symbol && return nothing
         line = rateridge(fit)
         isnothing(line) && return nothing
@@ -209,13 +213,14 @@ end
 
 # A narrow minimum may receive no draws, even within one admissible
 # interval. Bracket it by a change of sign in the profile derivative.
-function foreachprofileminimum(f, buffer, ctx, A, lo, hi, limits, maxiter)
+function foreachprofileminimum(f, buffer, ctx, A, lo, hi, limits, maxiter; angular_atol = 0)
     # A linear input grid can include zero, which is not a physical range.
     iszero(lo) && (lo = min(first(DEFAULT_RANGING_DOMAIN.ρ), hi / 64))
     ranges = exp10.(Base.range(log10(lo), log10(hi); length = 64))
     previous = nothing
     for r in ranges
-        result = fitrate!(buffer, ctx, A, r, clamp(zero(r), limits...), limits, maxiter)
+        result = fitrate!(buffer, ctx, A, r, clamp(zero(r), limits...), limits, maxiter;
+                          angular_atol)
         if isnothing(result)
             previous = nothing
             continue
