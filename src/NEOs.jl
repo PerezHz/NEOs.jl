@@ -119,13 +119,14 @@ export jtls, initialorbitdetermination, orbitdetermination, linkage
 export AbstractShortArcMethod, AbstractShortArcSolution, ShortArcSolution, ShortArcOrbit,
        shortarcod, orbits, sampleweights, diagnostics, nominalorbit, orbitprobabilities
 export AbstractNominalSelector, NoNominal, AutomaticNominal, MinimumChiSquare, NearestSkyMedian,
-       MinimumExpectedLoss, SelectionContext, selectnominal, predictsky
+       MinimumExpectedLoss, SelectionContext, selectnominal, predictsky, gaiastars
 export skycontours
 export MOVGrid, ManifoldOfVariations, ConfidenceSet, MOVSurface
 export SystematicRanging, FlatRangePrior, PowerLawRangePrior
 export StatisticalRanging, ProfileRanging, MCMCRanging, AttributableMCMC
 export BoundedCartesianPrior, AttributablePrior, OrbitalPopulation, PopulationPrior
 # Impact monitoring
+export ImpactAssessment, impactassessment, geocentricscore
 export ImpactTarget, IMProblem, BPlane, MTP, bopik, mtp, targetplane, crosssection,
        valsecchi_circle
 export LineOfVariations, VirtualAsteroid, CloseApproach, Return, Hole, lineofvariations,

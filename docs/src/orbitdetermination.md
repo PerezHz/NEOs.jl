@@ -632,6 +632,46 @@ need not sum to one: the NEO fraction includes its subgroups, and an
 unbound orbit can also have a small perihelion distance. An unweighted
 confidence set does not define class probabilities.
 
+### Short-term Earth encounters
+
+For a weighted short-arc solution, use the same propagation parameters as
+in the fit. The interval starts at the solution epoch, not the current date.
+
+```julia
+a = impactassessment(sol, params; days = 7, altitude = 100)
+impact_probability(a), unresolvedprobability(a), geocentricscore(sol, params)
+```
+
+The impact fraction sums the masses of trajectories entering the specified
+height above WGS84. It depends on the sampled region and prior. Missing
+propagations are reported separately, not counted as flybys. Zero sampled
+entries do not exclude an impact. For each sample, `a.encounters` gives
+the first entry or the minimum geocentric distance within the interval.
+Times are UTC. Entry coordinates refer to atmospheric crossing, not a
+predicted landing point. See [Impact monitoring](@ref ImpactMonitoring) for
+the corresponding line of variations calculations.
+
+The geocentric score is the percentage of orbital mass with negative
+geocentric two-body energy at the epoch. It need not be high for an
+impactor and does not identify an artificial satellite.
+
+```julia
+using Plots
+plot(a; projection = :corridor, colorby = :time, probabilities = (0.68, 0.95))
+plot(a; projection = :targetplane)
+```
+
+The corridor shows entry samples, colored by seconds since the first entry
+or by Earth-fixed speed (`colorby = :speed`). Pass `observed = [(lon, lat)]`
+in degrees and optionally `coastlines = (longitudes, latitudes)`. Contours
+use the mass conditional on the plotted encounters. `maxpoints` limits the
+scatter only. The target plane scales each hyperbolic encounter by its own
+gravitationally focused Earth radius; the unit circle is a two-body reference,
+not the atmospheric entry criterion.
+
+Histograms of `:entrytime`, `:velocity` and `:distance` retain the original
+probability masses. Only the last includes non-impacting trajectories.
+
 ### Automatic nominal orbit
 
 Pass `nominal = AutomaticNominal()` to a short-arc method to try a
@@ -785,6 +825,21 @@ This overlay does not change the probability regions. Set
 `window = (αmin, αmax, δmin, δmax)` to choose the contour grid, e.g.
 `(-0.5, 0.5, 14.5, 15.5)` across zero RA. Use the same window for
 overlaid predictions and increase `resolution` for narrow features.
+
+For a small field, fetch Gaia DR3 stars explicitly or pass local rows with
+`ra`, `dec` (degrees at the observing epoch) and `mag`. This overlay is
+available for `:sky` and `:vectors`. Marker size indicates brightness.
+Stars within `matchradius` arcseconds of an observed position appear in
+red. Proximity alone does not establish contamination.
+
+```julia
+stars = gaiastars(sky, 1; maglimit = 21)
+plot(c; sky, stars, starlabels = true, observed = [(α, δ)], matchradius = 1.5)
+```
+
+The query applies proper motion when available. Sources with
+`has_motion == false` remain at their catalogue positions. Neither parallax
+nor perspective acceleration is included. Plotting never queries the archive.
 
 Use the same predictions for instantaneous motion. No new propagation is
 needed. The first two plots use the weighted motion samples at the time

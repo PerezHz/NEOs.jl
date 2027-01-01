@@ -15,6 +15,7 @@ testfiles = (
     "mov.jl",
     "systematicranging.jl",
     "impactmonitoring.jl",
+    "assessment.jl",
     "recipes.jl",
     "aqua.jl",
 )
