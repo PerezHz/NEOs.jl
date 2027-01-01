@@ -36,6 +36,36 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
 
 @testset "RecipesBase.jl extension" begin
 
+    @testset "Earth encounters" begin
+        t = DateTime(2008, 10, 7)
+        entries = [NEOs.AtmosphericEntry(10. + i/10, isodd(i) ? 179.9 : -179.9,
+                                        12. + i/10, 100., 30.) for i in 1:8]
+        plane = NEOs.BPlane(1., -2., 2., 0., 1.)
+        events = Union{Missing,NEOs.EarthEncounter{Float64}}[
+            NEOs.EarthEncounter(t + Second(i), 6477., 8., e, plane) for (i,e) in pairs(entries)]
+        push!(events, NEOs.EarthEncounter(t, 9100., 8., nothing, plane), missing)
+        a = ImpactAssessment(collect(1:10), fill(0.1, 10), events, 100., 0.8, 0.1, 0., (;))
+        fig = plot(a; observed = [(-179.8, 10.4)])
+        @test length(fig[1][1][:x]) == 8
+        @test maximum(fig[1][1][:x]) - minimum(fig[1][1][:x]) ≈ 0.2
+        @test last(fig.series_list)[:markershape] == :star5
+        @test [only(z[:levels]) for z in fig.series_list if z[:seriestype] == :contour] ==
+              [0.68, 0.95]
+        reduced = plot(a; colorby = :speed, maxpoints = 3, probabilities = ())
+        @test length(reduced[1][1][:x]) == 3
+        for projection in (:entrytime, :velocity, :distance)
+            hist = plot(a; projection)
+            @test sum(last(hist.series_list)[:y]) ≈ (projection == :distance ? 0.9 : 0.8)
+        end
+        planeplot = plot(a; projection = :targetplane)
+        @test planeplot[1][2][:x] == fill(0.5, 9)
+        @test_throws ArgumentError plot(a; colorby = :bad)
+        @test_throws ArgumentError plot(a; probabilities = (1.,))
+        @test_throws ArgumentError plot(a; projection = :bad)
+        empty = ImpactAssessment([9], [1.], events[9:9], 100., 0., 0., 0., (;))
+        @test_throws ArgumentError plot(empty)
+    end
+
     @testset "Short arcs" begin
         samples = [ShortArcOrbit(i, q00[1:6] .+ i*1e-6, 0., 0.) for i in 1:9]
         info = (; status = :success, measure = :importance)

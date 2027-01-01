@@ -654,6 +654,23 @@ The geocentric score is the percentage of orbital mass with negative
 geocentric two-body energy at the epoch. It need not be high for an
 impactor and does not identify an artificial satellite.
 
+```julia
+using Plots
+plot(a; projection = :corridor, colorby = :time, probabilities = (0.68, 0.95))
+plot(a; projection = :targetplane)
+```
+
+The corridor shows entry samples, colored by seconds since the first entry
+or by Earth-fixed speed (`colorby = :speed`). Pass `observed = [(lon, lat)]`
+in degrees and optionally `coastlines = (longitudes, latitudes)`. Contours
+use the mass conditional on the plotted encounters. `maxpoints` limits the
+scatter only. The target plane scales each hyperbolic encounter by its own
+gravitationally focused Earth radius; the unit circle is a two-body reference,
+not the atmospheric entry criterion.
+
+Histograms of `:entrytime`, `:velocity` and `:distance` retain the original
+probability masses. Only the last includes non-impacting trajectories.
+
 ### Automatic nominal orbit
 
 Pass `nominal = AutomaticNominal()` to a short-arc method to try a

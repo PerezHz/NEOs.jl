@@ -403,6 +403,112 @@ end
     end
 end
 
+@recipe function f(a::N.ImpactAssessment; projection = :corridor, colorby = :time,
+                   probabilities = (0.68, 0.95), bins = 64, maxpoints = typemax(Int),
+                   observed = (), coastlines = nothing)
+    projection in (:corridor, :entrytime, :velocity, :distance, :targetplane) ||
+        throw(ArgumentError("Unknown encounter projection"))
+    colorby in (:time, :speed, :none) || throw(ArgumentError("Unknown entry color"))
+    idx = findall(eachindex(a.masses)) do i
+        x = a.encounters[i]
+        a.masses[i] > 0 && !ismissing(x) &&
+            (projection === :distance || (projection === :targetplane ?
+             !isnothing(x.plane) : !isnothing(x.entry)))
+    end
+    isempty(idx) && throw(ArgumentError("No encounters for this projection"))
+    encounters = a.encounters[idx]
+    w = a.masses[idx]
+    t0 = minimum(x.time for x in encounters)
+    seconds = [N.Dates.value(x.time - t0) / 1000 for x in encounters]
+    if projection in (:entrytime, :velocity, :distance)
+        ylabel --> "Probability mass"
+        xlabel --> (projection === :entrytime ? "Seconds since $t0 UTC" :
+                    projection === :velocity ? "Entry speed (km/s)" :
+                    "Geocentric distance at entry or closest approach (km)")
+        @series begin
+            seriestype := :histogram
+            weights := w
+            bins := bins
+            label --> ""
+            return projection === :entrytime ? seconds : projection === :velocity ?
+                   [x.entry.speed for x in encounters] : [x.distance for x in encounters]
+        end
+    else
+        rows, sizes = displayrows(w, maxpoints)
+        if projection === :targetplane
+            # The gravitationally focused cross section varies with v_infinity.
+            x = [e.plane.ξ / e.plane.b for e in encounters]
+            y = [e.plane.ζ / e.plane.b for e in encounters]
+            xlabel --> "ξ / b"
+            ylabel --> "ζ / b"
+            aspect_ratio --> :equal
+            @series begin
+                label := "Earth"
+                linecolor --> :grey
+                θ = range(0, 2π; length = 181)
+                return cos.(θ), sin.(θ)
+            end
+        else
+            lon = [e.entry.longitude for e in encounters]
+            ref = atand(dot(w, sind.(lon)), dot(w, cosd.(lon)))
+            unwrap = λ -> ref + mod(λ - ref + 180, 360) - 180
+            x = unwrap.(lon)
+            y = [e.entry.latitude for e in encounters]
+            xlabel --> "East longitude (deg)"
+            ylabel --> "Latitude (deg)"
+            aspect_ratio --> 1 / max(cosd(dot(w, y) / sum(w)), eps())
+            if !isnothing(coastlines)
+                @series begin
+                    label := ""
+                    linecolor --> :grey
+                    λ = unwrap.(first(coastlines))
+                    λ[findall(>(180), abs.(diff(λ))) .+ 1] .= NaN
+                    return λ, last(coastlines)
+                end
+            end
+            if colorby !== :none
+                colorbar_title --> (colorby === :time ? "s since $t0 UTC" : "km/s")
+            end
+        end
+        @series begin
+            seriestype := :scatter
+            label := ""
+            markerstrokewidth --> 0
+            markersize --> 3 .* sizes
+            if projection === :corridor && colorby !== :none
+                marker_z := (colorby === :time ? seconds[rows] :
+                             [encounters[i].entry.speed for i in rows])
+            end
+            return x[rows], y[rows]
+        end
+        if !isempty(probabilities)
+            all(p -> 0 < p < 1, probabilities) || throw(ArgumentError("Invalid probabilities"))
+            # Longitude and sin(latitude) give equal-area cells on a sphere.
+            grid = massgrid(x, projection === :corridor ? sind.(y) : y, w, bins, probabilities)
+            if !isnothing(grid)
+                if projection === :corridor
+                    u, v, z = grid
+                    keep = findall(t -> abs(t) <= 1, v)
+                    grid = (u, asind.(v[keep]), z[keep, :])
+                end
+                @series begin
+                    colorbar_entry := false
+                    return ProbabilityContours(grid, probabilities)
+                end
+            end
+        end
+        if projection === :corridor && !isempty(observed)
+            @series begin
+                seriestype := :scatter
+                markershape := :star5
+                markercolor := :red
+                label := "Observed"
+                return unwrap.(first.(observed)), last.(observed)
+            end
+        end
+    end
+end
+
 @recipe function f(res::AbstractVector{<:OpticalResidual})
     @series begin
         seriestype := :scatter
