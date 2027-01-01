@@ -34,16 +34,18 @@ function AttributableBuffer(ctx, A::Union{AdmissibleRegion{T}, RangingFrame{T}})
 end
 
 """
-    fitattributable!(work, ctx, A, ρ, vρ; initial, maxiter, likelihood)
+    fitattributable!(work, ctx, A, ρ, vρ; initial, maxiter, likelihood, angular_atol)
 
 Fit four angular coordinates at fixed range and range rate [au, au/day].
 Return the state at the common epoch, the conditional covariance and the
 Gauss-Newton derivatives with respect to physical range and range rate.
 The corrections minimize chi-square with weights frozen at each iteration.
+`angular_atol` sets a lower limit on the step tolerance in units of the
+angular fit uncertainty.
 """
 function fitattributable!(work, ctx, A::Union{AdmissibleRegion{T}, RangingFrame{T}}, ρ, vρ;
                           initial = nothing, maxiter = 10,
-                          likelihood = OpticalGaussian()) where {T}
+                          likelihood = OpticalGaussian(), angular_atol = 0) where {T}
     @unpack od, params, idxs = ctx
     @unpack dz, res, buffer = work
     maxiter > 0 || throw(ArgumentError("Expected at least one iteration"))
@@ -91,7 +93,7 @@ function fitattributable!(work, ctx, A::Union{AdmissibleRegion{T}, RangingFrame{
         F = qr(view(B, :, 1:4))
         rank(F.R) == 4 || return :rank
         step = F \ v
-        if norm(F.R * step) <= 1e-6 * max(one(T), norm(v))
+        if norm(F.R * step) <= max(angular_atol, 1e-6 * max(one(T), norm(v)))
             l = loglikelihood(likelihood, res, ctx)
             isfinite(l) || return :likelihood
             state = cte.(bwdfwdeph(ctx.jd - JD_J2000, bwd, fwd, false, false))

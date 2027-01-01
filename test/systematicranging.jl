@@ -396,6 +396,64 @@ end
               for (x,p) in zip(orbits(sol), sol.payload.origins))
 end
 
+@testset "Two narrow range minima" begin
+    # Reject a singular covariance before ranking the minima or building
+    # the mixture. Only the sampling covariance should be broadened.
+    fit = (; z = zeros(6), S = 1.0)
+    @test isnothing(NEOs.localrangemode((; fit, R = [1.0 0.0; 0.0 0.0])))
+    R = [1.0 0.5; 0.0 2.0]
+    mode = NEOs.localrangemode((; fit, R))
+    @test mode.C ≈ R * R'
+    @test cov(mode.dist) ≈ 1.5^2 * mode.C
+
+    # The best raster node for A11Mu7V leads to the more distant
+    # solution. The nearer minimum lies outside the refined interval.
+    psv = """
+    # version=2022
+    trkSub|mode|stn|obsTime|ra|dec|rmsRA|rmsDec|rmsCorr
+    A11Mu7V|CCD|T05|2026-12-31T10:16:35.900Z|103.38335|47.33215|1.015|0.318|0.137
+    A11Mu7V|CCD|T05|2026-12-31T10:19:12.070Z|103.47981|47.33864|1.016|0.322|0.121
+    A11Mu7V|CCD|T05|2026-12-31T10:23:45.690Z|103.64562|47.34904|1.039|0.331|0.088
+    A11Mu7V|CCD|T05|2026-12-31T10:49:47.830Z|104.59957|47.38095|1.540|0.482|-0.081
+    """
+    problem = ODProblem(newtonian!, NEOs.parse_optical_ades(psv);
+                        weights = SourceWeights, debias = ZeroDebiasing)
+    m = SystematicRanging(grid = MOVGrid(size = (24, 24), adaptive = true), samples = 256)
+    p = Parameters(m; threads = false, order = 12, abstol = 1e-15, maxsteps = 100)
+    sol = shortarcod(problem, p, m; rng = Xoshiro(42))
+    r, points = sol.payload.raster, sol.payload.origins
+    @test diagnostics(sol).local_proposal
+    @test !diagnostics(sol).rate_proposal
+    @test length(points) == m.samples
+    dist = r.proposal.dist
+    components = dist isa NEOs.MixtureModel ? dist.components : (dist,)
+    @test length(components) == 2
+    @test sort([mean(d)[1] for d in components]) ≈ [0.000262, 0.000518] rtol = 0.01
+    near = [x.range < 0.00038 for x in points]
+    @test 0.04 < sum(sampleweights(sol)[near]) < 0.20
+    for group in (near, .!near)
+        @test minimum(x -> x.chi2, orbits(sol)[group]) < 15
+    end
+    # Both the raster and all local components contribute to every draw.
+    @test all(points) do x
+        localdensity = mean(NEOs.pdf(d, [x.range, x.rate]) for d in components)
+        x.density ≈ 0.25 * r.probs[x.cell] / r.cells[x.cell].area + 0.75 * localdensity
+    end
+
+    # A tiny shift of the profile grid used to make the angular fit stall
+    # at one or both endpoints of the bracket around the nearer solution.
+    ctx = NEOs.ShortArcContext(problem, p)
+    A = NEOs.RangingFrame(ctx)
+    lo, hi = m.domain.ρ .* (1 + 6e-9)
+    ctx, work = NEOs.rangingbuffer(ctx, A, hi, NEOs.OpticalGaussian(), map)
+    brackets = Tuple{Float64, Float64}[]
+    NEOs.foreachprofileminimum(work, ctx, A, lo, hi, m.domain.vρ, m.maxiter;
+                               angular_atol = 1e-3) do a, b
+        push!(brackets, minmax(a.z[5], b.z[5]))
+    end
+    @test any((l < 0.000262 < h) for (l, h) in brackets)
+end
+
 @testset "Small range correction" begin
     # The best grid point for CEKNVQ2 leads to a step of about 0.0005
     # sigma. Another line search can fail to decrease chi-square.
