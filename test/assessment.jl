@@ -27,7 +27,7 @@ end
     for (name, jd, state) in cases
         sol = ensemble(jd, [state], [1.])
         a = impactassessment(sol, params; days = 1)
-        @test a.missing_mass == 0
+        @test iszero(unresolvedprobability(a))
         x = only(a.encounters)
         @test x.vinf > 0
         @test !isnothing(x.plane)
@@ -68,13 +68,14 @@ end
     @test a.geocentric_score ≈ geocentricscore(sol, params) ≈ 20
     @test isnothing(a.encounters[2].vinf)
     @test ismissing(a.encounters[3])
-    @test a.probability ≈ 0.6
-    @test a.missing_mass ≈ 0.2
+    @test impact_probability(a) ≈ 0.6
+    @test unresolvedprobability(a) ≈ 0.2
     @test diagnostics(a) == diagnostics(sol)
     @test !isempty(sprint(show, a))
     @test impactassessment(sol, params; days = 0.001).probability == 0
     short = impactassessment(sol, Parameters(maxsteps = 1, threads = false); days = 5)
     @test ismissing(short.encounters[2])
+    @test unresolvedprobability(short) ≈ sum(short.masses[ismissing.(short.encounters)])
     @test_throws ArgumentError impactassessment(sol; days = 0)
     @test_throws ArgumentError impactassessment(sol; altitude = -1)
     unweighted = ensemble(jd, states, nothing)

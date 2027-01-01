@@ -639,7 +639,7 @@ in the fit. The interval starts at the solution epoch, not the current date.
 
 ```julia
 a = impactassessment(sol, params; days = 7, altitude = 100)
-impact_probability(a), a.missing_mass, geocentricscore(sol, params)
+impact_probability(a), unresolvedprobability(a), geocentricscore(sol, params)
 ```
 
 The impact fraction sums the masses of trajectories entering the specified
@@ -648,7 +648,8 @@ propagations are reported separately, not counted as flybys. Zero sampled
 entries do not exclude an impact. For each sample, `a.encounters` gives
 the first entry or the minimum geocentric distance within the interval.
 Times are UTC. Entry coordinates refer to atmospheric crossing, not a
-predicted landing point.
+predicted landing point. See [Impact monitoring](@ref ImpactMonitoring) for
+the corresponding line of variations calculations.
 
 The geocentric score is the percentage of orbital mass with negative
 geocentric two-body energy at the epoch. It need not be high for an

@@ -60,12 +60,21 @@ struct ImpactAssessment{T,D}
 end
 
 impact_probability(a::ImpactAssessment) = a.probability
+
+"""
+    unresolvedprobability(a::ImpactAssessment)
+
+Return the total weight of trajectories whose encounters could not be
+resolved. This mass is not redistributed among the resolved trajectories.
+"""
+unresolvedprobability(a::ImpactAssessment) = a.missing_mass
+
 diagnostics(a::ImpactAssessment) = a.info
 
 function show(io::IO, a::ImpactAssessment)
     n = count(x -> !ismissing(x) && !isnothing(x.entry), a.encounters)
     print(io, n, "/", length(a.ids), " entries at ", a.altitude, " km; ",
-          "impact mass = ", a.probability, ", unresolved = ", a.missing_mass,
+          "impact mass = ", impact_probability(a), ", unresolved = ", unresolvedprobability(a),
           ", geocentric score = ", a.geocentric_score)
 end
 
