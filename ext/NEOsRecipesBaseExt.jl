@@ -230,12 +230,14 @@ end
 
 @recipe function f(c::N.SkyContours; sky = nothing, observed = (), center = nothing,
                    observed_covariance = nothing,
+                   stars = (), maglimit = Inf, starlabels = false, matchradius = 1.,
                    covariance = nothing, resolution = 151, window = nothing,
                    projection = :sky, bins = 64, maxpoints = typemax(Int),
                    maxarrows = 8, minutes = 0.2, headsize = 0.05, modes = ())
     projection in (:sky, :vectors, :motion, :ratepa) ||
         throw(ArgumentError("Unknown sky projection"))
     motion = projection in (:motion, :ratepa)
+    motion && !isempty(stars) && throw(ArgumentError("Stars require a position plot"))
     if !isnothing(sky)
         i = only(findall(==(c.time), sky.times))
         sky.observer == c.observer || throw(ArgumentError("Different sky observer"))
@@ -294,6 +296,31 @@ end
         aspect_ratio --> 1 / max(cosd((lo+hi)/2), eps())
         project = (a, b) -> (unwrap(a), b)
         grid = (ra, dec, [c(a, d) for d in dec, a in ra])
+        if !isempty(stars)
+            isfinite(matchradius) && matchradius >= 0 ||
+                throw(ArgumentError("Invalid matching radius"))
+            field = [s for s in stars if s.mag <= maglimit && lo <= s.dec <= hi &&
+                     left <= unwrap(s.ra) <= right]
+            dirs = [N.skyunit(a, b) for (a, b) in observed]
+            if !isempty(field)
+                colors = map(field) do s
+                    v = N.skyunit(s.ra, s.dec)
+                    any(d -> N.skyangle(v, d) <= deg2rad(matchradius / 3600), dirs) ?
+                        :red : :grey
+                end
+                @series begin
+                    seriestype := :scatter
+                    label --> "Stars"
+                    markerstrokewidth --> 0
+                    markersize --> [clamp(2. * 10^((20 - s.mag)/10), 1., 7.) for s in field]
+                    markercolor := colors
+                    if starlabels
+                        series_annotations := [string(round(s.mag; digits = 1)) for s in field]
+                    end
+                    return unwrap.(getproperty.(field, :ra)), getproperty.(field, :dec)
+                end
+            end
+        end
     end
     if !isnothing(sky)
         @series begin

@@ -825,6 +825,21 @@ This overlay does not change the probability regions. Set
 `(-0.5, 0.5, 14.5, 15.5)` across zero RA. Use the same window for
 overlaid predictions and increase `resolution` for narrow features.
 
+For a small field, fetch Gaia DR3 stars explicitly or pass local rows with
+`ra`, `dec` (degrees at the observing epoch) and `mag`. This overlay is
+available for `:sky` and `:vectors`. Marker size indicates brightness.
+Stars within `matchradius` arcseconds of an observed position appear in
+red. Proximity alone does not establish contamination.
+
+```julia
+stars = gaiastars(sky, 1; maglimit = 21)
+plot(c; sky, stars, starlabels = true, observed = [(α, δ)], matchradius = 1.5)
+```
+
+The query applies proper motion when available. Sources with
+`has_motion == false` remain at their catalogue positions. Neither parallax
+nor perspective acceleration is included. Plotting never queries the archive.
+
 Use the same predictions for instantaneous motion. No new propagation is
 needed. The first two plots use the weighted motion samples at the time
 and station of `c`, with the probability levels from `c.levels`. They do

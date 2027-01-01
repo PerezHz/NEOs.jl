@@ -113,6 +113,27 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
         sky = (; data, observer = observatory(first(obs99942)),
                times = [date(first(obs99942))], masses = fill(1/8, 8))
         c = skycontours(sky; draws = 512)
+        rows = [(1, 359.999, 60., 360., 0., 16., 2016.),
+                (2, 0., 60., nothing, nothing, 19., 2016.),
+                (3, 1., 60., 0., 0., 18., 2016.)]
+        field = NEOs.gaiafield(rows, NEOs.skyunit(0., 60.), 0.01, 2026.)
+        @test length(field) == 2
+        @test field[1].ra ≈ 0.001 atol = 1e-9
+        @test field[1].has_motion && !field[2].has_motion
+        @test field[2].ra == 0.
+        @test_throws ArgumentError gaiastars(sky; radius = 3.)
+        @test_throws ArgumentError gaiastars(0., 91., 1., first(sky.times))
+        stars = [(ra = 359.9999, dec = 10., mag = 17.),
+                 (ra = 0.003, dec = 10., mag = 19.),
+                 (ra = 0.005, dec = 10., mag = 22.),
+                 (ra = 359., dec = 10., mag = 13.)]
+        fieldplot = plot(c; stars, observed = [(0., 10.)], maglimit = 21, starlabels = true,
+                         window = (-0.01, 0.01, 9.99, 10.01), resolution = 31)
+        @test fieldplot[1][1][:x] ≈ [-0.0001, 0.003]
+        @test first(fieldplot[1][1][:markersize]) > last(fieldplot[1][1][:markersize])
+        @test first(fieldplot[1][1][:markercolor]) != last(fieldplot[1][1][:markercolor])
+        @test_throws ArgumentError plot(c; sky, stars, projection = :motion)
+        @test_throws ArgumentError plot(c; stars, matchradius = -1.)
         fig = plot(c; sky, observed = [(0., 10.)], center = (0., 10.),
                    covariance = [1. 0.; 0. 4.], resolution = 51)
         @test maximum(fig[1][1][:x]) - minimum(fig[1][1][:x]) < 0.01
@@ -210,7 +231,9 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
         @test only(last(polar.series_list)[:y]) ≈ 360
         @test polar.series_list[end-2][:markershape] == :diamond
         @test polar.series_list[end-1][:markershape] == :xcross
-        defaults = plot(c; sky = predicted, projection = :vectors, maxarrows = 2)
+        defaults = plot(c; sky = predicted, projection = :vectors, maxarrows = 2,
+                        stars, window = (-0.01, 0.01, 9.99, 10.01))
+        @test length(defaults[1][1][:x]) == 3
         shaft = last(defaults.series_list)
         @test shaft[:linewidth] == 0.4
         @test shaft[:linealpha] == 1.0
