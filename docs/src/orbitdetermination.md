@@ -632,6 +632,28 @@ need not sum to one: the NEO fraction includes its subgroups, and an
 unbound orbit can also have a small perihelion distance. An unweighted
 confidence set does not define class probabilities.
 
+### Short-term Earth encounters
+
+For a weighted short-arc solution, use the same propagation parameters as
+in the fit. The interval starts at the solution epoch, not the current date.
+
+```julia
+a = impactassessment(sol, params; days = 7, altitude = 100)
+impact_probability(a), a.missing_mass, geocentricscore(sol, params)
+```
+
+The impact fraction sums the masses of trajectories entering the specified
+height above WGS84. It depends on the sampled region and prior. Missing
+propagations are reported separately, not counted as flybys. Zero sampled
+entries do not exclude an impact. For each sample, `a.encounters` gives
+the first entry or the minimum geocentric distance within the interval.
+Times are UTC. Entry coordinates refer to atmospheric crossing, not a
+predicted landing point.
+
+The geocentric score is the percentage of orbital mass with negative
+geocentric two-body energy at the epoch. It need not be high for an
+impactor and does not identify an artificial satellite.
+
 ### Automatic nominal orbit
 
 Pass `nominal = AutomaticNominal()` to a short-arc method to try a
