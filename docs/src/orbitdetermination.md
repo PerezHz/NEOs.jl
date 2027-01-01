@@ -301,6 +301,13 @@ sol = shortarcod(od, method; rng = Xoshiro(42))
 diagnostics(sol)
 ```
 
+To use a cheaper model for the proposal grid, pass
+`proposal_dynamics = sunearthmoon!` to `SystematicRanging`. This option
+applies only to importance sampling. The grid in `sol.payload.raster` and
+the diagnostics `edge_mass` and `prefers_unbound` describe the proposal
+model. Each draw and the nominal orbit are refitted with the dynamics
+of `od`. By default both stages use the dynamics of `od`.
+
 The default importance sampler mixes the raster probabilities with a
 uniform proposal over the entire rectangle. With an adaptive grid, fixed
 weights and the default flat prior, it also tries to improve the best
@@ -322,6 +329,9 @@ If neither proposal applies, the sampler also uses the Gaussian when the
 local correction converges and the marginal uncertainty in topocentric
 range is below 10% of the fitted range, before broadening. This includes
 well determined minima near a grid point without relying on the cell widths.
+For these narrow fits, the sampler searches the range profile for other
+competitive minima. The local proposal gives each distinct minimum equal
+weight. The importance weights determine their relative posterior masses.
 
 At each proposed point the sampler refits the angles and divides the
 profile density by the full mixture density. The angular coordinates
