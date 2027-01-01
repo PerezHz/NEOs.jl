@@ -817,6 +817,25 @@ plot(mov; opts..., contourcolors = :navy, label = "MOV")
 plot!(sr; opts..., contourcolors = :darkorange, label = "Systematic")
 ```
 
+For a weighted short arc, pass the original optical problem `od` to plot
+the fitted positions at their UTC epochs and observing sites. The crosses
+and one-sigma ellipses use the positions and covariances in `od`. They do
+not broaden the orbital contours. For a prediction instead, omit `od`
+and specify the MPC observatory code and UTC time. Both forms require
+fixed stations. Pass `params` if the fit used nondefault parameters.
+
+```julia
+using Dates
+plot(sol, od; projection = :sky, stars = true, maglimit = 21)
+plot(sol, od; projection = :vectors, maxpoints = 600)
+plot(sol, od; projection = :motion)
+plot(sol, od; projection = :ratepa)
+plot(sol; projection = :sky, obscode = "F51", time = DateTime(2027, 1, 2, 6),
+     probabilities = (0.68, 0.95, 0.997))
+```
+
+These calls propagate once per station. For repeated plots of the same
+prediction, compute `predictsky` and `skycontours` once as above.
 The sky recipe evaluates the existing spherical contours on a grid in
 degrees. Pass `sky` for the sample overlay. For a small field, pass
 `center = (α, δ)` in degrees and `covariance = Γ` in (RA cos Dec, Dec)
@@ -839,7 +858,10 @@ plot(c; sky, stars, starlabels = true, observed = [(α, δ)], matchradius = 1.5)
 
 The query applies proper motion when available. Sources with
 `has_motion == false` remain at their catalogue positions. Neither parallax
-nor perspective acceleration is included. Plotting never queries the archive.
+nor perspective acceleration is included. Only `stars = true` on a solution
+plot queries the archive. It fetches a single field (radius at most two
+degrees) at the first plotted epoch. Set `window` to restrict the field
+or pass previously fetched rows as `stars` to work offline.
 
 Use the same predictions for instantaneous motion. No new propagation is
 needed. The first two plots use the weighted motion samples at the time
@@ -870,7 +892,8 @@ plot(c; sky, projection = :motion, observed = [(east, north)],
 ```
 
 The east component already includes cos(Dec). Position angle is measured
-east of north and unwrapped about the highest-weight sample. It is
+east of north and unwrapped about the highest-weight sample at the first
+plotted epoch, using the same reference for all epochs. It is
 undefined at zero speed. For `:vectors` the overlays remain (RA, Dec)
 in degrees. Arrows show a local linear displacement over `minutes`
 (default 0.2), not a propagation to a second epoch.

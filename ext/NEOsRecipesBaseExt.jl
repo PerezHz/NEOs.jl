@@ -100,7 +100,101 @@ end
     end
 end
 
-@recipe function f(sol::N.AbstractShortArcSolution; projection = :qe, params = N.Parameters(),
+# Motion contours use a histogram of rates, not a position density on the sphere.
+struct MotionEpoch{O,L}
+    observer::O
+    time::N.DateTime
+    levels::L
+    reference_pa::Float64
+end
+
+function referencepa(sky, i)
+    ref = sky.data[argmax(sky.masses), i]
+    ismissing(ref) && throw(ArgumentError("Incomplete sky prediction"))
+    return mod(atand(ref.east, ref.north), 360)
+end
+
+# Propagate once per station, including coincident observations only once.
+function plotpredictions(sol, od, params, obscode, time)
+    info = N.diagnostics(sol)
+    if isnothing(params)
+        params = haskey(info, :method) ? N.Parameters(info.method) : N.Parameters()
+    end
+    if isnothing(od)
+        obscode isa AbstractString && time isa N.DateTime ||
+            throw(ArgumentError("Pass an MPC obscode and a UTC DateTime"))
+        site = N.search_observatory_code(obscode)
+        N.isunknown(site) && throw(ArgumentError("Unknown observatory: $obscode"))
+        return [N.predictsky(sol, site, [time], params)], (), nothing
+    end
+    isnothing(obscode) && isnothing(time) ||
+        throw(ArgumentError("Omit the OD problem to predict at a different site or time"))
+    ids = haskey(info, :mask) ? info.mask : findall(!, N.outliers(od))
+    isempty(ids) && throw(ArgumentError("No fitted observations"))
+    obs = view(od.optical, ids)
+    sites = N.observatory.(obs)
+    dates = N.date.(obs)
+    skies = map(unique(sites)) do site
+        N.predictsky(sol, site, unique(dates[sites .== Ref(site)]), params)
+    end
+    xy = [(rad2deg(ra(o)), rad2deg(dec(o))) for o in obs]
+    return skies, xy, N.covariances(od)[ids]
+end
+
+@recipe function f(sol::N.AbstractShortArcSolution, od::Union{N.OpticalODProblem,Nothing} = nothing;
+                   projection = isnothing(od) ? :qe : :sky, params = nothing,
+                   obscode = nothing, time = nothing, probabilities = nothing,
+                   stars = false, maglimit = 21, window = nothing, rng = N.default_rng())
+    if isnothing(od) && haskey(axeslabels, projection)
+        params := isnothing(params) ? N.Parameters() : params
+        probabilities := something(probabilities, ())
+        return sol, projection
+    else
+        projection in (:sky, :vectors, :motion, :ratepa) ||
+            throw(ArgumentError("Unknown sky projection"))
+        position = projection in (:sky, :vectors)
+        !position && stars !== false && throw(ArgumentError("Stars require a position plot"))
+        isnothing(N.sampleweights(sol)) && throw(ArgumentError("Expected a weighted solution"))
+        levels = something(probabilities, (0.68, 0.95))
+        levels isa Real && (levels = (levels,))
+        !isempty(levels) && all(p -> 0 < p < 1, levels) ||
+            throw(ArgumentError("Invalid probabilities"))
+        skies, xy, covs = plotpredictions(sol, od, params, obscode, time)
+        # Keep each angular axis on the same branch across stations and epochs.
+        pa = projection === :ratepa ? referencepa(first(skies), 1) : 0.0
+        meridian = isempty(xy) ? nothing : first(first(xy))
+        plots = [(s, position ? N.skycontours(s, i; levels, rng) :
+                     MotionEpoch(s.observer, t, levels, pa)) for s in skies for (i, t) in pairs(s.times)]
+        if stars !== false
+            field, bounds = skyfield(plots, xy, meridian, window, stars, maglimit)
+        end
+        size --> (820, 540)
+        legend --> :outertopright
+        for (j, (s, c)) in enumerate(plots)
+            @series begin
+                sky := s
+                projection := projection
+                window := window
+                reference_ra := meridian
+                # Draw all measurements above the last cloud, with one legend.
+                primary --> j == length(plots)
+                if j == length(plots) && position
+                    observed --> xy
+                    observed_covariance --> covs
+                    if stars !== false
+                        stars := field
+                        maglimit := maglimit
+                        starwindow := bounds
+                    end
+                end
+                return c
+            end
+        end
+        nothing
+    end
+end
+
+@recipe function f(sol::N.AbstractShortArcSolution, projection::Symbol; params = N.Parameters(),
                    V = nothing, probabilities = (), bins = 64, boundaries = true,
                    solutions = (), shownominal = true, showmodes = true)
     haskey(axeslabels, projection) || throw(ArgumentError("Unknown orbital projection"))
@@ -228,8 +322,63 @@ function ellipsepoints(center, covariance, projection, project)
     return x, y
 end
 
-@recipe function f(c::N.SkyContours; sky = nothing, observed = (), center = nothing,
-                   observed_covariance = nothing,
+function skywindow(c, reference_ra, window)
+    ref = first(c.kernels).center
+    α = something(reference_ra, mod(atand(ref[2], ref[1]), 360))
+    isnothing(window) || (α = (window[1]+window[2])/2)
+    unwrap = a -> α + mod(a - α + 180, 360) - 180
+    if isnothing(window)
+        # Inside the outer contour at least one kernel contributes at least
+        # the threshold density divided by the number of kernels.
+        threshold = c.densities[ceil(Int, maximum(c.levels)*length(c.densities))] /
+                    length(c.kernels)
+        left, right, lo, hi = Inf, -Inf, Inf, -Inf
+        for k in c.kernels
+            k.height < threshold && continue
+            a = unwrap(atand(k.center[2], k.center[1]))
+            d = asind(clamp(k.center[3], -1, 1))
+            chord = sqrt(log(k.height / threshold) / minimum(k.invwidth))
+            pad = 2asind(min(1., chord/2))
+            margin = abs(d)+pad >= 90 ? 180. : asind(sind(pad)/cosd(d))
+            left, right = min(left, a-margin), max(right, a+margin)
+            lo, hi = min(lo, d-pad), max(hi, d+pad)
+        end
+        lo, hi = max(-90., lo), min(90., hi)
+    else
+        left, right, lo, hi = window
+        left < right && -90 <= lo < hi <= 90 || throw(ArgumentError("Invalid sky window"))
+    end
+    return unwrap, (left, right, lo, hi)
+end
+
+# Keep a fine contour grid for each epoch, but query and draw one star field.
+function skyfield(plots, xy, meridian, window, stars, maglimit)
+    _, firstepoch = first(plots)
+    unwrap, (left, right, lo, hi) = skywindow(firstepoch, meridian, window)
+    if isnothing(window)
+        for (_, c) in Iterators.drop(plots, 1)
+            _, (a, b, d, e) = skywindow(c, meridian, nothing)
+            left, right = min(left, a), max(right, b)
+            lo, hi = min(lo, d), max(hi, e)
+        end
+        for (a, d) in xy
+            x = unwrap(a)
+            left, right = min(left, x), max(right, x)
+            lo, hi = min(lo, d), max(hi, d)
+        end
+    end
+    if stars === true
+        a, d = (left+right)/2, (lo+hi)/2
+        center = N.skyunit(a, d)
+        radius = maximum(rad2deg(N.skyangle(center, N.skyunit(x, y)))
+                         for x in (left, right), y in (lo, hi))
+        stars = N.gaiastars(a, d, max(radius, 1/60), firstepoch.time; maglimit)
+    end
+    return stars, (left, right, lo, hi)
+end
+
+@recipe function f(c::Union{N.SkyContours,MotionEpoch}; sky = nothing, observed = (), center = nothing,
+                   observed_covariance = nothing, reference_ra = nothing, starwindow = nothing,
                    stars = (), maglimit = Inf, starlabels = false, matchradius = 1.,
                    covariance = nothing, resolution = 151, window = nothing,
                    projection = :sky, bins = 64, maxpoints = typemax(Int),
@@ -254,8 +403,7 @@ end
     if motion
         isnothing(covariance) || throw(ArgumentError("Position covariance requires sky coordinates"))
         keep = findall(>(0), w)
-        ref = points[argmax(w)]
-        pa = mod(atand(ref.east, ref.north), 360)
+        pa = c isa MotionEpoch ? c.reference_pa : referencepa(sky, i)
         project = projection === :motion ? tuple : (a, b) -> rateangle(a, b, pa)
         xy = [project(points[j].east, points[j].north) for j in keep]
         grid = massgrid(first.(xy), last.(xy), w[keep], bins, c.levels)
@@ -263,31 +411,7 @@ end
         ylabel --> (projection === :motion ? "North (arcsec/min)" : "PA (deg)")
     else
         resolution isa Int && resolution >= 3 || throw(ArgumentError("Invalid sky resolution"))
-        ref = first(c.kernels).center
-        α = mod(atand(ref[2], ref[1]), 360)
-        isnothing(window) || (α = (window[1]+window[2])/2)
-        unwrap = a -> α + mod(a - α + 180, 360) - 180
-        if isnothing(window)
-            # Inside the outer contour at least one kernel contributes at least
-            # the threshold density divided by the number of kernels.
-            threshold = c.densities[ceil(Int, maximum(c.levels)*length(c.densities))] /
-                        length(c.kernels)
-            left, right, lo, hi = Inf, -Inf, Inf, -Inf
-            for k in c.kernels
-                k.height < threshold && continue
-                a = unwrap(atand(k.center[2], k.center[1]))
-                d = asind(clamp(k.center[3], -1, 1))
-                chord = sqrt(log(k.height / threshold) / minimum(k.invwidth))
-                pad = 2asind(min(1., chord/2))
-                margin = abs(d)+pad >= 90 ? 180. : asind(sind(pad)/cosd(d))
-                left, right = min(left, a-margin), max(right, a+margin)
-                lo, hi = min(lo, d-pad), max(hi, d+pad)
-            end
-            lo, hi = max(-90., lo), min(90., hi)
-        else
-            left, right, lo, hi = window
-            left < right && -90 <= lo < hi <= 90 || throw(ArgumentError("Invalid sky window"))
-        end
+        unwrap, (left, right, lo, hi) = skywindow(c, reference_ra, window)
         ra = range(left, right; length=resolution)
         dec = range(lo, hi; length=resolution)
         xlabel --> "RA (deg)"
@@ -299,8 +423,9 @@ end
         if !isempty(stars)
             isfinite(matchradius) && matchradius >= 0 ||
                 throw(ArgumentError("Invalid matching radius"))
-            field = [s for s in stars if s.mag <= maglimit && lo <= s.dec <= hi &&
-                     left <= unwrap(s.ra) <= right]
+            a, b, d, e = something(starwindow, (left, right, lo, hi))
+            field = [s for s in stars if s.mag <= maglimit && d <= s.dec <= e &&
+                     a <= unwrap(s.ra) <= b]
             dirs = [N.skyunit(a, b) for (a, b) in observed]
             if !isempty(field)
                 colors = map(field) do s

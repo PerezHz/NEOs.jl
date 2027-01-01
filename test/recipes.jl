@@ -167,6 +167,66 @@ orbit = LeastSquaresOrbit(od, q00, jd0, params)
         components = plot(c; sky = predicted, projection = :motion)
         @test components[1][1][:x] == getproperty.(rates, :east)
         @test components[1][1][:y] == getproperty.(rates, :north)
+        @testset "Short-arc sky plots" begin
+            # Two stations and a repeated epoch. Keep both measurements, but
+            # predict only once at a given site and time.
+            arc = obs99942[[1, 1, 2, 3, 4]]
+            problem = ODProblem(newtonian!, arc; debias = ZeroDebiasing)
+            ids = [1, 2, 4, 5]
+            fitted = ShortArcSolution(newtonian!, jd0, samples,
+                (; info..., mask = ids, method = ProfileRanging()); weights = [1:8; 0.])
+            xy = [(rad2deg(ra(o)), rad2deg(dec(o))) for o in arc[ids]]
+            catalogue = [(ra = x, dec = y, mag = m) for ((x,y), m) in zip(xy, 17:20)]
+            graph = plot(fitted, problem; stars = catalogue, maglimit = 19, maxpoints = 3,
+                         probabilities = (0.9,), resolution = 31)
+            ss = graph.series_list
+            @test only(s for s in ss if s[:label] == "Stars")[:x] ≈ first.(xy[1:3])
+            @test last(ss)[:x] ≈ first.(xy)
+            @test last(ss)[:y] ≈ last.(xy)
+            @test count(s -> s[:seriestype] == :scatter && isempty(s[:label]) &&
+                        length(s[:x]) == 3, ss) == 3
+            @test [only(s[:levels]) for s in ss if s[:seriestype] == :contour] == fill(0.9, 3)
+            @test count(s -> s[:label] == "90%" && s[:primary], ss) == 1
+            for (i, s) in zip(ids, ss[end-4:end-1])
+                @test length(s[:x]) == 181
+                o = arc[i]
+                @test (first(s[:x]) - rad2deg(ra(o))) * cos(dec(o)) * 3600 ≈
+                      sqrt(NEOs.covariances(problem)[i][1,1]) atol=1e-7
+            end
+
+            site = observatory(first(arc))
+            time = date(first(arc))
+            direct = predictsky(fitted, site, [time], params)
+            opts = (; obscode = site.code, time, params, resolution = 31)
+            pred = plot(fitted; projection = :sky, opts...)
+            @test first(pred.series_list)[:x] ≈ [p.ra for p in direct.data[1:8,1]]
+            @test !any(s -> s[:markershape] == :xcross, pred.series_list)
+            for projection in (:motion, :ratepa, :vectors)
+                graph = plot(fitted, problem; projection, resolution = 31)
+                @test count(s -> s[:seriestype] == :scatter, graph.series_list) ==
+                      (projection == :vectors ? 4 : 3)
+                @test count(s -> s[:label] == "Observed 1σ", graph.series_list) ==
+                      (projection == :vectors ? 1 : 0)
+            end
+            @test_throws ArgumentError plot(fitted; projection = :sky)
+            @test_throws ArgumentError plot(fitted; projection = :sky, obscode = "?", time)
+            @test_throws ArgumentError plot(fitted, problem; time)
+            @test_throws ArgumentError plot(fitted, problem; projection = :motion, stars = true)
+            @test_throws ArgumentError plot(fitted, problem; probabilities = (1.,))
+            @test_throws ArgumentError plot(unweighted, problem)
+
+            # Both epochs of a northbound track must use the same PA wrap.
+            times = [time, time + Minute(5)]
+            north = [(east = sind(a), north = cosd(a)) for _ in 1:8, a in (359., 1.)]
+            pair = merge(sky, (; times, data = north))
+            pa = ext.referencepa(pair, 1)
+            for (i, angle) in enumerate((359., 361.))
+                epoch = ext.MotionEpoch(pair.observer, times[i], c.levels, pa)
+                panel = plot(epoch; sky = pair, projection = :ratepa)
+                @test only(panel.series_list)[:y] ≈ fill(angle, 8)
+            end
+        end
+
         @testset "Observed position and motion uncertainties" begin
             Γ = radeccovariance(0.5, 1.0, 0.5)
             measured = skycontours(sky; measurement_covariance = Γ, draws = 512)
