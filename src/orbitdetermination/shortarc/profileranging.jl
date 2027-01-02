@@ -274,12 +274,20 @@ function profiledraw!(score, work, A, m, profile, i, point)
 end
 
 """
-    shortarcod(od, [params,] method::ProfileRanging; kwargs...)
+    shortarcod(od, [params,] method::ProfileRanging; retry_outlier = false, kwargs...)
 
 Use the same timing, batching, domain extension and nominal selection options
 as [`StatisticalRanging`](@ref). Inspect `diagnostics(sol)` for the effective
 sample size and `sol.payload.origins` for the sampled anchor ranges and
 rates, first topocentric ranges and log proposal densities.
+
+With `retry_outlier = true`, allow a single observation to be held out if
+sampling fails or yields fewer than ten effective samples. Require a poor
+full fit, a unique successful omission with a residual above five standard
+deviations in the full fit, and at least ten effective samples on retry.
+Inspect `diagnostics(sol).outlier` for its original index (`nothing` if none)
+and `diagnostics(sol).mask` for the indices actually fitted. The input
+observations and weights are not modified.
 """
 shortarcod(od::OpticalODProblem, method::ProfileRanging; kwargs...) =
     shortarcod(od, Parameters(method), method; kwargs...)
@@ -321,8 +329,68 @@ function rangingtrial(od, params, method::ProfileRanging, anchor, timing_sigma, 
     weights = isempty(samples) ? nothing : exp.(logweights .- maximum(logweights))
     effective = isnothing(weights) ? nothing : sum(weights)^2 / sum(abs2, weights)
     status = isempty(samples) ? :no_solution : isempty(failures) ? :success : :partial
+    # Keep only the starting point for a possible single-mode refit.
+    seed = if !isnothing(profile) && length(profile.modes) == 1
+        node = argmin(x -> x.S, profile.nodes)
+        node.bound ? node.z : nothing
+    end
     info = (; status, measure = :cartesian_posterior, method, timing_sigma, mask = ctx.idxs,
              anchor = ctx.anchor, trials, accepted = length(samples), effective, outside,
-             failures, bwdoffset = ctx.params.bwdoffset)
+             failures, bwdoffset = ctx.params.bwdoffset, outlier = nothing, profile_seed = seed)
     return ShortArcSolution(od.dynamics, ctx.jd, samples, info; weights, payload = (; origins)), ctx
+end
+
+# Compare omissions in the same frame and at the same epoch. Rebuild the
+# anchor and timing weights only for the actual resampling.
+function profileoutlier(ctx, params, info)
+    idxs = ctx.idxs
+    n = length(idxs)
+    n >= 5 && info.trials >= 100 && something(info.effective, 0) < 10 || return nothing
+    isempty(info.failures) && !isnothing(info.profile_seed) || return nothing
+    # The trial context already reserves the light time to the outer edge.
+    # The frame adds the light time at the fitted range to the original offset.
+    A = RangingFrame(ShortArcContext(ctx.od, params, ctx.anchor, ctx.jd, idxs))
+    m = info.method.initial
+    function refit(c, z)
+        seed = (; z, orbit = (; chi2 = Inf))
+        result = correctrange(nothing, c, A, seed, m.domain, 2m.maxiter;
+                              tol = 1e-3, angular_atol = 1e-4)
+        isnothing(result) && return nothing
+        m.bound && !rangebound(result.fit.state, c) && return nothing
+        return result.fit
+    end
+    fit = refit(ctx, info.profile_seed)
+    isnothing(fit) && return nothing
+    cdf(Chisq(2n - 6), fit.S) > params.significance || return nothing
+    # Whitened east residuals precede the north residuals.
+    candidate = nothing
+    for (i, j) in enumerate(idxs)
+        hypot(fit.residuals[i], fit.residuals[i+n]) > 5 || continue
+        c = ShortArcContext(ctx.od, params, ctx.anchor, ctx.jd, setdiff(idxs, j))
+        trial = refit(c, fit.z)
+        isnothing(trial) && return nothing
+        cdf(Chisq(2n - 8), trial.S) <= params.significance || continue
+        isnothing(candidate) || return nothing
+        candidate = j
+    end
+    return candidate
+end
+
+function retryprofile(od, params, ctx, info, anchor; kwargs...)
+    i = profileoutlier(ctx, params, info)
+    isnothing(i) && return nothing
+    w = CustomWeights(od.weights)
+    setoutlier!(w, i, true)
+    problem = ODProblem(od.dynamics, od.optical, od.tracklets, nothing, w, od.debias, od.satellite_gap)
+    if isnothing(anchor)
+        isnothing(ShortArcContext(problem, params).anchor) && return nothing
+    else
+        trk = acceptedtracklet(problem, od.tracklets[anchor], .!outliers(w))
+        (isnothing(trk) || !hasvelocity(observatory(trk))) && return nothing
+    end
+    retry = shortarcod(problem, params, info.method; anchor, kwargs...)
+    d = diagnostics(retry)
+    d.status == :success && d.effective >= 10 || return nothing
+    return ShortArcSolution(retry.dynamics, retry.jd, retry.samples, retry.masses,
+                            (; d..., outlier = i), retry.payload, retry.nominal)
 end
