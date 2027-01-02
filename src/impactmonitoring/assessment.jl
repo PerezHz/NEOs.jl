@@ -71,6 +71,90 @@ unresolvedprobability(a::ImpactAssessment) = a.missing_mass
 
 diagnostics(a::ImpactAssessment) = a.info
 
+# Normalize within each class before squaring. Even when a tiny class has
+# nonzero mass, the squares of all its original weights may underflow.
+function encountersupport(a, idxs, samples, earth, mcmc)
+    w = view(a.masses, idxs)
+    mass = sum(w)
+    effective = if !mcmc
+        iszero(mass) ? zero(mass) : inv(sum(x -> abs2(x / mass), w))
+    end
+    best = distance = nothing
+    if !isnothing(samples) && !iszero(mass)
+        best = minimum(i -> samples[i].chi2, idxs)
+        distances = [au * euclid3D(samples[i].state - earth) for i in idxs]
+        distance = weightedmedian(distances, w)
+    end
+    return (; count = length(idxs), mass, effective, minimum_chi2 = best, median_range = distance)
+end
+
+"""
+    impactdiagnostics(a::ImpactAssessment)
+    impactdiagnostics(a::ImpactAssessment, sol::ShortArcSolution, [params])
+
+Summarize the support for atmospheric entries (`impact`) and resolved
+non-entries (`nonimpact`). Each gives the number of positive-weight samples,
+their mass and the effective sample size after normalizing within that class
+(zero for an empty class). `bounds` gives the impact mass with and without
+the unresolved mass, in increasing order. These are not confidence limits.
+
+Pass the original short-arc solution and propagation parameters to also
+report each class's minimum sampled chi-square and median geocentric range
+[km] at the solution epoch. `nominal_status` gives the selection outcome
+and `fit` summarizes a retained least-squares orbit, if available. No
+trajectory is propagated or fitted again.
+
+For MCMC, `effective` is the sampler's minimum bulk ESS; conditional ESS
+is `nothing` since the draws are correlated. `mcse` estimates the sampling
+error of the impact fraction, not model error. It is unavailable for grids,
+unresolved mass or a sample containing just one outcome.
+"""
+function impactdiagnostics(a::ImpactAssessment, sol::Union{Nothing,ShortArcSolution} = nothing,
+                           params = isnothing(sol) ? nothing : Parameters())
+    samples = earth = nominal_status = fit = nothing
+    if !isnothing(sol)
+        samples = orbits(sol)
+        isequal(diagnostics(sol), diagnostics(a)) && sampleweights(sol) == a.masses &&
+            all(i -> samples[i].id == a.ids[i], eachindex(a.ids)) ||
+            throw(ArgumentError("Expected the short-arc solution used for impact assessment"))
+        earth = SVector{6}(params.eph_ea(epoch(sol) - JD_J2000))
+        nominal_status = isnothing(sol.nominal) ? :not_requested : sol.nominal.status
+        orbit = nominalorbit(sol)
+        if orbit isa LeastSquaresOrbit
+            res = orbit.ores
+            fit = (; chi2 = chi2(res), dof = 2length(res) - 6, max_sigma = maximum(chi, res))
+        end
+    end
+    info = diagnostics(a)
+    mcmc = get(info, :measure, nothing) == :mcmc
+    hits, misses = Int[], Int[]
+    for (i, e) in pairs(a.encounters)
+        (ismissing(e) || iszero(a.masses[i])) && continue
+        push!(isnothing(e.entry) ? misses : hits, i)
+    end
+    impact = encountersupport(a, hits, samples, earth, mcmc)
+    nonimpact = encountersupport(a, misses, samples, earth, mcmc)
+    effective = mcmc ? get(info, :effective, nothing) : inv(sum(abs2, a.masses))
+    p, u = impact_probability(a), unresolvedprobability(a)
+    bounds = (min(p, one(p)), min(p + u, one(p)))
+    method = get(info, :method, nothing)
+    mcse = nothing
+    if !isempty(hits) && !isempty(misses) && iszero(u)
+        if mcmc && method isa Union{MCMCRanging, AttributableMCMC}
+            # chainsolution stores each chain's draws consecutively.
+            indicator = zeros(eltype(a.masses), length(a.ids))
+            indicator[hits] .= 1
+            se = MCMCDiagnosticTools.mcse(reshape(indicator, :, method.chains))
+            isfinite(se) && (mcse = se)
+        elseif method isa Union{ProfileRanging,StatisticalRanging} ||
+               (method isa SystematicRanging && method.sampler != :raster)
+            mcse = hypot(nonimpact.mass * norm(view(a.masses, hits)),
+                         impact.mass * norm(view(a.masses, misses)))
+        end
+    end
+    return (; effective, impact, nonimpact, unresolved = u, bounds, mcse, nominal_status, fit)
+end
+
 function show(io::IO, a::ImpactAssessment)
     n = count(x -> !ismissing(x) && !isnothing(x.entry), a.encounters)
     print(io, n, "/", length(a.ids), " entries at ", a.altitude, " km; ",

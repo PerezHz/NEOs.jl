@@ -71,6 +71,21 @@ end
     @test impact_probability(a) ≈ 0.6
     @test unresolvedprobability(a) ≈ 0.2
     @test diagnostics(a) == diagnostics(sol)
+    d = impactdiagnostics(a, sol, params)
+    @test d.effective ≈ 25 / 11
+    @test d.impact.mass ≈ 0.6
+    @test d.nonimpact.mass ≈ 0.2
+    @test d.impact.effective == d.nonimpact.effective == 1
+    @test d.impact.median_range ≈ 30000
+    @test d.nonimpact.median_range ≈ 8000
+    @test d.impact.minimum_chi2 == 0
+    @test d.unresolved ≈ 0.2
+    @test d.bounds[1] ≈ 0.6
+    @test d.bounds[2] ≈ 0.8
+    @test isnothing(d.mcse)
+    @test isnothing(d.fit)
+    @test d.nominal_status == :not_requested
+    @test isnothing(impactdiagnostics(a).impact.median_range)
     @test !isempty(sprint(show, a))
     @test impactassessment(sol, params; days = 0.001).probability == 0
     short = impactassessment(sol, Parameters(maxsteps = 1, threads = false); days = 5)
@@ -89,7 +104,37 @@ end
     @test unresolvedprobability(parallel) == unresolvedprobability(serial)
     @test parallel.geocentric_score == serial.geocentric_score
     @test diagnostics(parallel) == diagnostics(serial)
+    @test impactdiagnostics(serial) == impactdiagnostics(parallel)
+    d = impactdiagnostics(parallel)
+    @test d.impact.count == d.nonimpact.count == 2
+    @test d.impact.effective ≈ 121 / 61
+    @test d.nonimpact.effective ≈ 49 / 25
+    @test_throws ArgumentError impactdiagnostics(a, mixed, params)
     @test threaded.threads
+
+    # A small tail need not have a small conditional effective sample size.
+    info = (; status = :success, measure = :cartesian_posterior, method = ProfileRanging())
+    tiny = ImpactAssessment([1, 2, 3], [1e-200, 2e-200, 1.], a.encounters[[1, 1, 2]],
+                            100., 3e-200, 0., 0., info)
+    d = impactdiagnostics(tiny)
+    @test d.impact.effective ≈ 9 / 5
+    @test d.nonimpact.effective == 1
+    @test d.mcse ≈ sqrt(14) * 1e-200
+    none = ImpactAssessment([1, 2], [0., 1.], a.encounters[1:2], 100., 0., 0., 0., info)
+    d = impactdiagnostics(none)
+    @test iszero(d.impact.count) && iszero(d.impact.effective)
+    @test isnothing(d.mcse)
+
+    # Repeated states in a chain are not independent draws.
+    method = AttributableMCMC(chains = 2, draws = 100)
+    info = (; status = :success, measure = :mcmc, method, effective = 50.)
+    idxs = repeat([1, 1, 2, 2, 2], 40)
+    chains = ImpactAssessment(collect(1:200), fill(1/200, 200), a.encounters[idxs],
+                              100., 0.4, 0., 0., info)
+    d = impactdiagnostics(chains)
+    @test d.effective == 50
+    @test isnothing(d.impact.effective) && isnothing(d.nonimpact.effective)
+    @test d.mcse ≈ NEOs.MCMCDiagnosticTools.mcse(reshape(Float64.(idxs .== 1), :, 2))
 
     @test_throws ArgumentError impactassessment(sol; days = 0)
     @test_throws ArgumentError impactassessment(sol; altitude = -1)

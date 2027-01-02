@@ -138,6 +138,13 @@ end
     @test sol.nominal.status == :success
     @test h isa LeastSquaresOrbit
     @test only(sol.nominal.modes).orbit === h
+    a = impactassessment(sol, p; days = 0.001)
+    d = impactdiagnostics(a, sol, p)
+    @test d.nominal_status == :success
+    @test d.fit.chi2 ≈ only(sol.nominal.modes).chi2
+    @test d.fit.dof == 2length(data) - 6
+    @test d.fit.max_sigma ≈ maximum(NEOs.chi, h.ores)
+    @test isnothing(d.mcse)
     @test epoch(h) + NEOs.JD_J2000 ≈ epoch(sol) atol = 1e-9 rtol = 0
     @test all(!NEOs.isoutlier, h.ores)
     @test isposdef(Symmetric(NEOs.covariance(h)))
