@@ -27,10 +27,7 @@ jobs:
         with:
           save-always: false
       - name: Install dependencies
-        # shell: julia --color=yes --project=docs {0}
-        run: julia --project=docs/ -e 'using Pkg;
-                Pkg.develop(PackageSpec(path=pwd()));
-                Pkg.instantiate()'
+        run: julia --project=docs .github/ti-0.20.jl
       - name: Build and deploy
         run: julia --project=docs/ docs/make.jl
         env:
