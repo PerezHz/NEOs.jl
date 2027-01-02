@@ -49,7 +49,10 @@ end
 function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T},
                     method::Union{StatisticalRanging, ProfileRanging, MCMCRanging, AttributableMCMC};
                     anchor = nothing, timing_sigma = nothing, rng = default_rng(), nominal = NoNominal(),
-                    context = nothing, nchunks::Int = 1, mapchunks = map, max_range = nothing) where {D,T}
+                    context = nothing, nchunks::Int = 1, mapchunks = map, max_range = nothing,
+                    retry_outlier::Bool = false) where {D,T}
+    retry_outlier && !(method isa ProfileRanging) &&
+        throw(ArgumentError("Outlier retry requires ProfileRanging"))
     domain, matched = ranginglimits(method)
     upper = last(domain.ρ)
     limit = isnothing(max_range) ?
@@ -62,6 +65,11 @@ function shortarcod(od::OpticalODProblem{D,T}, params::Parameters{T},
         edge_mass = isnothing(sampleweights(sol)) ? nothing : edgemass(method, sol, 0.9upper)
         if isnothing(edge_mass) || edge_mass < 0.01 || upper >= limit
             info = (; diagnostics(sol)..., domain, retries, edge_mass)
+            if retry_outlier
+                retry = retryprofile(od, params, ctx, info, anchor; timing_sigma, rng,
+                                     nominal, context, nchunks, mapchunks, max_range = limit)
+                isnothing(retry) || return retry
+            end
             sol = ShortArcSolution(sol.dynamics, sol.jd, sol.samples, sol.masses, info, sol.payload, nothing)
             if nominal isa AutomaticNominal
                 # The profile scan and the final correction add their own

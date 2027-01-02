@@ -270,6 +270,43 @@ end
     @test !isnothing(nominalorbit(auto))
 end
 
+@testset "Profile outlier retry" begin
+    data = NEOs.parse_optical_ades(read(joinpath(@__DIR__, "data", "2025CF.psv"), String))
+    problem = ODProblem(newtonian!, data; weights = SourceWeights, debias = ZeroDebiasing)
+    m = ProfileRanging(trials = 512)
+    p = Parameters(m; threads = false)
+    rng = Xoshiro(582)
+    raw = shortarcod(problem, p, m; rng, max_range = 5)
+    @test isempty(orbits(raw))
+    @test isnothing(diagnostics(raw).outlier)
+    @test diagnostics(raw).mask == 1:10
+
+    # Only the second G96 position restores an acceptable fit to this arc.
+    sol = shortarcod(problem, p, m; rng = Xoshiro(582), max_range = 5,
+                     retry_outlier = true, nominal = MinimumChiSquare())
+    info = diagnostics(sol)
+    @test info.outlier == 2
+    @test info.mask == [1; 3:10]
+    @test info.effective > 100
+    @test !any(outliers(problem))
+    @test nominalorbit(sol).chi2 < 26
+    @test NEOs.opticalindices(info.anchor) == [1, 3]
+
+    # The retry continues the original RNG stream and uses a fresh mask.
+    setoutlier!(problem.weights, 2, true)
+    manual = shortarcod(problem, p, m; rng, max_range = 5)
+    @test orbits(sol) == orbits(manual)
+    @test sampleweights(sol) == sampleweights(manual)
+
+    # At six observations either of the first two omissions works.
+    early = ODProblem(newtonian!, data[1:6]; weights = SourceWeights, debias = ZeroDebiasing)
+    ambiguous = shortarcod(early, p, m; rng = Xoshiro(582), max_range = 5, retry_outlier = true)
+    @test isnothing(diagnostics(ambiguous).outlier)
+    @test diagnostics(ambiguous).mask == 1:6
+    other = StatisticalRanging(prior = m.prior)
+    @test_throws ArgumentError shortarcod(early, other; retry_outlier = true)
+end
+
 @testset "Disconnected raster samples" begin
     data = read_optical_mpc80(joinpath(@__DIR__, "data", "2025NE671.txt"))[7:10]
     problem = ODProblem(newtonian!, data; debias = ZeroDebiasing)
