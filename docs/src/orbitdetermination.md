@@ -642,6 +642,10 @@ a = impactassessment(sol, params; days = 7, altitude = 100)
 impact_probability(a), unresolvedprobability(a), geocentricscore(sol, params)
 ```
 
+By default, `impactassessment` uses the available Julia threads to propagate
+different orbits in parallel. Pass `Parameters(params; threads = false)` for
+serial propagation, for instance when processing several objects in parallel.
+
 The impact fraction sums the masses of trajectories entering the specified
 height above WGS84. It depends on the sampled region and prior. Missing
 propagations are reported separately, not counted as flybys. Zero sampled
