@@ -42,6 +42,8 @@ jobs:
       - uses: julia-actions/cache@v3
         with:
           save-always: false
+      - name: Test against TaylorIntegration.jl PR 262
+        run: julia --project=. .github/ti-0.20.jl
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         env:
@@ -49,7 +51,7 @@ jobs:
       - name: Test the NEOCP script against the checkout
         if: matrix.os == 'ubuntu-latest' && matrix.version == '1'
         run: |
-          julia --project=scripts/neocp -e 'using Pkg; Pkg.develop(path=pwd()); Pkg.instantiate()'
+          julia --project=scripts/neocp .github/ti-0.20.jl
           julia --project=scripts/neocp -p 2 scripts/neocp/test_samplemov.jl
       # Process and store the coverage of each job, even if the tests failed;
       # the coverage reports are uploaded by the coverage job below
