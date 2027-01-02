@@ -608,6 +608,16 @@ the proposal density to obtain its importance weight.
 interpreting the weights: even a large accepted sample can be dominated
 by a few orbits. Use `predictsky` without additional conditional draws.
 
+By default all accepted observations are retained. For a single profile
+minimum, `shortarcod(od, method; retry_outlier = true)` can retry a failed
+or poorly sampled fit (at least 100 trials, fewer than 10 effective samples).
+With at least five observations and a failed chi-square test, try omitting
+each position with a normalized residual above 5, one at a time. Retry only
+if exactly one omission passes the test. Keep the retry only if it succeeds
+with at least 10 effective samples. Check `info.outlier` for the omitted
+index or `nothing`, and `info.mask` for the retained indices. Probabilities
+then refer to the retained observations only.
+
 ### Orbital classes
 
 For any weighted short-arc solution, sum the masses of the orbits in each
